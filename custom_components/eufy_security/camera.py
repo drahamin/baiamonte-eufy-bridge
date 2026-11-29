@@ -568,10 +568,11 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         """Retire this failed start and leave no permanent PREPARING state."""
         try:
             async with asyncio.timeout(8):
-                if rtsp:
-                    await self.product.stop_rtsp_livestream()
-                else:
-                    await self.product.stop_livestream()
+                if self.product.stream_status != StreamStatus.IDLE:
+                    if rtsp:
+                        await self.product.stop_rtsp_livestream()
+                    else:
+                        await self.product.stop_livestream()
         except Exception as exc:
             _LOGGER.warning("Failed stream-start cleanup deferred: %s", type(exc).__name__)
         finally:

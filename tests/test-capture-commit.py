@@ -468,3 +468,34 @@ def test_redundant_rtsp_start_keeps_the_existing_user_stream_intact():
         product.stop_rtsp_livestream.assert_not_awaited()
         camera._retire_failed_stream_start.assert_not_awaited()
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('failure', [False,ConnectionError])
+def test_api_level_failed_start_clears_preparing_for_automatic_retry_callers(failure):
+    import logging
+    from collections import deque
+    async def exercise():
+        status=SimpleNamespace(IDLE='idle',PREPARING='preparing',STREAMING='streaming')
+        ns=dict(asyncio=asyncio,StreamStatus=status,StreamProvider=SimpleNamespace(P2P='p2p'),
+            FailedCommandException=RuntimeError,WebSocketConnectionException=ConnectionError,_LOGGER=logging.getLogger('test'))
+        path='custom_components/eufy_security/eufy_security_api/camera.py'
+        start=method(path,'start_livestream',ns)
+        retire=method(path,'_retire_failed_p2p_start',ns)
+        stop=method(path,'stop_livestream',ns)
+        async def initiate(_):
+            camera.stream_status=status.PREPARING
+            if failure:raise failure()
+            return False
+        camera=SimpleNamespace(_stream_generation=0,stream_status=status.IDLE,_initiate_start_stream=initiate,
+            p2p_streamer=SimpleNamespace(retry=True),stream_future=None,stream_checker=None,
+            api=SimpleNamespace(stop_livestream=AsyncMock()),product_type='camera',serial_no='synthetic',
+            video_queue=deque(),audio_queue=deque())
+        camera._retire_failed_p2p_start=MethodType(retire,camera)
+        camera.stop_livestream=MethodType(stop,camera)
+        if failure:
+            with pytest.raises(failure):await start(camera)
+        else:assert await start(camera) is False
+        assert camera.stream_status==status.IDLE and camera._stream_generation==1
+        assert camera.p2p_streamer.retry is False
+        camera.api.stop_livestream.assert_awaited_once()
+    asyncio.run(exercise())

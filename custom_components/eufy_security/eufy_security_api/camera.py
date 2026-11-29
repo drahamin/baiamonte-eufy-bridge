@@ -249,7 +249,7 @@ class Camera(Device):
             _LOGGER.debug(f"_initiate_start_stream - {self.stream_debug}")
             return True
         except asyncio.TimeoutError:
-            self.stream_debug = f"error - command was failed - {event}"
+            self.stream_debug = "error - no first video before startup deadline"
             _LOGGER.debug(f"_initiate_start_stream - {self.stream_debug}")
             return False
 
@@ -261,7 +261,7 @@ class Camera(Device):
         if self.stream_status != StreamStatus.IDLE:
             try:
                 await self.stop_livestream(is_internal=True)
-            except WebSocketConnectionException:
+            except (WebSocketConnectionException, FailedCommandException):
                 self.stream_status = StreamStatus.IDLE
                 self.stream_debug = "warning - bridge did not acknowledge stream cleanup"
                 _LOGGER.warning("Bridge did not acknowledge expired stream cleanup")
@@ -272,7 +272,7 @@ class Camera(Device):
             )
             try:
                 await self.start_livestream()
-            except WebSocketConnectionException:
+            except (WebSocketConnectionException, FailedCommandException):
                 self.stream_status = StreamStatus.IDLE
                 self.stream_debug = "warning - bridge did not acknowledge stream retry"
                 _LOGGER.warning("Bridge did not acknowledge livestream retry")
@@ -283,7 +283,16 @@ class Camera(Device):
     async def start_livestream(self) -> bool:
         """Process start p2p livestream call"""
         generation = self._stream_generation
-        if await self._initiate_start_stream(StreamProvider.P2P) is False:
+        try:
+            started = await self._initiate_start_stream(StreamProvider.P2P)
+        except BaseException as exc:
+            if generation == self._stream_generation:
+                code = getattr(exc, "error_code", None)
+                self.stream_debug = "error - bridge stream start: " + (str(code)[:64] if code else type(exc).__name__)
+            await self._retire_failed_p2p_start(generation)
+            raise
+        if started is False:
+            await self._retire_failed_p2p_start(generation)
             return False
         if generation != self._stream_generation:
             return False
@@ -291,6 +300,19 @@ class Camera(Device):
         self.stream_checker = asyncio.create_task(self._check_live_stream())
         self.stream_status = StreamStatus.STREAMING
         return True
+
+    async def _retire_failed_p2p_start(self, generation: int) -> None:
+        """Retire failed starts for every caller, including automatic relay retries."""
+        if generation != self._stream_generation:
+            return
+        try:
+            async with asyncio.timeout(8):
+                await self.stop_livestream()
+        except (asyncio.TimeoutError, FailedCommandException, WebSocketConnectionException):
+            _LOGGER.warning("Bridge did not acknowledge failed-start retirement")
+        finally:
+            if self._stream_generation in (generation, generation + 1):
+                self.stream_status = StreamStatus.IDLE
 
     async def stop_livestream(self, is_internal=False):
         """Process stop p2p livestream call"""
