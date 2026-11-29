@@ -123,3 +123,15 @@ def test_cloud_failure_does_not_disable_still_maintenance_or_create_extra_worker
         owner._refresh_due_camera_snapshots.assert_awaited_once()
         assert sleep_calls==[60,1800]
     asyncio.run(exercise())
+
+
+def test_sixteen_persistent_failures_all_get_a_turn_before_earlier_retries():
+    async def exercise():
+        run,owner,add,calls,clock,*_=harness()
+        for index in range(16):add(str(index),hours=50-index,result=False)
+        for _ in range(6):
+            await run(owner)
+            clock[0]+=1800
+        assert {serial for serial,_ in calls} == {str(index) for index in range(16)}
+        assert [serial for serial,_ in calls[:16]] == [str(index) for index in range(16)]
+    asyncio.run(exercise())

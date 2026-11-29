@@ -387,6 +387,8 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
             return False
 
         async with self._scheduled_snapshot_lock:
+            if not force and self.product.stream_status != StreamStatus.IDLE:
+                return False
             started = False
             owns_stream = not self.is_streaming
             captured_at = None
@@ -565,14 +567,15 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
     async def _start_livestream(self) -> None:
         """Start a P2P source for the bounded camera proxy request."""
         self._cancel_pending_stream_stop()
-        if self.is_streaming:
+        async with self._scheduled_snapshot_lock:
+            if self.is_streaming:
+                self.async_write_ha_state()
+                return
+            if await self.product.start_livestream() is False:
+                raise ServiceValidationError(
+                    f"{self.product.model} opened P2P but delivered no media"
+                )
             self.async_write_ha_state()
-            return
-        if await self.product.start_livestream() is False:
-            raise ServiceValidationError(
-                f"{self.product.model} opened P2P but delivered no media"
-            )
-        self.async_write_ha_state()
 
     async def _stop_livestream(self) -> None:
         """stop byte based livestream on camera"""
@@ -599,11 +602,12 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
 
     async def _start_rtsp_livestream(self) -> None:
         """Start the device RTSP source without creating an orphan HA worker."""
-        if await self.product.start_rtsp_livestream() is False:
-            raise ServiceValidationError(
-                f"{self.product.model} did not deliver an RTSP stream"
-            )
-        self.async_write_ha_state()
+        async with self._scheduled_snapshot_lock:
+            if await self.product.start_rtsp_livestream() is False:
+                raise ServiceValidationError(
+                    f"{self.product.model} did not deliver an RTSP stream"
+                )
+            self.async_write_ha_state()
 
     async def _stop_rtsp_livestream(self) -> None:
         """stop rtsp based livestream on camera"""

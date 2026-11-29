@@ -365,3 +365,66 @@ def test_original_live_frame_is_not_recolored_for_camera_proxy_or_recognition(so
         hass=SimpleNamespace(async_add_executor_job=AsyncMock(side_effect=AssertionError('must preserve original pixels'))))
     assert asyncio.run(image(camera)) == FRESH
     camera.hass.async_add_executor_job.assert_not_awaited()
+
+
+def test_scheduled_capture_waits_for_user_start_and_never_stops_it():
+    async def exercise():
+        status=SimpleNamespace(IDLE='idle',PREPARING='preparing',STREAMING='streaming')
+        namespace=dict(asyncio=asyncio,contextlib=contextlib,datetime=datetime,timedelta=timedelta,timezone=timezone,
+            StreamStatus=status,ServiceValidationError=RuntimeError)
+        capture=method('custom_components/eufy_security/camera.py','async_refresh_stale_snapshot',namespace)
+        start=method('custom_components/eufy_security/camera.py','_start_livestream',namespace)
+        entered,release=asyncio.Event(),asyncio.Event()
+        product=SimpleNamespace(image_last_updated=None,properties={},commands=['start_livestream','stop_livestream'],
+            stream_status=status.IDLE,stop_livestream=AsyncMock())
+        async def user_start():
+            product.stream_status=status.PREPARING;entered.set();await release.wait()
+            product.stream_status=status.STREAMING;return True
+        product.start_livestream=user_start
+        class Camera:
+            @property
+            def is_streaming(self):return product.stream_status==status.STREAMING
+        camera=Camera();camera.product=product;camera.coordinator=SimpleNamespace(stations={})
+        camera._scheduled_snapshot_lock=asyncio.Lock();camera._cancel_pending_stream_stop=lambda:None
+        camera.async_write_ha_state=lambda:None
+        user=asyncio.create_task(start(camera));await entered.wait()
+        scheduled=asyncio.create_task(capture(camera,force=False));await asyncio.sleep(0)
+        assert not scheduled.done()
+        release.set();await user
+        assert await scheduled is False
+        assert product.stream_status==status.STREAMING
+        product.stop_livestream.assert_not_awaited()
+    asyncio.run(exercise())
+
+
+def test_user_start_waits_until_capture_owned_cleanup_finishes():
+    async def exercise():
+        status=SimpleNamespace(IDLE='idle',STREAMING='streaming')
+        namespace=dict(asyncio=asyncio,contextlib=contextlib,datetime=datetime,timedelta=timedelta,timezone=timezone,
+            StreamStatus=status,ServiceValidationError=RuntimeError,STREAM_START_TIMEOUT_SECONDS=1,STREAM_TIMEOUT_SECONDS=1,
+            FailedCommandException=RuntimeError,WebSocketConnectionException=ConnectionError,is_valid_snapshot=lambda b:b==FRESH,
+            ffmpeg=SimpleNamespace(async_get_image=AsyncMock(return_value=FRESH)))
+        capture=method('custom_components/eufy_security/camera.py','async_refresh_stale_snapshot',namespace)
+        start=method('custom_components/eufy_security/camera.py','_start_livestream',namespace)
+        entered,release=asyncio.Event(),asyncio.Event();order=[]
+        product=SimpleNamespace(image_last_updated=None,properties={},commands=['start_livestream','stop_livestream'],stream_status=status.IDLE)
+        async def begin():
+            order.append('start')
+            if len(order)==1:entered.set();await release.wait()
+            product.stream_status=status.STREAMING;return True
+        async def stop():order.append('capture cleanup');product.stream_status=status.IDLE
+        product.start_livestream=begin;product.stop_livestream=stop
+        class Camera:
+            @property
+            def is_streaming(self):return product.stream_status==status.STREAMING
+        camera=Camera();camera.product=product;camera.coordinator=SimpleNamespace(stations={})
+        camera._scheduled_snapshot_lock=asyncio.Lock();camera._cancel_pending_stream_stop=lambda:None
+        camera.async_write_ha_state=lambda:None;camera._commit_snapshot_capture=AsyncMock(return_value=True)
+        camera.hass=object();camera.stream_source=AsyncMock(return_value='test')
+        scheduled=asyncio.create_task(capture(camera,force=False));await entered.wait()
+        user=asyncio.create_task(start(camera));await asyncio.sleep(0)
+        assert order==['start'] and not user.done()
+        release.set();assert await scheduled
+        await user;assert order==['start','capture cleanup','start']
+        assert product.stream_status==status.STREAMING
+    asyncio.run(exercise())

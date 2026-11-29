@@ -666,8 +666,9 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                 getattr(product, "snapshot_source", None)) and is_valid_snapshot(product_snapshot_bytes(product))
             if known and -timedelta(minutes=5) <= now - updated < timedelta(hours=18):
                 continue
-            candidates.append((updated.timestamp() if known else 0, refresh, product))
-        for _, refresh, product in sorted(candidates, key=lambda value: value[0])[:3]:
+            candidates.append((last_attempt if last_attempt is not None else -1,
+                               updated.timestamp() if known else 0, refresh, product))
+        for _, _, refresh, product in sorted(candidates, key=lambda value: value[:2])[:3]:
             # A user may open a stream after selection. Never start a background
             # capture beside it, including on another camera attached to its hub.
             if not self.available or self._pro_evidence_lock.locked() or any(
