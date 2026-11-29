@@ -95,6 +95,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         self._snapshot_refresh_lock = asyncio.Lock()
         self.camera_snapshot_refreshers = []
         self._scheduled_snapshot_attempts: dict[str, float] = {}
+        self._snapshot_maintenance_unloading = False
         self._snapshot_session_lock = asyncio.Lock()
         self._daily_snapshot_task: asyncio.Task | None = None
         self._daily_snapshot_unsub = None
@@ -711,6 +712,20 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                 self._daily_snapshot_loop(),
                 "baiamonte_eufy_snapshot_refresh",
             )
+            self._daily_snapshot_task.add_done_callback(self._publish_snapshot_maintenance_state)
+            self._publish_snapshot_maintenance_state()
+
+    @callback
+    def _publish_snapshot_maintenance_state(self, _task=None) -> None:
+        """Publish worker ownership to cameras without refreshing every device entity."""
+        if self._snapshot_maintenance_unloading:
+            return
+        for refresh in self.camera_snapshot_refreshers:
+            entity = getattr(refresh, "__self__", None)
+            product = getattr(entity, "product", None)
+            if (product is not None and self.devices.get(product.serial_no) is product
+                    and getattr(entity, "hass", None) is not None):
+                entity.async_write_ha_state()
 
     async def refresh_latest_snapshots(
         self, *, source: str = "latest", recover_missing: bool = False
@@ -1620,6 +1635,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
 
     async def disconnect(self):
         """disconnect from api"""
+        self._snapshot_maintenance_unloading = True
         for device, listener in self._person_recovery_listeners:
             device.remove_state_update_listener(listener)
         self._person_recovery_listeners.clear()

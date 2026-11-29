@@ -14,6 +14,7 @@ from .exceptions import (
 )
 from .p2p_streamer import P2PStreamer
 from .product import Device
+from ..snapshot import product_snapshot_bytes, snapshot_source_has_capture_time
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
@@ -485,6 +486,14 @@ class Camera(Device):
     async def _handle_property_changed(self, event: Event):
         property_name = event.data[MessageField.NAME.value]
         previous_value = self.properties.get(property_name)
+        if (property_name == MessageField.PICTURE.value
+                and isinstance(self.image_last_updated, datetime.datetime)
+                and snapshot_source_has_capture_time(getattr(self, "snapshot_source", None))
+                and product_snapshot_bytes(self) is not None):
+            # Websocket pictures have no capture time. A changed/replayed cover
+            # cannot outrank verified pixels merely by arriving later. Dated
+            # event reconciliation and explicit captures update properties directly.
+            return
         await super()._handle_property_changed(event)
         _LOGGER.debug(
             "camera _handle_property_changed - %s", property_name
