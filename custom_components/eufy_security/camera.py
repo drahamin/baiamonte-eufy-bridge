@@ -624,6 +624,9 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
     async def _start_rtsp_livestream(self) -> None:
         """Start RTSP under the same ownership boundary as scheduled stills."""
         async with self.coordinator._snapshot_session_lock, self._scheduled_snapshot_lock:
+            if self.is_streaming and self.product.stream_provider == StreamProvider.RTSP:
+                self.async_write_ha_state()
+                return
             started = False
             try:
                 started = await self.product.start_rtsp_livestream()

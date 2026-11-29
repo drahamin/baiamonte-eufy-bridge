@@ -454,3 +454,17 @@ def test_failed_user_start_is_retired_instead_of_blocking_all_background_work(rt
         (product.stop_rtsp_livestream if rtsp else product.stop_livestream).assert_awaited_once()
         assert not camera._scheduled_snapshot_lock.locked() and not camera.coordinator._snapshot_session_lock.locked()
     asyncio.run(exercise())
+
+
+def test_redundant_rtsp_start_keeps_the_existing_user_stream_intact():
+    async def exercise():
+        ns={'StreamProvider':SimpleNamespace(RTSP='rtsp')}
+        start=method('custom_components/eufy_security/camera.py','_start_rtsp_livestream',ns)
+        product=SimpleNamespace(stream_provider='rtsp',start_rtsp_livestream=AsyncMock(),stop_rtsp_livestream=AsyncMock())
+        camera=SimpleNamespace(product=product,is_streaming=True,coordinator=SimpleNamespace(_snapshot_session_lock=asyncio.Lock()),
+            _scheduled_snapshot_lock=asyncio.Lock(),async_write_ha_state=lambda:None,_retire_failed_stream_start=AsyncMock())
+        await start(camera)
+        product.start_rtsp_livestream.assert_not_awaited()
+        product.stop_rtsp_livestream.assert_not_awaited()
+        camera._retire_failed_stream_start.assert_not_awaited()
+    asyncio.run(exercise())
