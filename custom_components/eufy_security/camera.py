@@ -139,6 +139,7 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         self._last_image = product_snapshot_bytes(self.product)
         self.product.stream_stopped_listener = self._stop_hass_streaming
         self._scheduled_snapshot_lock = asyncio.Lock()
+        self.product._stream_retry_admission_lock = self.coordinator._snapshot_session_lock
         self._stream_stop_task: asyncio.Task | None = None
         self._stream_stop_generation = 0
         self._active_proxy_viewers = 0

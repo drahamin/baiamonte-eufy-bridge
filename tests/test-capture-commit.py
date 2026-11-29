@@ -502,7 +502,8 @@ def test_api_level_failed_start_clears_preparing_for_automatic_retry_callers(fai
 
 
 @pytest.mark.parametrize('new_rtsp', [False,True])
-def test_api_retry_retirement_cannot_race_a_new_user_start(new_rtsp):
+@pytest.mark.parametrize('failed_rtsp', [False,True])
+def test_api_retry_retirement_cannot_race_a_new_user_start(new_rtsp, failed_rtsp):
     import logging
     from collections import deque
     async def exercise():
@@ -520,10 +521,12 @@ def test_api_retry_retirement_cannot_race_a_new_user_start(new_rtsp):
         camera=SimpleNamespace(_stream_start_lock=asyncio.Lock(),_stream_generation=0,stream_status=status.IDLE,
             _initiate_start_stream=initiate,p2p_streamer=SimpleNamespace(retry=True,start=AsyncMock()),
             stream_future=None,stream_checker=None,_check_live_stream=AsyncMock(),
-            api=SimpleNamespace(stop_livestream=stop_remote),product_type='camera',serial_no='synthetic',
+            api=SimpleNamespace(stop_livestream=stop_remote,stop_rtsp_livestream=stop_remote),product_type='camera',serial_no='synthetic',
             video_queue=deque(),audio_queue=deque())
         camera._retire_failed_p2p_start=MethodType(retire,camera);camera.stop_livestream=MethodType(stop,camera)
-        automatic=asyncio.create_task(start(camera));await stopping.wait()
+        camera._retire_failed_rtsp_start=MethodType(method(path,'_retire_failed_rtsp_start',ns),camera)
+        camera.stop_rtsp_livestream=MethodType(method(path,'stop_rtsp_livestream',ns),camera)
+        automatic=asyncio.create_task((rtsp if failed_rtsp else start)(camera));await stopping.wait()
         user=asyncio.create_task((rtsp if new_rtsp else start)(camera));await asyncio.sleep(0)
         assert len(count)==1 and not user.done()
         release.set();assert await automatic is False
@@ -531,4 +534,21 @@ def test_api_retry_retirement_cannot_race_a_new_user_start(new_rtsp):
         assert camera.stream_status==status.STREAMING
         for task in (camera.stream_future,camera.stream_checker):
             if task:await task
+    asyncio.run(exercise())
+
+
+def test_automatic_retry_waits_for_inventory_capture_admission():
+    import logging
+    async def exercise():
+        status=SimpleNamespace(IDLE='idle')
+        ns=dict(asyncio=asyncio,StreamStatus=status,WebSocketConnectionException=ConnectionError,
+            FailedCommandException=RuntimeError,_LOGGER=logging.getLogger('test'))
+        check=method('custom_components/eufy_security/eufy_security_api/camera.py','_check_live_stream',ns)
+        lock=asyncio.Lock()
+        camera=SimpleNamespace(_stream_retry_admission_lock=lock,p2p_streamer=SimpleNamespace(retry=True),
+            stream_status=status.IDLE,start_livestream=AsyncMock(return_value=True))
+        async with lock:
+            retry=asyncio.create_task(check(camera));await asyncio.sleep(0)
+            camera.start_livestream.assert_not_awaited();assert not retry.done()
+        await retry;camera.start_livestream.assert_awaited_once()
     asyncio.run(exercise())
