@@ -1,0 +1,78 @@
+"""Bounded direct HEVC still decoding for confirmed T8170 media.
+
+Adapted from the explicit-format approach in ha-eufy-sdk-bridge #214. Our
+transport already receives Annex-B video, so a still need not probe an RTSP
+relay a second time. This collector never opens or closes a camera session.
+"""
+from __future__ import annotations
+
+import asyncio
+from io import BytesIO
+
+MAX_INPUT_BYTES = 4 * 1024 * 1024
+MAX_DECODE_PIXELS = 4096 * 2160
+
+
+class HevcSnapshot:
+    """One capture's bounded packet queue and single-thread decoder."""
+
+    def __init__(self) -> None:
+        self._queue = asyncio.Queue(maxsize=32)
+        self._queued_bytes = 0
+        self._input_bytes = 0
+        self._decoder = None
+        self._closed = False
+
+    def feed(self, data: bytes) -> None:
+        if self._closed:
+            return
+        if (not data or len(data) > 2 * 1024 * 1024 or self._queue.full()
+                or self._input_bytes + len(data) > MAX_INPUT_BYTES):
+            self.close()
+            return
+        value = bytes(data)
+        self._input_bytes += len(value)
+        self._queued_bytes += len(value)
+        self._queue.put_nowait(value)
+
+    def close(self) -> None:
+        self._closed = True
+        while not self._queue.empty():
+            self._queue.get_nowait()
+        self._queued_bytes = 0
+        self._queue.put_nowait(None)
+
+    def _decode(self, data: bytes) -> bytes | None:
+        import av
+        if self._decoder is None:
+            self._decoder = av.CodecContext.create("hevc", "r")
+            self._decoder.thread_count = 1
+            self._decoder.options = {"max_pixels": str(MAX_DECODE_PIXELS)}
+        try:
+            for packet in self._decoder.parse(data):
+                for frame in self._decoder.decode(packet):
+                    if not 0 < frame.width <= 4096 or not 0 < frame.height <= 2160:
+                        return None
+                    output = BytesIO()
+                    frame.to_image().save(output, format="JPEG", quality=92)
+                    image = output.getvalue()
+                    if 0 < len(image) <= 2 * 1024 * 1024:
+                        return image
+        except av.FFmpegError:
+            return None
+        return None
+
+    async def image(self, timeout: float = 4) -> bytes | None:
+        try:
+            async with asyncio.timeout(timeout):
+                for _ in range(120):
+                    data = await self._queue.get()
+                    if data is None:
+                        return None
+                    self._queued_bytes -= len(data)
+                    image = await asyncio.to_thread(self._decode, data)
+                    if image and not self._closed:
+                        return image
+        except (TimeoutError, ImportError, OSError, ValueError):
+            return None
+        return None

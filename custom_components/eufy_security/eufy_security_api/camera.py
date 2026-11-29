@@ -68,6 +68,7 @@ class Camera(Device):
 
         self.video_queue = deque()
         self.audio_queue = deque()
+        self._snapshot_capture = None
         self.config = config
         self.voices = voices
         self.image_last_updated = None
@@ -123,6 +124,8 @@ class Camera(Device):
         self.stream_status = StreamStatus.IDLE
         self.video_queue = deque()
         self.audio_queue = deque()
+        if getattr(self, "_snapshot_capture", None) is not None:
+            self._snapshot_capture.close()
         if self.stream_stopped_listener is not None:
             await self.stream_stopped_listener()
 
@@ -140,11 +143,28 @@ class Camera(Device):
 
     async def _handle_livestream_video_data_received(self, event: Event):
         if self.stream_status != StreamStatus.IDLE:
-            self.video_queue.append(bytearray(event.data["buffer"]["data"]))
+            data = bytearray(event.data["buffer"]["data"])
+            self.video_queue.append(data)
+            capture = getattr(self, "_snapshot_capture", None)
+            if capture is not None:
+                capture.feed(data)
 
     async def _handle_livestream_audio_data_received(self, event: Event):
         pass
         # self.audio_queue.append(bytearray(event.data["buffer"]["data"]))
+
+    def begin_snapshot_capture(self):
+        """Observe only confirmed HEVC on an already-authorized T8170 capture."""
+        if str(self.model).upper() != "T8170" or self._snapshot_capture is not None:
+            return None
+        from .hevc_snapshot import HevcSnapshot
+        self._snapshot_capture = HevcSnapshot()
+        return self._snapshot_capture
+
+    def end_snapshot_capture(self, capture) -> None:
+        if self._snapshot_capture is capture:
+            self._snapshot_capture = None
+        capture.close()
 
     async def download_recording(self, path: str, cipher_id: int | None) -> dict:
         """Download one HomeBase recording into bounded memory."""

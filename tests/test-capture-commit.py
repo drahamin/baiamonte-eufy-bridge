@@ -313,3 +313,42 @@ def test_failed_or_cancelled_commit_restores_all_fields_without_publishing():
     asyncio.run(exercise())
     asyncio.run(exercise(cancelled=True))
     asyncio.run(exercise(newer_push=True))
+
+
+def test_direct_hevc_still_preserves_a_borrowed_stream_and_skips_ffmpeg_probe():
+    async def exercise(borrowed):
+        status = SimpleNamespace(IDLE='idle', STREAMING='streaming')
+        ffmpeg = SimpleNamespace(async_get_image=AsyncMock(return_value=OLD))
+        ns = dict(asyncio=asyncio, contextlib=contextlib, datetime=datetime,
+            timedelta=timedelta, timezone=timezone, ffmpeg=ffmpeg, StreamStatus=status,
+            STREAM_START_TIMEOUT_SECONDS=1, STREAM_TIMEOUT_SECONDS=1,
+            FailedCommandException=RuntimeError, WebSocketConnectionException=ConnectionError,
+            is_valid_snapshot=lambda image: image == FRESH)
+        capture = method('custom_components/eufy_security/camera.py', 'async_refresh_stale_snapshot', ns)
+        raw = SimpleNamespace(image=AsyncMock(return_value=FRESH))
+        product = SimpleNamespace(commands=['start_livestream', 'stop_livestream'],
+            image_last_updated=None, properties={}, stream_status=status.STREAMING if borrowed else status.IDLE,
+            begin_snapshot_capture=lambda: raw, end_snapshot_capture=lambda value: ended.append(value),
+            stop_livestream=AsyncMock())
+        ended = []
+        async def start():
+            product.stream_status = status.STREAMING
+            return True
+        product.start_livestream = AsyncMock(side_effect=start)
+        class Camera:
+            @property
+            def is_streaming(self): return product.stream_status == status.STREAMING
+        camera = Camera()
+        camera.product, camera.hass = product, object()
+        camera.coordinator = SimpleNamespace(stations={})
+        camera._scheduled_snapshot_lock = asyncio.Lock()
+        camera._commit_snapshot_capture = AsyncMock(return_value=True)
+        assert await capture(camera, force=True)
+        ffmpeg.async_get_image.assert_not_awaited()
+        assert ended == [raw]
+        assert product.stop_livestream.await_count == (0 if borrowed else 1)
+        assert product.start_livestream.await_count == (0 if borrowed else 1)
+        args = camera._commit_snapshot_capture.await_args.args
+        assert args[0] == FRESH and args[2] == 'explicit_live_capture:hevc_direct'
+    asyncio.run(exercise(False))
+    asyncio.run(exercise(True))

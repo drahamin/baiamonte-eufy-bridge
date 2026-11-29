@@ -179,3 +179,70 @@ describe("authenticated version-8 session control", () => {
   });
 
 });
+
+
+describe("app bundle standalone media frames", () => {
+  it.each(["T8134", "T8423", "T8441", "T84A1"].flatMap(model => ["unkeyed", "rsa", "ecc", "rsa-refused", "rsa-stale", "rsa-old-connection"].map(mode => [model,mode])))
+  ("uses %s app start/stop with the %s session slot", async (model, mode) => {
+    const p = protocol(), serial = model + "TEST";
+    Object.assign(p,{rawStation:{station_sn:serial,p2p_did:"TEST-12345678-ABC",member:{admin_user_id:"account"}},
+      deviceSNs:{0:{sn:serial}},gatewayCipherId:mode==="unkeyed"?0:mode==="rsa-refused"?65433:7,
+      gatewayRefusedLevel2:mode==="rsa-refused",
+      rsaGatewayGeneration:mode==="rsa-stale"?2:1,
+      appRsaMediaKey:{connection:mode==="rsa-old-connection"?0:1,lookup:1},
+      encryption:mode.startsWith("rsa")?EncryptionType.LEVEL_2:EncryptionType.LEVEL_1,
+      sessionGcmKey:mode==="ecc"?key:undefined,seqNumber:0,p2pDataSeqNumber:0,
+      MAX_COMMAND_QUEUE_TIMEOUT:10000,MAX_SEQUENCE_NUMBER:65535,MAX_AKNOWLEDGE_TIMEOUT:10000,
+      RESEND_NOT_ACKNOWLEDGED_COMMAND:10000,sendMessage:jest.fn().mockResolvedValue(undefined),
+      currentMessageState:{[P2PDataType.VIDEO]:{p2pStreaming:false}},waitForStreamData:jest.fn(),endStream:jest.fn()});
+    jest.useFakeTimers();
+    try {
+      await p._sendCommand({timestamp:Date.now(),p2pCommandType:InternalP2PCommandType.WithStringPayload,
+        p2pCommand:{commandType:CommandType.CMD_DOORBELL_SET_PAYLOAD,channel:0,value:JSON.stringify({commandType:1000,data:{encryptkey:"modulus"}})},nestedCommandType:1000});
+      const h=buildCommandHeader(0,CommandType.CMD_DOORBELL_SET_PAYLOAD).length;
+      const packet=p.sendMessage.mock.calls[0][3] as Buffer;
+      const open=(value:Buffer)=>mode==="ecc"?openSessionControl(value.subarray(h+10),key,8)!:
+        mode==="rsa"?decryptP2PData(value.subarray(h+10),Buffer.alloc(16,7)):value.subarray(h+10);
+      const start=JSON.parse(open(packet).toString().replace(/\0+$/, ""));
+      expect(start.commandType).toBe(1000); expect(start.data.cmd).toBe(1000);
+      expect(start.data.accountId).toBe("account");expect(start.data.account_id).toBe("account");
+      expect(start.data.streamtype).toBe(0);expect(start.data.video_type).toBe(12);
+      expect(start.data).not.toHaveProperty("msg_id");
+      expect(start.data.encryptkey).toBe(mode==="ecc"?p.getMediaEccPublicKey():"modulus");
+      expect(packet[h+7]).toBe(mode==="ecc"?8:mode==="rsa"?2:0);
+      expect(packet[h+8]).toBe(0);
+      await p._sendCommand({timestamp:Date.now(),p2pCommandType:InternalP2PCommandType.WithInt,
+        p2pCommand:{commandType:CommandType.CMD_STOP_REALTIME_MEDIA,channel:0,value:0}});
+      const stop=p.sendMessage.mock.calls[1][3] as Buffer;
+      expect(open(stop).subarray(0,4)).toEqual(Buffer.alloc(4));expect(stop[h+8]).toBe(0);
+      expect(p.p2pKey).toEqual(Buffer.alloc(16,7));
+    } finally {jest.clearAllTimers();jest.useRealTimers();}
+  });
+});
+
+
+describe("current RSA gateway media proof", () => {
+  it.each([true, false])("only a successful current unwrap establishes media proof (success=%s)", async success => {
+    const p=protocol(), pair=generateKeyPairSync("rsa",{modulusLength:1024}), plain=Buffer.alloc(16,3);
+    const data=Buffer.concat([Buffer.from([7,0,0,0]),publicEncrypt({key:pair.publicKey,padding:constants.RSA_PKCS1_PADDING},plain)]);
+    p.encryption=EncryptionType.LEVEL_2;p.rsaGatewayGeneration=1;p.appRsaMediaKey={connection:1,lookup:1};
+    p.api={getCipher:jest.fn().mockResolvedValue(success?{private_key:pair.privateKey.export({format:"pem",type:"pkcs8"}).toString()}:undefined)};
+    p.handleDataControl({...message(data,CommandType.CMD_GATEWAYINFO,0),version:1});
+    expect(p.appRsaMediaKey).toBeUndefined();
+    for(let i=0;i<12;i++)await Promise.resolve();
+    expect(p.appRsaMediaKey).toEqual(success?{connection:1,lookup:2}:undefined);
+    expect(p.p2pKey).toEqual(success?plain:Buffer.alloc(16,7));
+  });
+  it("a late older RSA lookup cannot reinstate media proof after the current lookup fails", async () => {
+    const p=protocol(), pair=generateKeyPairSync("rsa",{modulusLength:1024}), plain=Buffer.alloc(16,3);
+    const data=Buffer.concat([Buffer.from([7,0,0,0]),publicEncrypt({key:pair.publicKey,padding:constants.RSA_PKCS1_PADDING},plain)]);
+    let finish!: (value:unknown)=>void;
+    p.api={getCipher:jest.fn().mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;})).mockResolvedValueOnce(undefined)};
+    p.handleDataControl({...message(data,CommandType.CMD_GATEWAYINFO,0),version:1});
+    p.handleDataControl({...message(data,CommandType.CMD_GATEWAYINFO,0),version:1});
+    for(let i=0;i<12;i++)await Promise.resolve();
+    finish({private_key:pair.privateKey.export({format:"pem",type:"pkcs8"}).toString()});
+    for(let i=0;i<12;i++)await Promise.resolve();
+    expect(p.appRsaMediaKey).toBeUndefined();expect(p.p2pKey).toEqual(Buffer.alloc(16,7));
+  });
+});

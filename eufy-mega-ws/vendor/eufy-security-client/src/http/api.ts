@@ -165,7 +165,7 @@ export class HTTPApi extends TypedEmitter<HTTPApiEvents> {
   private apiSetParameters = "v1/app/upload_devs_params";
   private apiGetCiphers = "v2/app/cipher/get_ciphers";
   private nativeCipherRequests = new Map<string, Promise<Ciphers>>();
-  private nativeCipherProvider?: (ids: number[], userID: string, stationSN: string) => Promise<Ciphers>;
+  private nativeCipherProvider?: (ids: number[], userID: string, stationSN: string, requiredKey?: "ecc" | "rsa") => Promise<Ciphers>;
 
   private apiEventGetAllVideoRecord = "v2/event/app/get_all_video_record";
   private apiEventGetAllAlarmRecord = "v2/event/app/get_all_alarm_record";
@@ -1288,15 +1288,15 @@ export class HTTPApi extends TypedEmitter<HTTPApiEvents> {
     return false;
   }
 
-  public setNativeCipherProvider(provider: (ids: number[], userID: string, stationSN: string) => Promise<Ciphers>): void {
+  public setNativeCipherProvider(provider: (ids: number[], userID: string, stationSN: string, requiredKey?: "ecc" | "rsa") => Promise<Ciphers>): void {
     this.nativeCipherProvider = provider;
   }
 
   public async getCiphers(cipherIDs: number[], userID: string, stationSN?: string, requiredKey?: "ecc" | "rsa"): Promise<Ciphers> {
     let native: Ciphers = {};
     if (this.nativeCipherProvider && stationSN) {
-      const requestKey = JSON.stringify([stationSN, userID, [...cipherIDs].sort((a,b) => a-b)]);
-      const pending = this.nativeCipherRequests.get(requestKey) ?? (async () => this.nativeCipherProvider!(cipherIDs, userID, stationSN))();
+      const requestKey = JSON.stringify([stationSN, userID, requiredKey ?? "ecc", [...cipherIDs].sort((a,b) => a-b)]);
+      const pending = this.nativeCipherRequests.get(requestKey) ?? (async () => this.nativeCipherProvider!(cipherIDs, userID, stationSN, requiredKey))();
       this.nativeCipherRequests.set(requestKey, pending);
       try {
         const found = await pending;

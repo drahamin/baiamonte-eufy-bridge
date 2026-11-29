@@ -1,3 +1,4 @@
+import { hasAppOwnLiveCatalog, appOwnLiveStart } from "./appLiveCatalog";
 import { createSocket, Socket, RemoteInfo } from "dgram";
 import { createECDH } from "crypto";
 import { unwrapGatewaySessionKey, unwrapRsaGatewaySessionKey, openSessionControl, sealSessionControl } from "./sessionCrypto";
@@ -502,6 +503,8 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
   private sessionGcmSequence = 0;
   private keyGeneration = 0;
   private gatewayNegotiations = 0;
+  private rsaGatewayGeneration = 0;
+  private appRsaMediaKey?: { connection: number; lookup: number };
   /** Cipher announced by this connection's gateway-info response. Cipher 0 uses plaintext own-session commands. */
   private gatewayCipherId?: number;
   private gatewayRefusedLevel2 = false;
@@ -610,6 +613,8 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
     this.keyGeneration = (this.keyGeneration ?? 0) + 1;
     this.gatewayNegotiations = 0;
     this.gatewayCipherId = undefined;
+    this.rsaGatewayGeneration = 0;
+    this.appRsaMediaKey = undefined;
     this.gatewayRefusedLevel2 = false;
     this.clearCommandCount = 0;
     this.lockAESKeys.clear();
@@ -1233,7 +1238,13 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
                 value: JSON.stringify({commandType: ParamType.COMMAND_START_LIVESTREAM, data:{encryptkey:modulus}})}};
           }
         }
-        const refusedOwnStart = this.gatewayRefusedLevel2 && !this.sessionGcmKey &&
+        const appOwnMedia = ownChannel && hasAppOwnLiveCatalog(this.rawStation.station_sn) &&
+          this.gatewayCipherId !== undefined &&
+          ((message.p2pCommand.commandType === CommandType.CMD_DOORBELL_SET_PAYLOAD &&
+            message.nestedCommandType === ParamType.COMMAND_START_LIVESTREAM) ||
+           message.p2pCommand.commandType === CommandType.CMD_STOP_REALTIME_MEDIA);
+        const appOwnStart = appOwnMedia && message.nestedCommandType === ParamType.COMMAND_START_LIVESTREAM;
+        const refusedOwnStart = !appOwnMedia && this.gatewayRefusedLevel2 && !this.sessionGcmKey &&
           this.isOwnSessionChannel(message.p2pCommand.channel ?? 0) &&
           message.p2pCommand.commandType === CommandType.CMD_DOORBELL_SET_PAYLOAD &&
           message.nestedCommandType === ParamType.COMMAND_START_LIVESTREAM;
@@ -1251,7 +1262,7 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
         const channel = message.p2pCommand.channel !== undefined ? message.p2pCommand.channel : 0;
         let clearCommandNumber: number | undefined;
         let stringPayload = message.p2pCommand.value as string;
-        const encryptedOwnStart = this.isOwnSessionChannel(channel) &&
+        const encryptedOwnStart = !appOwnMedia && this.isOwnSessionChannel(channel) &&
           message.p2pCommand.commandType === CommandType.CMD_DOORBELL_SET_PAYLOAD &&
           message.nestedCommandType === ParamType.COMMAND_START_LIVESTREAM &&
           (this.sessionGcmKey || (this.gatewayCipherId !== 0 && !this.gatewayRefusedLevel2));
@@ -1268,18 +1279,18 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
               streamtype: 2, video_type: 12, timestamp: now, transaction: String(now)}});
         }
         const clearOwnSessionStart =
-          this.gatewayCipherId === 0 && !this.sessionGcmKey &&
+          !appOwnMedia && this.gatewayCipherId === 0 && !this.sessionGcmKey &&
           this.isOwnSessionChannel(channel) &&
           message.p2pCommand.commandType === CommandType.CMD_DOORBELL_SET_PAYLOAD &&
           message.nestedCommandType === ParamType.COMMAND_START_LIVESTREAM;
         const clearOwnSessionStop =
-          (this.gatewayCipherId === 0 || (this.gatewayRefusedLevel2 && !this.sessionGcmKey)) &&
+          !appOwnMedia && (this.gatewayCipherId === 0 || (this.gatewayRefusedLevel2 && !this.sessionGcmKey)) &&
           this.isOwnSessionChannel(channel) &&
           message.p2pCommand.commandType === CommandType.CMD_STOP_REALTIME_MEDIA;
 
         // The app uses the derived level-1 key for own-session media even when
         // RSA negotiation installed a separate ECB key for ordinary set-payloads.
-        const level1OwnMedia = !this.sessionGcmKey && this.gatewayCipherId !== 0 &&
+        const level1OwnMedia = !appOwnMedia && !this.sessionGcmKey && this.gatewayCipherId !== 0 &&
           !this.gatewayRefusedLevel2 && this.isOwnSessionChannel(channel) &&
           (encryptedOwnStart || message.p2pCommand.commandType === CommandType.CMD_STOP_REALTIME_MEDIA);
         const commandEncryption = level1OwnMedia ? EncryptionType.LEVEL_1 : this.encryption;
@@ -1384,7 +1395,32 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
             payload = buildVoidCommandPayload(channel);
             break;
         }
-        if (this.sessionGcmKey && message.p2pCommandType === InternalP2PCommandType.WithStringPayload &&
+        if (appOwnMedia) {
+          // The selected app bundles use their own JSON/native bodies and the
+          // session's actual key slot. A derived level-1 fallback is not a
+          // negotiated RSA slot on these standalone models.
+          const negotiated = !this.gatewayRefusedLevel2 && this.encryption === EncryptionType.LEVEL_2 && this.p2pKey?.length === 16 &&
+            this.appRsaMediaKey?.connection === this.keyGeneration && this.appRsaMediaKey?.lookup === this.rsaGatewayGeneration;
+          if (appOwnStart) {
+            const original = JSON.parse(stringPayload);
+            const mediaKey = this.sessionGcmKey ? this.getMediaEccPublicKey() : original.data?.encryptkey;
+            stringPayload = appOwnLiveStart(this.rawStation.station_sn, channel, this.rawStation.member.admin_user_id, mediaKey);
+            payload = this.sessionGcmKey ? sealSessionControl(Buffer.from(stringPayload), this.sessionGcmKey, this.sessionGcmSequence++, channel) :
+              buildCommandWithStringTypePayload(negotiated ? EncryptionType.LEVEL_2 : EncryptionType.NONE,
+                negotiated ? this.p2pKey : undefined, this.rawStation.station_sn, this.rawStation.p2p_did,
+                CommandType.CMD_DOORBELL_SET_PAYLOAD, stringPayload + (negotiated ? "\0" : ""), channel);
+          } else {
+            const stop = Buffer.alloc(4); stop.writeUInt32LE(channel);
+            payload = this.sessionGcmKey ? sealSessionControl(stop, this.sessionGcmKey, this.sessionGcmSequence++, channel) :
+              buildIntCommandPayload(negotiated ? EncryptionType.LEVEL_2 : EncryptionType.NONE,
+                negotiated ? this.p2pKey : undefined, this.rawStation.station_sn, this.rawStation.p2p_did,
+                CommandType.CMD_STOP_REALTIME_MEDIA, channel, "", channel);
+          }
+          payload[5] = this.seqNumber & 0xff;
+          payload[8] = 0; payload[9] = 0;
+          rootP2PLogger.info("App bundle standalone media command", {model:this.rawStation.station_sn.slice(0,5),
+            command:appOwnStart ? "start" : "stop", key:this.sessionGcmKey ? "gcm" : negotiated ? "rsa-ecb" : "unkeyed"});
+        } else if (this.sessionGcmKey && message.p2pCommandType === InternalP2PCommandType.WithStringPayload &&
             [CommandType.CMD_SET_PAYLOAD, CommandType.CMD_DOORBELL_SET_PAYLOAD].includes(message.p2pCommand.commandType)) {
           payload = sealSessionControl(Buffer.from(stringPayload), this.sessionGcmKey, this.sessionGcmSequence++, channel);
           if (this.isOwnSessionChannel(channel) && message.nestedCommandType === ParamType.COMMAND_START_LIVESTREAM) payload[8] = 10;
@@ -4516,6 +4552,8 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
           const generation = this.keyGeneration;
           const cipherID = data.readUInt16LE();
           const ecc = message.version === 8;
+          const rsaLookup = ecc ? undefined : (this.rsaGatewayGeneration = (this.rsaGatewayGeneration ?? 0) + 1);
+          if (!ecc) this.appRsaMediaKey = undefined;
           this.gatewayCipherId = cipherID;
           this.gatewayRefusedLevel2 = data.subarray(0, 4).equals(Buffer.from([0x99, 0xff, 0xff, 0xff]));
           this.gatewayNegotiations = (this.gatewayNegotiations ?? 0) + 1;
@@ -4531,9 +4569,10 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
                 // The header, not the model name or presence of an ECC key,
                 // chooses the branch. A failed RSA reply cannot erase GCM.
                 const key = unwrapRsaGatewaySessionKey(data, cipher.private_key);
-                if (key) {
+                if (key && rsaLookup === this.rsaGatewayGeneration) {
                   this.p2pKey = key;
                   this.encryption = EncryptionType.LEVEL_2;
+                  this.appRsaMediaKey = { connection: generation, lookup: rsaLookup! };
                 }
               }
             })

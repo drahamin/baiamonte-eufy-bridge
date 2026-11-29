@@ -404,10 +404,10 @@ export class MegaTransition {
       this.host.config.password!,
       persistentHttpApi
     );
-    transport.setNativeCipherProvider(async (ids, userID, stationSN) => {
+    transport.setNativeCipherProvider(async (ids, userID, stationSN, requiredKey) => {
       const mega = await this.getMegaApi();
       if (!mega.hasValidSession()) return {};
-      return mega.getSecurityCiphers(ids, userID, stationSN);
+      return mega.getSecurityCiphers(ids, userID, stationSN, requiredKey);
     });
     return transport;
   }
