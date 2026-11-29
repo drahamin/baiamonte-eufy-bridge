@@ -109,3 +109,43 @@ def test_parser_input_budget_cannot_be_reused_by_draining_queue(monkeypatch):
         capture.feed(b'x')
         assert capture._input_bytes == module.MAX_INPUT_BYTES
     asyncio.run(exercise())
+
+
+def test_h264_metadata_decodes_real_original_stream_without_a_relay():
+    import av
+    from fractions import Fraction
+    encoder = av.CodecContext.create('libx264', 'w')
+    encoder.width, encoder.height = 64, 48
+    encoder.pix_fmt = 'yuv420p'
+    encoder.time_base = Fraction(1, 1)
+    encoder.options = {'preset':'ultrafast', 'tune':'zerolatency'}
+    frame = av.VideoFrame.from_image(Image.new('RGB', (64,48), 'red'))
+    frame.pts = 0
+    raw = b''.join(bytes(packet) for packet in [*encoder.encode(frame), *encoder.encode(None)])
+    async def exercise():
+        capture = module.VideoSnapshot()
+        capture.feed(raw)  # Missing codec must not guess a parser.
+        assert capture._input_bytes == 0
+        capture.feed(raw + raw, 'H264')
+        image = await capture.image(timeout=2)
+        assert capture.codec == 'h264'
+        with Image.open(BytesIO(image)) as decoded:
+            assert decoded.size == (64,48)
+            red, green, blue = decoded.getpixel((32,24))
+            assert red > 200 and green < 40 and blue < 40
+        capture.close()
+    asyncio.run(exercise())
+
+
+def test_hevc_metadata_and_codec_switches_are_bounded():
+    async def exercise():
+        capture = module.VideoSnapshot()
+        raw = (ROOT / 'eufy-mega-ws/pro-events/fixtures/pro-still.hevc').read_bytes()
+        capture.feed(raw, {'not':'a codec'})
+        capture.feed(raw, 'UNKNOWN')
+        assert capture._input_bytes == 0
+        capture.feed(raw + raw, 'H265')
+        assert await capture.image(timeout=2)
+        capture.feed(raw, 'H264')
+        assert capture._closed and capture._queued_bytes == 0
+    asyncio.run(exercise())

@@ -147,18 +147,22 @@ class Camera(Device):
             self.video_queue.append(data)
             capture = getattr(self, "_snapshot_capture", None)
             if capture is not None:
-                capture.feed(data)
+                metadata = event.data.get("metadata")
+                codec = metadata.get("videoCodec") if isinstance(metadata, dict) else None
+                capture.feed(data, codec)
 
     async def _handle_livestream_audio_data_received(self, event: Event):
         pass
         # self.audio_queue.append(bytearray(event.data["buffer"]["data"]))
 
     def begin_snapshot_capture(self):
-        """Observe only confirmed HEVC on an already-authorized T8170 capture."""
-        if str(self.model).upper() != "T8170" or self._snapshot_capture is not None:
+        """Copy authorized media and decode only a reported H264/H265 codec."""
+        if self._snapshot_capture is not None:
             return None
-        from .hevc_snapshot import HevcSnapshot
-        self._snapshot_capture = HevcSnapshot()
+        from .hevc_snapshot import VideoSnapshot
+        # T8170's explicit HEVC format is independently confirmed. Other
+        # models wait for the bridge's per-packet codec metadata.
+        self._snapshot_capture = VideoSnapshot("hevc" if str(self.model).upper() == "T8170" else None)
         return self._snapshot_capture
 
     def end_snapshot_capture(self, capture) -> None:

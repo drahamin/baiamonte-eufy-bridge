@@ -1,4 +1,4 @@
-"""Bounded direct HEVC still decoding for confirmed T8170 media.
+"""Bounded direct H264/HEVC still decoding from authorized camera media.
 
 Adapted from the explicit-format approach in ha-eufy-sdk-bridge #214. Our
 transport already receives Annex-B video, so a still need not probe an RTSP
@@ -13,18 +13,25 @@ MAX_INPUT_BYTES = 4 * 1024 * 1024
 MAX_DECODE_PIXELS = 4096 * 2160
 
 
-class HevcSnapshot:
+class VideoSnapshot:
     """One capture's bounded packet queue and single-thread decoder."""
 
-    def __init__(self) -> None:
+    def __init__(self, codec: str | None = None) -> None:
+        self.codec = codec if codec in {"h264", "hevc"} else None
         self._queue = asyncio.Queue(maxsize=32)
         self._queued_bytes = 0
         self._input_bytes = 0
         self._decoder = None
         self._closed = False
 
-    def feed(self, data: bytes) -> None:
-        if self._closed:
+    def feed(self, data: bytes, codec: str | None = None) -> None:
+        selected = {"H264": "h264", "H265": "hevc"}.get(codec) if isinstance(codec, str) else None
+        if selected and self.codec and selected != self.codec:
+            self.close()
+            return
+        if selected:
+            self.codec = selected
+        if self._closed or self.codec is None:
             return
         if (not data or len(data) > 2 * 1024 * 1024 or self._queue.full()
                 or self._input_bytes + len(data) > MAX_INPUT_BYTES):
@@ -45,7 +52,7 @@ class HevcSnapshot:
     def _decode(self, data: bytes) -> bytes | None:
         import av
         if self._decoder is None:
-            self._decoder = av.CodecContext.create("hevc", "r")
+            self._decoder = av.CodecContext.create(self.codec, "r")
             self._decoder.thread_count = 1
             self._decoder.options = {"max_pixels": str(MAX_DECODE_PIXELS)}
         try:
@@ -76,3 +83,10 @@ class HevcSnapshot:
         except (TimeoutError, ImportError, OSError, ValueError):
             return None
         return None
+
+
+class HevcSnapshot(VideoSnapshot):
+    """Compatibility wrapper for the confirmed T8170 HEVC path."""
+
+    def __init__(self) -> None:
+        super().__init__("hevc")

@@ -345,6 +345,10 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
             self._last_image = snapshot
         if self._last_image is None:
             return None
+        # Fresh decoded stream frames are the recognition/evidence source.
+        # Thumbnail presentation adjustments must not rewrite these pixels.
+        if "live_capture" in str(getattr(self.product, "snapshot_source", "")):
+            return self._last_image
         return await self.hass.async_add_executor_job(
             enhance_dashboard_snapshot, self._last_image
         )
@@ -387,7 +391,7 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
             owns_stream = not self.is_streaming
             captured_at = None
             raw_capture = None
-            direct_hevc = False
+            direct_codec = None
             begin_capture = getattr(self.product, "begin_snapshot_capture", None)
             if callable(begin_capture):
                 raw_capture = begin_capture()
@@ -431,8 +435,9 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
                 deadline = asyncio.get_running_loop().time() + STREAM_TIMEOUT_SECONDS
                 if raw_capture is not None:
                     frame = await raw_capture.image(timeout=4)
-                    direct_hevc = is_valid_snapshot(frame)
-                    if not direct_hevc:
+                    if is_valid_snapshot(frame):
+                        direct_codec = getattr(raw_capture, "codec", "hevc")
+                    else:
                         frame = None
                 while frame is None and asyncio.get_running_loop().time() < deadline:
                     if self.is_streaming:
@@ -480,8 +485,9 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
 
             # Cleanup can replay an older bridge picture. Commit afterwards.
             return await self._commit_snapshot_capture(
-                frame, captured_at, ("explicit_live_capture:hevc_direct" if force else "scheduled_live_capture:hevc_direct")
-                if direct_hevc else ("explicit_live_capture" if force else "scheduled_live_capture")
+                frame, captured_at, ("explicit_live_capture:" if force else "scheduled_live_capture:")
+                + ("hevc_direct" if direct_codec == "hevc" else "h264_direct")
+                if direct_codec else ("explicit_live_capture" if force else "scheduled_live_capture")
             )
 
     async def _capture_pro_snapshot(self, station) -> bool:
