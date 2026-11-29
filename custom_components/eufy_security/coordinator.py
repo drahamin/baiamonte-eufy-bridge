@@ -95,6 +95,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         self._snapshot_refresh_lock = asyncio.Lock()
         self.camera_snapshot_refreshers = []
         self._scheduled_snapshot_attempts: dict[str, float] = {}
+        self._snapshot_session_lock = asyncio.Lock()
         self._daily_snapshot_task: asyncio.Task | None = None
         self._daily_snapshot_unsub = None
         self._snapshot_cache_task: asyncio.Task | None = None
@@ -669,22 +670,23 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             candidates.append((last_attempt if last_attempt is not None else -1,
                                updated.timestamp() if known else 0, refresh, product))
         for _, _, refresh, product in sorted(candidates, key=lambda value: value[:2])[:3]:
-            # A user may open a stream after selection. Never start a background
-            # capture beside it, including on another camera attached to its hub.
-            if not self.available or self._pro_evidence_lock.locked() or any(
-                getattr(device, "stream_status", StreamStatus.IDLE) != StreamStatus.IDLE
-                for device in self.devices.values()
-            ):
-                summary["deferred"] = True
-                break
-            self._scheduled_snapshot_attempts[product.serial_no] = self.hass.loop.time()
-            summary["attempted"] += 1
-            try:
-                async with asyncio.timeout(125):
-                    if await refresh(force=False):
-                        summary["captured"] += 1
-            except Exception as exc:  # One camera cannot starve the remaining inventory.
-                _LOGGER.warning("Scheduled still capture deferred: %s", type(exc).__name__)
+            async with self._snapshot_session_lock:
+                # A user may open a stream after selection. Never start a background
+                # capture beside it, including on another camera attached to its hub.
+                if not self.available or self._pro_evidence_lock.locked() or any(
+                    getattr(device, "stream_status", StreamStatus.IDLE) != StreamStatus.IDLE
+                    for device in self.devices.values()
+                ):
+                    summary["deferred"] = True
+                    break
+                self._scheduled_snapshot_attempts[product.serial_no] = self.hass.loop.time()
+                summary["attempted"] += 1
+                try:
+                    async with asyncio.timeout(125):
+                        if await refresh(force=False):
+                            summary["captured"] += 1
+                except Exception as exc:  # One camera cannot starve the remaining inventory.
+                    _LOGGER.warning("Scheduled still capture deferred: %s", type(exc).__name__)
             if summary["attempted"] < min(3, len(candidates)):
                 await asyncio.sleep(5)
         self._scheduled_snapshot_attempts = {

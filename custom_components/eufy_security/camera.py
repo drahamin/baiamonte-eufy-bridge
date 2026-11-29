@@ -564,17 +564,38 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         self.async_write_ha_state()
         return True
 
+    async def _retire_failed_stream_start(self, *, rtsp: bool = False) -> None:
+        """Retire this failed start and leave no permanent PREPARING state."""
+        try:
+            async with asyncio.timeout(8):
+                if rtsp:
+                    await self.product.stop_rtsp_livestream()
+                else:
+                    await self.product.stop_livestream()
+        except Exception as exc:
+            _LOGGER.warning("Failed stream-start cleanup deferred: %s", type(exc).__name__)
+        finally:
+            self.product.stream_status = StreamStatus.IDLE
+            await self._stop_hass_streaming()
+            self.async_write_ha_state()
+
     async def _start_livestream(self) -> None:
-        """Start a P2P source for the bounded camera proxy request."""
+        """Start a user source independently of scheduled capture ownership."""
         self._cancel_pending_stream_stop()
-        async with self._scheduled_snapshot_lock:
+        async with self.coordinator._snapshot_session_lock, self._scheduled_snapshot_lock:
             if self.is_streaming:
                 self.async_write_ha_state()
                 return
-            if await self.product.start_livestream() is False:
-                raise ServiceValidationError(
-                    f"{self.product.model} opened P2P but delivered no media"
-                )
+            started = False
+            try:
+                started = await self.product.start_livestream()
+                if not started:
+                    raise ServiceValidationError(
+                        f"{self.product.model} opened P2P but delivered no media"
+                    )
+            finally:
+                if not started:
+                    await self._retire_failed_stream_start()
             self.async_write_ha_state()
 
     async def _stop_livestream(self) -> None:
@@ -601,12 +622,18 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         await super().async_will_remove_from_hass()
 
     async def _start_rtsp_livestream(self) -> None:
-        """Start the device RTSP source without creating an orphan HA worker."""
-        async with self._scheduled_snapshot_lock:
-            if await self.product.start_rtsp_livestream() is False:
-                raise ServiceValidationError(
-                    f"{self.product.model} did not deliver an RTSP stream"
-                )
+        """Start RTSP under the same ownership boundary as scheduled stills."""
+        async with self.coordinator._snapshot_session_lock, self._scheduled_snapshot_lock:
+            started = False
+            try:
+                started = await self.product.start_rtsp_livestream()
+                if not started:
+                    raise ServiceValidationError(
+                        f"{self.product.model} did not deliver an RTSP stream"
+                    )
+            finally:
+                if not started:
+                    await self._retire_failed_stream_start(rtsp=True)
             self.async_write_ha_state()
 
     async def _stop_rtsp_livestream(self) -> None:

@@ -23,7 +23,7 @@ def harness():
     exec(compile(ast.Module(body=[node],type_ignores=[]),'coordinator.py','exec'),ns)
     clock=[10000.0]
     owner=SimpleNamespace(available=True, devices={}, camera_snapshot_refreshers=[],
-        _scheduled_snapshot_attempts={},_pro_evidence_lock=asyncio.Lock(),hass=SimpleNamespace(loop=SimpleNamespace(time=lambda:clock[0])))
+        _scheduled_snapshot_attempts={},_pro_evidence_lock=asyncio.Lock(),_snapshot_session_lock=asyncio.Lock(),hass=SimpleNamespace(loop=SimpleNamespace(time=lambda:clock[0])))
     calls=[]
     def add(serial, hours=20, *, source='capture', present=True, connected=True, state='idle', result=False):
         product=SimpleNamespace(serial_no=serial,properties={'connected':connected},stream_status=state,
@@ -134,4 +134,19 @@ def test_sixteen_persistent_failures_all_get_a_turn_before_earlier_retries():
             clock[0]+=1800
         assert {serial for serial,_ in calls} == {str(index) for index in range(16)}
         assert [serial for serial,_ in calls[:16]] == [str(index) for index in range(16)]
+    asyncio.run(exercise())
+
+
+def test_user_start_on_another_camera_serializes_with_the_inventory_check():
+    async def exercise():
+        run,owner,add,calls,*_=harness()
+        first=add('snapshot',hours=30)
+        user=add('user',hours=0)
+        await owner._snapshot_session_lock.acquire()
+        scheduled=asyncio.create_task(run(owner));await asyncio.sleep(0)
+        assert not scheduled.done() and not calls
+        # The user completes startup while holding the shared session lock.
+        user.stream_status=STATUS.STREAMING
+        owner._snapshot_session_lock.release()
+        assert (await scheduled)['deferred'] and not calls
     asyncio.run(exercise())

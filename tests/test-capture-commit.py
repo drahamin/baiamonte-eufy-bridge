@@ -384,7 +384,7 @@ def test_scheduled_capture_waits_for_user_start_and_never_stops_it():
         class Camera:
             @property
             def is_streaming(self):return product.stream_status==status.STREAMING
-        camera=Camera();camera.product=product;camera.coordinator=SimpleNamespace(stations={})
+        camera=Camera();camera.product=product;camera.coordinator=SimpleNamespace(stations={},_snapshot_session_lock=asyncio.Lock())
         camera._scheduled_snapshot_lock=asyncio.Lock();camera._cancel_pending_stream_stop=lambda:None
         camera.async_write_ha_state=lambda:None
         user=asyncio.create_task(start(camera));await entered.wait()
@@ -417,7 +417,7 @@ def test_user_start_waits_until_capture_owned_cleanup_finishes():
         class Camera:
             @property
             def is_streaming(self):return product.stream_status==status.STREAMING
-        camera=Camera();camera.product=product;camera.coordinator=SimpleNamespace(stations={})
+        camera=Camera();camera.product=product;camera.coordinator=SimpleNamespace(stations={},_snapshot_session_lock=asyncio.Lock())
         camera._scheduled_snapshot_lock=asyncio.Lock();camera._cancel_pending_stream_stop=lambda:None
         camera.async_write_ha_state=lambda:None;camera._commit_snapshot_capture=AsyncMock(return_value=True)
         camera.hass=object();camera.stream_source=AsyncMock(return_value='test')
@@ -427,4 +427,30 @@ def test_user_start_waits_until_capture_owned_cleanup_finishes():
         release.set();assert await scheduled
         await user;assert order==['start','capture cleanup','start']
         assert product.stream_status==status.STREAMING
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('rtsp', [False,True])
+@pytest.mark.parametrize('failure', [False,TimeoutError])
+def test_failed_user_start_is_retired_instead_of_blocking_all_background_work(rtsp, failure):
+    import logging
+    async def exercise():
+        status=SimpleNamespace(IDLE='idle',PREPARING='preparing')
+        ns=dict(asyncio=asyncio,StreamStatus=status,ServiceValidationError=RuntimeError,_LOGGER=logging.getLogger('test'))
+        start=method('custom_components/eufy_security/camera.py','_start_rtsp_livestream' if rtsp else '_start_livestream',ns)
+        cleanup=method('custom_components/eufy_security/camera.py','_retire_failed_stream_start',ns)
+        async def failed():
+            product.stream_status=status.PREPARING
+            if failure:raise failure()
+            return False
+        product=SimpleNamespace(model='synthetic',stream_status=status.IDLE,start_livestream=failed,start_rtsp_livestream=failed,
+            stop_livestream=AsyncMock(),stop_rtsp_livestream=AsyncMock())
+        camera=SimpleNamespace(product=product,is_streaming=False,_scheduled_snapshot_lock=asyncio.Lock(),
+            coordinator=SimpleNamespace(_snapshot_session_lock=asyncio.Lock()),_cancel_pending_stream_stop=lambda:None,
+            _stop_hass_streaming=AsyncMock(),async_write_ha_state=lambda:None)
+        camera._retire_failed_stream_start=MethodType(cleanup,camera)
+        with pytest.raises((RuntimeError,TimeoutError)):await start(camera)
+        assert product.stream_status==status.IDLE
+        (product.stop_rtsp_livestream if rtsp else product.stop_livestream).assert_awaited_once()
+        assert not camera._scheduled_snapshot_lock.locked() and not camera.coordinator._snapshot_session_lock.locked()
     asyncio.run(exercise())
