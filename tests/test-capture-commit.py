@@ -555,13 +555,18 @@ def test_automatic_retry_waits_for_inventory_capture_admission():
 
 
 @pytest.mark.parametrize('window', [0.35,2])
-def test_late_native_frame_remains_eligible_during_relay_probe(window):
+@pytest.mark.parametrize('relay_wins', [False,True])
+def test_late_native_frame_remains_eligible_during_relay_probe(window, relay_wins):
     async def exercise():
         status=SimpleNamespace(IDLE='idle',STREAMING='streaming')
-        release=asyncio.Event();ended=[]
+        release=asyncio.Event();ended=[];cancelled=[]
         async def native_image(timeout):
-            await release.wait();return FRESH
+            try:
+                await release.wait();return FRESH
+            except asyncio.CancelledError:
+                cancelled.append(True);raise
         async def relay_probe(*_):
+            if relay_wins:return FRESH
             release.set();return None
         raw=SimpleNamespace(image=native_image,codec='h264')
         product=SimpleNamespace(commands=['start_livestream','stop_livestream'],image_last_updated=None,
@@ -580,6 +585,7 @@ def test_late_native_frame_remains_eligible_during_relay_probe(window):
         capture=method('custom_components/eufy_security/camera.py','async_refresh_stale_snapshot',ns)
         assert await capture(camera,force=True)
         assert camera._commit_snapshot_capture.await_args.args[0]==FRESH
-        assert camera._commit_snapshot_capture.await_args.args[2]=='explicit_live_capture:h264_direct'
+        assert camera._commit_snapshot_capture.await_args.args[2]==('explicit_live_capture' if relay_wins else 'explicit_live_capture:h264_direct')
+        assert cancelled==([True] if relay_wins else [])
         assert ended==[raw];product.stop_livestream.assert_not_awaited()
     asyncio.run(exercise())
