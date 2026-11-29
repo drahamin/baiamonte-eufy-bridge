@@ -437,13 +437,18 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
                 while frame is None and asyncio.get_running_loop().time() < deadline:
                     if self.is_streaming:
                         with contextlib.suppress(asyncio.TimeoutError):
-                            frame = await asyncio.wait_for(
+                            candidate = await asyncio.wait_for(
                                 ffmpeg.async_get_image(
                                     self.hass,
                                     await self.stream_source(),
                                 ),
-                                timeout=4,
+                                timeout=min(4, max(0.01, deadline - asyncio.get_running_loop().time())),
                             )
+                            # A relay can acknowledge a stream before its first
+                            # decodable keyframe. Empty/invalid output is a pending
+                            # frame, not the end of this bounded capture attempt.
+                            if is_valid_snapshot(candidate):
+                                frame = candidate
                     if frame is None:
                         await asyncio.sleep(0.5)
                 if not is_valid_snapshot(frame):
