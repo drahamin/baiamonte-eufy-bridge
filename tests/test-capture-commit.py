@@ -552,3 +552,40 @@ def test_automatic_retry_waits_for_inventory_capture_admission():
             camera.start_livestream.assert_not_awaited();assert not retry.done()
         await retry;camera.start_livestream.assert_awaited_once()
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('window', [0.35,2])
+@pytest.mark.parametrize('relay_wins', [False,True])
+def test_late_native_frame_remains_eligible_during_relay_probe(window, relay_wins):
+    async def exercise():
+        status=SimpleNamespace(IDLE='idle',STREAMING='streaming')
+        release=asyncio.Event();ended=[];cancelled=[]
+        async def native_image(timeout):
+            try:
+                await release.wait();return FRESH
+            except asyncio.CancelledError:
+                cancelled.append(True);raise
+        async def relay_probe(*_):
+            if relay_wins:return FRESH
+            release.set();return None
+        raw=SimpleNamespace(image=native_image,codec='h264')
+        product=SimpleNamespace(commands=['start_livestream','stop_livestream'],image_last_updated=None,
+            properties={},stream_status=status.STREAMING,begin_snapshot_capture=lambda:raw,
+            end_snapshot_capture=lambda value:ended.append(value),stop_livestream=AsyncMock())
+        class Camera:
+            @property
+            def is_streaming(self):return product.stream_status==status.STREAMING
+        camera=Camera();camera.product=product;camera.hass=object();camera.coordinator=SimpleNamespace(stations={})
+        camera._scheduled_snapshot_lock=asyncio.Lock();camera.stream_source=AsyncMock(return_value='test')
+        camera._commit_snapshot_capture=AsyncMock(return_value=True)
+        ns=dict(asyncio=asyncio,contextlib=contextlib,datetime=datetime,timedelta=timedelta,timezone=timezone,
+            StreamStatus=status,STREAM_START_TIMEOUT_SECONDS=1,STREAM_TIMEOUT_SECONDS=window,
+            FailedCommandException=RuntimeError,WebSocketConnectionException=ConnectionError,
+            is_valid_snapshot=lambda b:b==FRESH,ffmpeg=SimpleNamespace(async_get_image=relay_probe))
+        capture=method('custom_components/eufy_security/camera.py','async_refresh_stale_snapshot',ns)
+        assert await capture(camera,force=True)
+        assert camera._commit_snapshot_capture.await_args.args[0]==FRESH
+        assert camera._commit_snapshot_capture.await_args.args[2]==('explicit_live_capture' if relay_wins else 'explicit_live_capture:h264_direct')
+        assert cancelled==([True] if relay_wins else [])
+        assert ended==[raw];product.stop_livestream.assert_not_awaited()
+    asyncio.run(exercise())
