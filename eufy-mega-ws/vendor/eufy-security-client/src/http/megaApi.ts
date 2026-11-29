@@ -1206,7 +1206,7 @@ export class MegaHTTPApi {
   }
 
   /** Station-scoped native cipher read, using the security gateway's own ECDH identity. */
-  public async getSecurityCiphers(cipherIDs: number[], userID: string, stationSN: string): Promise<Ciphers> {
+  public async getSecurityCiphers(cipherIDs: number[], userID: string, stationSN: string, requiredKey?: "ecc" | "rsa"): Promise<Ciphers> {
     if (!this.authToken || !this.userId) throw new Error("Native security cipher read requires authentication");
     if (!cipherIDs.length || cipherIDs.length > 32 || cipherIDs.some(id => !Number.isInteger(id) || id < 0 || id > 65535))
       throw new Error("Invalid native cipher request");
@@ -1214,7 +1214,8 @@ export class MegaHTTPApi {
     if (!region) throw new Error("Unsupported security service region");
     const host = region === "us" ? "security-app.eufylife.com" : `security-app-${region}.eufylife.com`;
     const requestToken = this.authToken;
-    const cacheKey = JSON.stringify([requestToken, userID, stationSN, [...cipherIDs].sort((a,b)=>a-b)]);
+    const serialField = requiredKey === "rsa" ? "sn" : "station_sn";
+    const cacheKey = JSON.stringify([requestToken, userID, stationSN, serialField, [...cipherIDs].sort((a,b)=>a-b)]);
     const cached = this.nativeCipherCache.get(cacheKey);
     if (cached && cached.expires > Date.now()) return cached.ciphers;
     const controller = new AbortController();
@@ -1224,7 +1225,7 @@ export class MegaHTTPApi {
     });
     try {
       const { result, identity } = await Promise.race([this.callWithIdentity(host, "/v3/app/cipher/get_ciphers", {
-        cipher_ids: cipherIDs, user_id: userID, station_sn: stationSN,
+        cipher_ids: cipherIDs, user_id: userID, [serialField]: stationSN,
       }, controller.signal, requestToken), deadline]);
       if (requestToken !== this.authToken) throw new Error("Security request authentication changed");
       if (result.code !== 0) throw new Error(`Native security cipher request failed: ${result.code}`);

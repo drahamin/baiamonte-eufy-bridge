@@ -386,6 +386,11 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
             started = False
             owns_stream = not self.is_streaming
             captured_at = None
+            raw_capture = None
+            direct_hevc = False
+            begin_capture = getattr(self.product, "begin_snapshot_capture", None)
+            if callable(begin_capture):
+                raw_capture = begin_capture()
             try:
                 # A user-opened stream can supply the explicit still without a
                 # second P2P command. If the bridge instead retained a stale
@@ -424,6 +429,11 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
 
                 frame = None
                 deadline = asyncio.get_running_loop().time() + STREAM_TIMEOUT_SECONDS
+                if raw_capture is not None:
+                    frame = await raw_capture.image(timeout=4)
+                    direct_hevc = is_valid_snapshot(frame)
+                    if not direct_hevc:
+                        frame = None
                 while frame is None and asyncio.get_running_loop().time() < deadline:
                     if self.is_streaming:
                         with contextlib.suppress(asyncio.TimeoutError):
@@ -446,6 +456,8 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
             ):
                 return False
             finally:
+                if raw_capture is not None:
+                    self.product.end_snapshot_capture(raw_capture)
                 # A timed-out start may still have reached the bridge. Always
                 # retire a capture-owned session, including failed/cancelled starts.
                 # A stream borrowed from a user remains theirs to close.
@@ -463,7 +475,8 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
 
             # Cleanup can replay an older bridge picture. Commit afterwards.
             return await self._commit_snapshot_capture(
-                frame, captured_at, "explicit_live_capture" if force else "scheduled_live_capture"
+                frame, captured_at, ("explicit_live_capture:hevc_direct" if force else "scheduled_live_capture:hevc_direct")
+                if direct_hevc else ("explicit_live_capture" if force else "scheduled_live_capture")
             )
 
     async def _capture_pro_snapshot(self, station) -> bool:

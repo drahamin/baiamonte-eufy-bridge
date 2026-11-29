@@ -1,3 +1,10 @@
+## 1.6.79
+
+- Select `sn` for native RSA cipher lookup and `station_sn` for ECC; scope cached/coalesced reads to the key kind.
+- Adapt the November 26 app bundle's standalone media frames for T8134, T8423, T8441 and T84A1, including their start/stop bodies and negotiated session-key handling. Other model/topology paths are retained.
+- Security 9.6.51 can decode explicit T8170 HEVC stills directly from bounded copies of the existing media, with the previous relay/FFmpeg path as fallback. Viewing a dashboard never starts playback.
+- Client 4.1.1-mega.53. Separate Baiamonte and Miami backups and field verification are required.
+
 ## 1.6.78
 
 - Prefer the authenticated v3, station-scoped security cipher endpoint used by the current SDK, with its own regional gateway identity and bootstrap.

@@ -23,7 +23,7 @@ function apiWith(handler: (url: string, opts: any) => Promise<any>) {
   api.got = jest.fn(handler);
   return api;
 }
-function handshakeServer(seen: any[], region = "us") {
+function handshakeServer(seen: any[], region = "us", serialField = "station_sn") {
   const peer = createECDH("prime256v1");
   peer.setPrivateKey(Buffer.alloc(32, 2));
   let shared = "";
@@ -67,7 +67,7 @@ function handshakeServer(seen: any[], region = "us") {
     expect(JSON.parse(megaDecryptBody(opts.body, sharedKeyToAesKey(shared)))).toEqual({
       cipher_ids: [7],
       user_id: "owner",
-      station_sn: "T84A1TEST",
+      [serialField]: "T84A1TEST",
     });
     return {
       statusCode: 200,
@@ -92,6 +92,13 @@ describe("native security cipher transport", () => {
       wrong = presetDecrypt(JSON.parse(seen[0].opts.body).client_public_key, MEGA_PRESET_KEY);
     } catch {}
     expect(wrong).not.toBe(presetDecrypt(JSON.parse(seen[0].opts.body).client_public_key, SECURITY_PRESET_KEY));
+  });
+  it.each(["rsa", "ecc"] as const)("uses the native %s serial field and keeps its cache separate", async kind => {
+    const seen: any[] = [], api = apiWith(handshakeServer(seen, "us", kind === "rsa" ? "sn" : "station_sn"));
+    await api.getSecurityCiphers([7], "owner", "T84A1TEST", kind);
+    await api.getSecurityCiphers([7], "owner", "T84A1TEST", kind);
+    expect(seen).toHaveLength(2);
+    expect(api.nativeCipherCache.keys().next().value).toContain(kind === "rsa" ? '"sn"' : '"station_sn"');
   });
   it("never exports or restores security-host identities", async () => {
     const api = apiWith(handshakeServer([]));
@@ -348,7 +355,7 @@ it("registers native reads without replaying login when the Mega session is expi
     expect(mega.login).not.toHaveBeenCalled();
     mega.hasValidSession.mockReturnValue(true);
     expect(await provider([7], "owner", "T84A1TEST")).toEqual({ 7: row });
-    expect(mega.getSecurityCiphers).toHaveBeenCalledWith([7], "owner", "T84A1TEST");
+    expect(mega.getSecurityCiphers).toHaveBeenCalledWith([7], "owner", "T84A1TEST", undefined);
   } finally {
     initialize.mockRestore();
   }

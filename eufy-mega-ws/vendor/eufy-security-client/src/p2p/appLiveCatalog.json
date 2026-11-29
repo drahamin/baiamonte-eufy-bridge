@@ -1,0 +1,52 @@
+{
+  "source": {
+    "repository": "mega-yfue/eufy-sdk",
+    "commit": "f4677f34a7db2626195456b375616af6b56a661f",
+    "corpus": "2026-11-26",
+    "bundles": {
+      "T8134": "7ab1f49a4bba",
+      "T8423": "dbd3abdd8934",
+      "T8441": "b1dee5f09c17",
+      "T84A1": "76518d1bc918"
+    }
+  },
+  "models": [
+    "T8134",
+    "T8423",
+    "T8441",
+    "T84A1"
+  ],
+  "standalone": {
+    "start": {
+      "cmd": 1700,
+      "body": "json1700",
+      "channel": "$channel",
+      "payload": {
+        "cmd": 1000,
+        "mChannel": "$channel",
+        "account_id": "$userId",
+        "mValueStrSub": "$userId",
+        "mValue3": 0,
+        "mValue5": 0,
+        "restore": 0,
+        "video_type": 12,
+        "encryptkey": "$key",
+        "entrytype": "$entryType",
+        "accountId": "$userId",
+        "camera_type": 0,
+        "ivalue": 1,
+        "streamtype": 0,
+        "transaction": "$now"
+      },
+      "subCmd": 1000,
+      "timeoutMs": 15000
+    },
+    "stop": {
+      "cmd": 1004,
+      "body": "native",
+      "channel": "$channel",
+      "payload": {},
+      "layout": "u32-ch"
+    }
+  }
+}

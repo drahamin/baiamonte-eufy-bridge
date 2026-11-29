@@ -179,3 +179,40 @@ describe("authenticated version-8 session control", () => {
   });
 
 });
+
+
+describe("app bundle standalone media frames", () => {
+  it.each(["T8134", "T8423", "T8441", "T84A1"].flatMap(model => ["unkeyed", "rsa", "ecc"].map(mode => [model,mode])))
+  ("uses %s app start/stop with the %s session slot", async (model, mode) => {
+    const p = protocol(), serial = model + "TEST";
+    Object.assign(p,{rawStation:{station_sn:serial,p2p_did:"TEST-12345678-ABC",member:{admin_user_id:"account"}},
+      deviceSNs:{0:{sn:serial}},gatewayCipherId:mode==="unkeyed"?0:7,
+      encryption:mode==="rsa"?EncryptionType.LEVEL_2:EncryptionType.LEVEL_1,
+      sessionGcmKey:mode==="ecc"?key:undefined,seqNumber:0,p2pDataSeqNumber:0,
+      MAX_COMMAND_QUEUE_TIMEOUT:10000,MAX_SEQUENCE_NUMBER:65535,MAX_AKNOWLEDGE_TIMEOUT:10000,
+      RESEND_NOT_ACKNOWLEDGED_COMMAND:10000,sendMessage:jest.fn().mockResolvedValue(undefined),
+      currentMessageState:{[P2PDataType.VIDEO]:{p2pStreaming:false}},waitForStreamData:jest.fn(),endStream:jest.fn()});
+    jest.useFakeTimers();
+    try {
+      await p._sendCommand({timestamp:Date.now(),p2pCommandType:InternalP2PCommandType.WithStringPayload,
+        p2pCommand:{commandType:CommandType.CMD_DOORBELL_SET_PAYLOAD,channel:0,value:JSON.stringify({commandType:1000,data:{encryptkey:"modulus"}})},nestedCommandType:1000});
+      const h=buildCommandHeader(0,CommandType.CMD_DOORBELL_SET_PAYLOAD).length;
+      const packet=p.sendMessage.mock.calls[0][3] as Buffer;
+      const open=(value:Buffer)=>mode==="ecc"?openSessionControl(value.subarray(h+10),key,8)!:
+        mode==="rsa"?decryptP2PData(value.subarray(h+10),Buffer.alloc(16,7)):value.subarray(h+10);
+      const start=JSON.parse(open(packet).toString().replace(/\0+$/, ""));
+      expect(start.commandType).toBe(1000); expect(start.data.cmd).toBe(1000);
+      expect(start.data.accountId).toBe("account");expect(start.data.account_id).toBe("account");
+      expect(start.data.streamtype).toBe(0);expect(start.data.video_type).toBe(12);
+      expect(start.data).not.toHaveProperty("msg_id");
+      expect(start.data.encryptkey).toBe(mode==="ecc"?p.getMediaEccPublicKey():"modulus");
+      expect(packet[h+7]).toBe(mode==="ecc"?8:mode==="rsa"?2:0);
+      expect(packet[h+8]).toBe(0);
+      await p._sendCommand({timestamp:Date.now(),p2pCommandType:InternalP2PCommandType.WithInt,
+        p2pCommand:{commandType:CommandType.CMD_STOP_REALTIME_MEDIA,channel:0,value:0}});
+      const stop=p.sendMessage.mock.calls[1][3] as Buffer;
+      expect(open(stop).subarray(0,4)).toEqual(Buffer.alloc(4));expect(stop[h+8]).toBe(0);
+      expect(p.p2pKey).toEqual(Buffer.alloc(16,7));
+    } finally {jest.clearAllTimers();jest.useRealTimers();}
+  });
+});
