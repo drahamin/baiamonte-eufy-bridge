@@ -160,3 +160,31 @@ def test_privacy_disabled_cameras_are_never_woken_by_maintenance():
         assert (await run(owner))['captured']==1
         assert calls==[('allowed',False)]
     asyncio.run(exercise())
+
+
+def test_worker_ownership_is_published_on_start_and_completion_only_to_current_cameras():
+    async def exercise():
+        tree=ast.parse((ROOT/'custom_components/eufy_security/coordinator.py').read_text())
+        names={'_start_daily_snapshot_task','_publish_snapshot_maintenance_state'}
+        nodes=[n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name in names]
+        for n in nodes:n.decorator_list=[]
+        ns={};exec(compile(ast.Module(body=nodes,type_ignores=[]),'coordinator.py','exec'),ns)
+        gate=asyncio.Event();published=[]
+        class Entity:
+            def __init__(self,serial):self.product=SimpleNamespace(serial_no=serial);self.hass=object()
+            async def refresh(self,**_):pass
+            def async_write_ha_state(self):published.append((self.product.serial_no,not owner._daily_snapshot_task.done()))
+        current,retired=Entity('current'),Entity('retired')
+        async def loop():await gate.wait()
+        owner=SimpleNamespace(_daily_snapshot_task=None,_snapshot_maintenance_unloading=False,
+            _daily_snapshot_loop=loop,devices={'current':current.product},
+            camera_snapshot_refreshers=[current.refresh,retired.refresh],
+            hass=SimpleNamespace(async_create_background_task=lambda coroutine,_:asyncio.create_task(coroutine)))
+        owner._publish_snapshot_maintenance_state=MethodType(ns['_publish_snapshot_maintenance_state'],owner)
+        ns['_start_daily_snapshot_task'](owner)
+        assert published==[('current',True)]
+        gate.set();await owner._daily_snapshot_task;await asyncio.sleep(0)
+        assert published==[('current',True),('current',False)]
+        owner._snapshot_maintenance_unloading=True;owner._publish_snapshot_maintenance_state()
+        assert len(published)==2
+    asyncio.run(exercise())
