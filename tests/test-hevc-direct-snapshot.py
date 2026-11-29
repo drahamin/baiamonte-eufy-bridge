@@ -89,3 +89,23 @@ def test_decoder_rejects_pixel_allocations_above_its_native_limit(monkeypatch):
         assert await capture.image(timeout=.03) is None
         capture.close()
     asyncio.run(exercise())
+
+
+def test_parser_input_budget_cannot_be_reused_by_draining_queue(monkeypatch):
+    async def exercise():
+        capture = HevcSnapshot()
+        chunks = []
+        def parse_fragment(data):
+            chunks.append(len(data))
+            # Feed another incomplete access unit after the queue was drained.
+            capture.feed(b'x' * (2 * 1024 * 1024))
+            return None
+        monkeypatch.setattr(capture, '_decode', parse_fragment)
+        capture.feed(b'x' * (2 * 1024 * 1024))
+        assert await capture.image(timeout=1) is None
+        assert sum(chunks) == module.MAX_INPUT_BYTES
+        assert capture._closed
+        assert capture._queued_bytes == 0
+        capture.feed(b'x')
+        assert capture._input_bytes == module.MAX_INPUT_BYTES
+    asyncio.run(exercise())

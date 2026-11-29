@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 from io import BytesIO
 
+MAX_INPUT_BYTES = 4 * 1024 * 1024
 MAX_DECODE_PIXELS = 4096 * 2160
 
 
@@ -18,6 +19,7 @@ class HevcSnapshot:
     def __init__(self) -> None:
         self._queue = asyncio.Queue(maxsize=32)
         self._queued_bytes = 0
+        self._input_bytes = 0
         self._decoder = None
         self._closed = False
 
@@ -25,10 +27,11 @@ class HevcSnapshot:
         if self._closed:
             return
         if (not data or len(data) > 2 * 1024 * 1024 or self._queue.full()
-                or self._queued_bytes + len(data) > 4 * 1024 * 1024):
+                or self._input_bytes + len(data) > MAX_INPUT_BYTES):
             self.close()
             return
         value = bytes(data)
+        self._input_bytes += len(value)
         self._queued_bytes += len(value)
         self._queue.put_nowait(value)
 
