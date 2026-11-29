@@ -397,6 +397,7 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
             captured_at = None
             raw_capture = None
             direct_codec = None
+            direct_task = None
             begin_capture = getattr(self.product, "begin_snapshot_capture", None)
             if callable(begin_capture):
                 raw_capture = begin_capture()
@@ -439,12 +440,20 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
                 frame = None
                 deadline = asyncio.get_running_loop().time() + STREAM_TIMEOUT_SECONDS
                 if raw_capture is not None:
-                    frame = await raw_capture.image(timeout=4)
-                    if is_valid_snapshot(frame):
-                        direct_codec = getattr(raw_capture, "codec", "hevc")
-                    else:
-                        frame = None
+                    # Keep the native decoder listening for the whole bounded
+                    # window while the relay fallback probes independently.
+                    direct_task = asyncio.create_task(raw_capture.image(timeout=STREAM_TIMEOUT_SECONDS))
                 while frame is None and asyncio.get_running_loop().time() < deadline:
+                    if direct_task is not None:
+                        done, _ = await asyncio.wait(
+                            {direct_task}, timeout=min(0.25, max(0.01, deadline - asyncio.get_running_loop().time())))
+                        if done:
+                            candidate = direct_task.result()
+                            direct_task = None
+                            if is_valid_snapshot(candidate):
+                                frame = candidate
+                                direct_codec = getattr(raw_capture, "codec", "hevc")
+                                break
                     if self.is_streaming:
                         with contextlib.suppress(asyncio.TimeoutError):
                             candidate = await asyncio.wait_for(
@@ -461,7 +470,18 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
                                 frame = candidate
                     if frame is None:
                         await asyncio.sleep(0.5)
+                # A relay probe can consume the rest of the window while the
+                # native decoder completes. Prefer that verified original frame.
+                if direct_task is not None and direct_task.done() and not direct_task.cancelled():
+                    candidate = direct_task.result()
+                    direct_task = None
+                    if is_valid_snapshot(candidate):
+                        frame = candidate
+                        direct_codec = getattr(raw_capture, "codec", "hevc")
                 if not is_valid_snapshot(frame):
+                    codec = getattr(raw_capture, "codec", None) or "unknown"
+                    count = getattr(raw_capture, "_input_bytes", 0)
+                    self.product.stream_debug = f"error - no decodable snapshot (codec={codec}, input_bytes={count})"
                     return False
                 captured_at = datetime.now(timezone.utc)
             except (
@@ -471,6 +491,10 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
             ):
                 return False
             finally:
+                if direct_task is not None:
+                    direct_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await direct_task
                 if raw_capture is not None:
                     self.product.end_snapshot_capture(raw_capture)
                 # A timed-out start may still have reached the bridge. Always
