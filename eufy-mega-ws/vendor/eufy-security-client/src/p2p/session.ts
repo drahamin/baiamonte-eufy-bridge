@@ -503,6 +503,8 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
   private sessionGcmSequence = 0;
   private keyGeneration = 0;
   private gatewayNegotiations = 0;
+  private rsaGatewayGeneration = 0;
+  private appRsaMediaKey?: { connection: number; lookup: number };
   /** Cipher announced by this connection's gateway-info response. Cipher 0 uses plaintext own-session commands. */
   private gatewayCipherId?: number;
   private gatewayRefusedLevel2 = false;
@@ -611,6 +613,8 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
     this.keyGeneration = (this.keyGeneration ?? 0) + 1;
     this.gatewayNegotiations = 0;
     this.gatewayCipherId = undefined;
+    this.rsaGatewayGeneration = 0;
+    this.appRsaMediaKey = undefined;
     this.gatewayRefusedLevel2 = false;
     this.clearCommandCount = 0;
     this.lockAESKeys.clear();
@@ -1395,7 +1399,8 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
           // The selected app bundles use their own JSON/native bodies and the
           // session's actual key slot. A derived level-1 fallback is not a
           // negotiated RSA slot on these standalone models.
-          const negotiated = !this.gatewayRefusedLevel2 && this.encryption === EncryptionType.LEVEL_2 && this.p2pKey?.length === 16;
+          const negotiated = !this.gatewayRefusedLevel2 && this.encryption === EncryptionType.LEVEL_2 && this.p2pKey?.length === 16 &&
+            this.appRsaMediaKey?.connection === this.keyGeneration && this.appRsaMediaKey?.lookup === this.rsaGatewayGeneration;
           if (appOwnStart) {
             const original = JSON.parse(stringPayload);
             const mediaKey = this.sessionGcmKey ? this.getMediaEccPublicKey() : original.data?.encryptkey;
@@ -4547,6 +4552,8 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
           const generation = this.keyGeneration;
           const cipherID = data.readUInt16LE();
           const ecc = message.version === 8;
+          const rsaLookup = ecc ? undefined : (this.rsaGatewayGeneration = (this.rsaGatewayGeneration ?? 0) + 1);
+          if (!ecc) this.appRsaMediaKey = undefined;
           this.gatewayCipherId = cipherID;
           this.gatewayRefusedLevel2 = data.subarray(0, 4).equals(Buffer.from([0x99, 0xff, 0xff, 0xff]));
           this.gatewayNegotiations = (this.gatewayNegotiations ?? 0) + 1;
@@ -4562,9 +4569,10 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
                 // The header, not the model name or presence of an ECC key,
                 // chooses the branch. A failed RSA reply cannot erase GCM.
                 const key = unwrapRsaGatewaySessionKey(data, cipher.private_key);
-                if (key) {
+                if (key && rsaLookup === this.rsaGatewayGeneration) {
                   this.p2pKey = key;
                   this.encryption = EncryptionType.LEVEL_2;
+                  this.appRsaMediaKey = { connection: generation, lookup: rsaLookup! };
                 }
               }
             })
