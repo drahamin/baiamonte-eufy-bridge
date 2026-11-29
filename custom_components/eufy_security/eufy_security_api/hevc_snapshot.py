@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 from io import BytesIO
 
+MAX_DECODE_PIXELS = 4096 * 2160
+
 
 class HevcSnapshot:
     """One capture's bounded packet queue and single-thread decoder."""
@@ -42,6 +44,7 @@ class HevcSnapshot:
         if self._decoder is None:
             self._decoder = av.CodecContext.create("hevc", "r")
             self._decoder.thread_count = 1
+            self._decoder.options = {"max_pixels": str(MAX_DECODE_PIXELS)}
         try:
             for packet in self._decoder.parse(data):
                 for frame in self._decoder.decode(packet):

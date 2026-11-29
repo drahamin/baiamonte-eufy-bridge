@@ -182,12 +182,13 @@ describe("authenticated version-8 session control", () => {
 
 
 describe("app bundle standalone media frames", () => {
-  it.each(["T8134", "T8423", "T8441", "T84A1"].flatMap(model => ["unkeyed", "rsa", "ecc"].map(mode => [model,mode])))
+  it.each(["T8134", "T8423", "T8441", "T84A1"].flatMap(model => ["unkeyed", "rsa", "ecc", "rsa-refused"].map(mode => [model,mode])))
   ("uses %s app start/stop with the %s session slot", async (model, mode) => {
     const p = protocol(), serial = model + "TEST";
     Object.assign(p,{rawStation:{station_sn:serial,p2p_did:"TEST-12345678-ABC",member:{admin_user_id:"account"}},
-      deviceSNs:{0:{sn:serial}},gatewayCipherId:mode==="unkeyed"?0:7,
-      encryption:mode==="rsa"?EncryptionType.LEVEL_2:EncryptionType.LEVEL_1,
+      deviceSNs:{0:{sn:serial}},gatewayCipherId:mode==="unkeyed"?0:mode==="rsa-refused"?65433:7,
+      gatewayRefusedLevel2:mode==="rsa-refused",
+      encryption:mode.startsWith("rsa")?EncryptionType.LEVEL_2:EncryptionType.LEVEL_1,
       sessionGcmKey:mode==="ecc"?key:undefined,seqNumber:0,p2pDataSeqNumber:0,
       MAX_COMMAND_QUEUE_TIMEOUT:10000,MAX_SEQUENCE_NUMBER:65535,MAX_AKNOWLEDGE_TIMEOUT:10000,
       RESEND_NOT_ACKNOWLEDGED_COMMAND:10000,sendMessage:jest.fn().mockResolvedValue(undefined),

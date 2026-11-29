@@ -78,3 +78,14 @@ def test_transport_copy_does_not_consume_the_existing_viewer_queue():
         assert camera.video_queue.popleft() == bytearray([4,5,6])
         assert capture._queued_bytes == 0
     asyncio.run(exercise())
+
+
+def test_decoder_rejects_pixel_allocations_above_its_native_limit(monkeypatch):
+    monkeypatch.setattr(module, 'MAX_DECODE_PIXELS', 1)
+    async def exercise():
+        capture = HevcSnapshot()
+        raw = (ROOT / 'eufy-mega-ws/pro-events/fixtures/pro-still.hevc').read_bytes()
+        capture.feed(raw + raw)
+        assert await capture.image(timeout=.03) is None
+        capture.close()
+    asyncio.run(exercise())

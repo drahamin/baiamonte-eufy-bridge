@@ -1395,7 +1395,7 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
           // The selected app bundles use their own JSON/native bodies and the
           // session's actual key slot. A derived level-1 fallback is not a
           // negotiated RSA slot on these standalone models.
-          const negotiated = this.encryption === EncryptionType.LEVEL_2 && this.p2pKey?.length === 16;
+          const negotiated = !this.gatewayRefusedLevel2 && this.encryption === EncryptionType.LEVEL_2 && this.p2pKey?.length === 16;
           if (appOwnStart) {
             const original = JSON.parse(stringPayload);
             const mediaKey = this.sessionGcmKey ? this.getMediaEccPublicKey() : original.data?.encryptkey;
