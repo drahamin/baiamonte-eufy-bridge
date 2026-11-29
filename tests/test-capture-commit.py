@@ -355,3 +355,13 @@ def test_direct_hevc_still_preserves_a_borrowed_stream_and_skips_ffmpeg_probe():
         assert args[0] == FRESH and args[2] == 'explicit_live_capture:hevc_direct'
     asyncio.run(exercise(False))
     asyncio.run(exercise(True))
+
+
+@pytest.mark.parametrize('source', ['explicit_live_capture:h264_direct', 'scheduled_live_capture:hevc_direct', 'disk_cache:explicit_live_capture:homebase_pro_rtc'])
+def test_original_live_frame_is_not_recolored_for_camera_proxy_or_recognition(source):
+    namespace = {'product_snapshot_bytes':lambda *_:FRESH}
+    image = method('custom_components/eufy_security/camera.py', 'async_camera_image', namespace)
+    camera = SimpleNamespace(product=SimpleNamespace(snapshot_source=source), _last_image=OLD,
+        hass=SimpleNamespace(async_add_executor_job=AsyncMock(side_effect=AssertionError('must preserve original pixels'))))
+    assert asyncio.run(image(camera)) == FRESH
+    camera.hass.async_add_executor_job.assert_not_awaited()
