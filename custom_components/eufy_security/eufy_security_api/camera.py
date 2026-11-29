@@ -69,6 +69,7 @@ class Camera(Device):
         self.video_queue = deque()
         self.audio_queue = deque()
         self._snapshot_capture = None
+        self._stream_start_lock = asyncio.Lock()
         self.config = config
         self.voices = voices
         self.image_last_updated = None
@@ -282,24 +283,25 @@ class Camera(Device):
 
     async def start_livestream(self) -> bool:
         """Process start p2p livestream call"""
-        generation = self._stream_generation
-        try:
-            started = await self._initiate_start_stream(StreamProvider.P2P)
-        except BaseException as exc:
-            if generation == self._stream_generation:
-                code = getattr(exc, "error_code", None)
-                self.stream_debug = "error - bridge stream start: " + (str(code)[:64] if code else type(exc).__name__)
-            await self._retire_failed_p2p_start(generation)
-            raise
-        if started is False:
-            await self._retire_failed_p2p_start(generation)
-            return False
-        if generation != self._stream_generation:
-            return False
-        self.stream_future = asyncio.create_task(self.p2p_streamer.start())
-        self.stream_checker = asyncio.create_task(self._check_live_stream())
-        self.stream_status = StreamStatus.STREAMING
-        return True
+        async with self._stream_start_lock:
+            generation = self._stream_generation
+            try:
+                started = await self._initiate_start_stream(StreamProvider.P2P)
+            except BaseException as exc:
+                if generation == self._stream_generation:
+                    code = getattr(exc, "error_code", None)
+                    self.stream_debug = "error - bridge stream start: " + (str(code)[:64] if code else type(exc).__name__)
+                await self._retire_failed_p2p_start(generation)
+                raise
+            if started is False:
+                await self._retire_failed_p2p_start(generation)
+                return False
+            if generation != self._stream_generation:
+                return False
+            self.stream_future = asyncio.create_task(self.p2p_streamer.start())
+            self.stream_checker = asyncio.create_task(self._check_live_stream())
+            self.stream_status = StreamStatus.STREAMING
+            return True
 
     async def _retire_failed_p2p_start(self, generation: int) -> None:
         """Retire failed starts for every caller, including automatic relay retries."""
@@ -335,11 +337,12 @@ class Camera(Device):
 
     async def start_rtsp_livestream(self) -> bool:
         """Process start rtsp livestream call"""
-        if await self._initiate_start_stream(StreamProvider.RTSP) is False:
-            return False
+        async with self._stream_start_lock:
+            if await self._initiate_start_stream(StreamProvider.RTSP) is False:
+                return False
 
-        self.stream_status = StreamStatus.STREAMING
-        return True
+            self.stream_status = StreamStatus.STREAMING
+            return True
 
     async def stop_rtsp_livestream(self):
         """Process stop rtsp livestream call"""

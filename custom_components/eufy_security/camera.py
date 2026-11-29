@@ -367,6 +367,8 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
 
     async def async_refresh_stale_snapshot(self, *, force: bool = False) -> bool:
         """Capture one bounded frame when requested or every source is stale."""
+        if not force and self.product.properties.get("enabled") is False:
+            return False
         updated_at = self.product.image_last_updated
         if not force and isinstance(updated_at, datetime):
             updated_at = updated_at.replace(tzinfo=timezone.utc) if updated_at.tzinfo is None else updated_at

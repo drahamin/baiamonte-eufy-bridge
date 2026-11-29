@@ -150,3 +150,13 @@ def test_user_start_on_another_camera_serializes_with_the_inventory_check():
         owner._snapshot_session_lock.release()
         assert (await scheduled)['deferred'] and not calls
     asyncio.run(exercise())
+
+
+def test_privacy_disabled_cameras_are_never_woken_by_maintenance():
+    async def exercise():
+        run,owner,add,calls,*_=harness()
+        private=add('privacy',hours=99);private.properties['enabled']=False
+        add('allowed',hours=20,result=True)
+        assert (await run(owner))['captured']==1
+        assert calls==[('allowed',False)]
+    asyncio.run(exercise())
