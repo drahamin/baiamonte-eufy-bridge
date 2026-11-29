@@ -2,6 +2,7 @@
 import ast
 import asyncio
 import contextlib
+import pytest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import MethodType, SimpleNamespace
@@ -20,10 +21,11 @@ def method(path, name, namespace):
     return namespace[name]
 
 
-def test_capture_publishes_and_commits_after_cleanup_replays_old_picture():
+@pytest.mark.parametrize("frames", [[FRESH], [b"", FRESH], [b"invalid", FRESH], [None, FRESH]])
+def test_capture_publishes_and_commits_after_cleanup_replays_old_picture(frames):
     async def exercise():
         status = SimpleNamespace(IDLE="idle", STREAMING="streaming")
-        ffmpeg = SimpleNamespace(async_get_image=AsyncMock(return_value=FRESH))
+        ffmpeg = SimpleNamespace(async_get_image=AsyncMock(side_effect=frames))
         namespace = dict(asyncio=asyncio, contextlib=contextlib, datetime=datetime,
             timedelta=timedelta, timezone=timezone, ffmpeg=ffmpeg, StreamStatus=status,
             STREAM_START_TIMEOUT_SECONDS=1, STREAM_TIMEOUT_SECONDS=1, FailedCommandException=RuntimeError,
@@ -62,6 +64,7 @@ def test_capture_publishes_and_commits_after_cleanup_replays_old_picture():
         camera.async_update_token = lambda: order.append("token")
         camera.async_write_ha_state = lambda: order.append("published")
         assert await capture(camera, force=True)
+        assert ffmpeg.async_get_image.await_count == len(frames)
         assert order == ["cleanup", "persisted", "token", "published"]
         assert product.properties["picture"]["data"] == FRESH
         assert product.snapshot_source == "explicit_live_capture"
