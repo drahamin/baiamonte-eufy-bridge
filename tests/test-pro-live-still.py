@@ -135,7 +135,8 @@ def extracted_method(name, namespace, path='custom_components/eufy_security/came
     return namespace[name]
 
 
-def test_pro_capture_commits_current_pixels_without_any_p2p_start():
+@pytest.mark.parametrize("force", [True, False])
+def test_pro_capture_commits_current_pixels_without_any_p2p_start(force):
     async def exercise():
         fresh = b'\xff\xd8\xff'+b'x'*1500; old = b'old'
         now = datetime.now(timezone.utc)
@@ -153,9 +154,9 @@ def test_pro_capture_commits_current_pixels_without_any_p2p_start():
         camera = SimpleNamespace(coordinator=coordinator,product=product,_scheduled_snapshot_lock=asyncio.Lock(),
             async_update_token=lambda:None,async_write_ha_state=lambda:None,_last_image=old)
         camera._commit_snapshot_capture=MethodType(extracted_method("_commit_snapshot_capture",ns),camera)
-        assert await method(camera,SimpleNamespace(serial_no='pro'))
+        assert await method(camera,SimpleNamespace(serial_no='pro'), force=force)
         assert product.properties['picture']['data'] == fresh and product.image_last_updated == now
-        assert product.snapshot_source == 'explicit_live_capture:homebase_pro_rtc'
+        assert product.snapshot_source == ('explicit_live_capture:' if force else 'scheduled_live_capture:') + 'homebase_pro_rtc'
         persist.assert_awaited_once_with(product)
         product.stream_status='streaming'; request.reset_mock()
         assert not await method(camera,SimpleNamespace(serial_no='pro'))
@@ -193,8 +194,8 @@ def test_pro_routing_does_not_require_legacy_p2p_commands():
                    properties={'stationSerialNumber':'pro'}),coordinator=SimpleNamespace(stations={'pro':station}),
                    _capture_pro_snapshot=call)
         assert await capture(camera,force=True)
-        call.assert_awaited_once_with(station)
+        call.assert_awaited_once_with(station, force=True)
         call.reset_mock()
-        assert not await capture(camera,force=False)
-        call.assert_not_awaited()
+        assert await capture(camera,force=False)
+        call.assert_awaited_once_with(station, force=False)
     asyncio.run(exercise())

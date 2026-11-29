@@ -24,6 +24,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .const import DISCONNECTED, DOMAIN
 from .eufy_security_api.api_client import ApiClient
+from .eufy_security_api.camera import StreamStatus
 from .eufy_security_api.exceptions import (
     CaptchaRequiredException,
     DriverNotConnectedException,
@@ -93,6 +94,8 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         self._targeted_snapshot_refresh_at: dict[str, float] = {}
         self._snapshot_refresh_lock = asyncio.Lock()
         self.camera_snapshot_refreshers = []
+        self._scheduled_snapshot_attempts: dict[str, float] = {}
+        self._snapshot_session_lock = asyncio.Lock()
         self._daily_snapshot_task: asyncio.Task | None = None
         self._daily_snapshot_unsub = None
         self._snapshot_cache_task: asyncio.Task | None = None
@@ -575,7 +578,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             self._evidence_records.pop(next(iter(self._evidence_records)))
 
     async def _daily_snapshot_loop(self) -> None:
-        """Refresh non-live snapshots without delaying Home Assistant startup."""
+        """Refresh event covers and bounded stills without delaying startup."""
         try:
             # Let inventory settle. Cloud evidence is inexpensive enough to poll
             # twice an hour; every fourth pass also reconciles the HomeBase Pro
@@ -583,6 +586,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             await asyncio.sleep(60)
             cycle = 0
             while True:
+                cycle_started = self.hass.loop.time()
                 try:
                     async with asyncio.timeout(10 * 60):
                         source = (
@@ -616,10 +620,82 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                     _LOGGER.exception(
                         "Non-live snapshot refresh failed: %s", type(exc).__name__
                     )
+                # A missing cloud index must not prevent a quiet camera's
+                # bounded still from being refreshed independently.
+                try:
+                    async with asyncio.timeout(7 * 60):
+                        captures = await self._refresh_due_camera_snapshots()
+                        _LOGGER.info("Snapshot freshness maintenance: attempted=%s captured=%s deferred=%s",
+                                     captures["attempted"], captures["captured"], captures["deferred"])
+                except Exception as exc:
+                    _LOGGER.warning("Snapshot freshness maintenance deferred: %s", type(exc).__name__)
                 cycle += 1
-                await asyncio.sleep(30 * 60)
+                await asyncio.sleep(max(60, 30 * 60 - (self.hass.loop.time() - cycle_started)))
         except asyncio.CancelledError:
             return
+
+    @property
+    def snapshot_refresh_managed(self) -> bool:
+        """Tell consumers whether the full-inventory maintenance worker is alive."""
+        return self._daily_snapshot_task is not None and not self._daily_snapshot_task.done()
+
+    async def _refresh_due_camera_snapshots(self) -> dict:
+        """Refresh at most three old stills sequentially, leaving user streams alone."""
+        summary = {"attempted": 0, "captured": 0, "deferred": False}
+        if not self.available or self._pro_evidence_lock.locked() or any(
+            getattr(device, "stream_status", StreamStatus.IDLE) != StreamStatus.IDLE
+            for device in self.devices.values()
+        ):
+            summary["deferred"] = True
+            return summary
+        now = datetime.now(timezone.utc)
+        clock = self.hass.loop.time()
+        candidates = []
+        for refresh in self.camera_snapshot_refreshers:
+            product = getattr(getattr(refresh, "__self__", None), "product", None)
+            if product is None or self.devices.get(product.serial_no) is not product:
+                continue
+            if product.properties.get("connected") is False or product.properties.get("enabled") is False:
+                continue
+            last_attempt = self._scheduled_snapshot_attempts.get(product.serial_no)
+            if last_attempt is not None and clock - last_attempt < 2 * 60 * 60:
+                continue
+            updated = getattr(product, "image_last_updated", None)
+            if isinstance(updated, datetime):
+                updated = updated.replace(tzinfo=timezone.utc) if updated.tzinfo is None else updated
+            known = isinstance(updated, datetime) and snapshot_source_has_capture_time(
+                getattr(product, "snapshot_source", None)) and is_valid_snapshot(product_snapshot_bytes(product))
+            if known and -timedelta(minutes=5) <= now - updated < timedelta(hours=18):
+                continue
+            candidates.append((last_attempt if last_attempt is not None else -1,
+                               updated.timestamp() if known else 0, refresh, product))
+        for _, _, refresh, product in sorted(candidates, key=lambda value: value[:2])[:3]:
+            async with self._snapshot_session_lock:
+                if product.properties.get("enabled") is False:
+                    continue
+                # A user may open a stream after selection. Never start a background
+                # capture beside it, including on another camera attached to its hub.
+                if not self.available or self._pro_evidence_lock.locked() or any(
+                    getattr(device, "stream_status", StreamStatus.IDLE) != StreamStatus.IDLE
+                    for device in self.devices.values()
+                ):
+                    summary["deferred"] = True
+                    break
+                self._scheduled_snapshot_attempts[product.serial_no] = self.hass.loop.time()
+                summary["attempted"] += 1
+                try:
+                    async with asyncio.timeout(125):
+                        if await refresh(force=False):
+                            summary["captured"] += 1
+                except Exception as exc:  # One camera cannot starve the remaining inventory.
+                    _LOGGER.warning("Scheduled still capture deferred: %s", type(exc).__name__)
+            if summary["attempted"] < min(3, len(candidates)):
+                await asyncio.sleep(5)
+        self._scheduled_snapshot_attempts = {
+            serial: attempted for serial, attempted in self._scheduled_snapshot_attempts.items()
+            if serial in self.devices
+        }
+        return summary
 
     @callback
     def _async_start_snapshot_maintenance(self, _now: datetime) -> None:

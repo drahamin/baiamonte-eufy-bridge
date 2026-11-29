@@ -27,7 +27,7 @@ from .eufy_security_api.exceptions import (
     WebSocketConnectionException,
 )
 from .eufy_security_api.metadata import Metadata
-from .snapshot import enhance_dashboard_snapshot, is_valid_snapshot, product_snapshot_bytes, snapshot_needs_recovery
+from .snapshot import enhance_dashboard_snapshot, is_valid_snapshot, product_snapshot_bytes, snapshot_needs_recovery, snapshot_source_has_capture_time
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
@@ -139,6 +139,7 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         self._last_image = product_snapshot_bytes(self.product)
         self.product.stream_stopped_listener = self._stop_hass_streaming
         self._scheduled_snapshot_lock = asyncio.Lock()
+        self.product._stream_retry_admission_lock = self.coordinator._snapshot_session_lock
         self._stream_stop_task: asyncio.Task | None = None
         self._stream_stop_generation = 0
         self._active_proxy_viewers = 0
@@ -299,9 +300,10 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
             "snapshot_time_basis": (
                 "unknown" if not snapshot_updated_at else
                 "received" if "push_event" in str(snapshot_source) else
-                "capture" if "explicit_live_capture" in str(snapshot_source) else "event_record"
+                "capture" if "live_capture" in str(snapshot_source) else "event_record"
             ),
             "snapshot_available": snapshot is not None,
+            "snapshot_refresh_managed": bool(getattr(self.coordinator, "snapshot_refresh_managed", False)),
             "snapshot_refresh_needed": snapshot_needs_recovery(
                 snapshot, snapshot_updated_at, datetime.now(timezone.utc),
                 source=snapshot_source,
@@ -366,20 +368,21 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
 
     async def async_refresh_stale_snapshot(self, *, force: bool = False) -> bool:
         """Capture one bounded frame when requested or every source is stale."""
-        updated_at = self.product.image_last_updated
-        if (
-            not force
-            and updated_at is not None
-            and datetime.now(timezone.utc) - updated_at < timedelta(hours=24)
-        ):
+        if not force and self.product.properties.get("enabled") is False:
             return False
+        updated_at = self.product.image_last_updated
+        if not force and isinstance(updated_at, datetime):
+            updated_at = updated_at.replace(tzinfo=timezone.utc) if updated_at.tzinfo is None else updated_at
+            age = datetime.now(timezone.utc) - updated_at
+            if (-timedelta(minutes=5) <= age < timedelta(hours=18)
+                    and snapshot_source_has_capture_time(getattr(self.product, "snapshot_source", None))
+                    and is_valid_snapshot(product_snapshot_bytes(self.product, getattr(self, "_last_image", None)))):
+                return False
         station = getattr(self.coordinator, "stations", {}).get(
             self.product.properties.get("stationSerialNumber")
         )
         if station is not None and str(station.model).upper().startswith("T9000"):
-            if not force:
-                return False
-            return await self._capture_pro_snapshot(station)
+            return await self._capture_pro_snapshot(station, force=force)
         if not {
             "start_livestream",
             "stop_livestream",
@@ -387,6 +390,8 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
             return False
 
         async with self._scheduled_snapshot_lock:
+            if not force and self.product.stream_status != StreamStatus.IDLE:
+                return False
             started = False
             owns_stream = not self.is_streaming
             captured_at = None
@@ -490,7 +495,7 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
                 if direct_codec else ("explicit_live_capture" if force else "scheduled_live_capture")
             )
 
-    async def _capture_pro_snapshot(self, station) -> bool:
+    async def _capture_pro_snapshot(self, station, *, force: bool = True) -> bool:
         """Use the Pro's RTC still path instead of an unreachable attached P2P start."""
         if self._scheduled_snapshot_lock.locked() or self.coordinator._pro_evidence_lock.locked():
             return False
@@ -517,7 +522,7 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
                     FailedCommandException, WebSocketConnectionException):
                 return False
             return await self._commit_snapshot_capture(
-                frame, captured_at, "explicit_live_capture:homebase_pro_rtc"
+                frame, captured_at, ("explicit_live_capture:" if force else "scheduled_live_capture:") + "homebase_pro_rtc"
             )
 
     async def _commit_snapshot_capture(self, frame: bytes, captured_at: datetime, source: str) -> bool:
@@ -562,17 +567,40 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         self.async_write_ha_state()
         return True
 
-    async def _start_livestream(self) -> None:
-        """Start a P2P source for the bounded camera proxy request."""
-        self._cancel_pending_stream_stop()
-        if self.is_streaming:
+    async def _retire_failed_stream_start(self, *, rtsp: bool = False) -> None:
+        """Retire this failed start and leave no permanent PREPARING state."""
+        try:
+            async with asyncio.timeout(8):
+                if self.product.stream_status != StreamStatus.IDLE:
+                    if rtsp:
+                        await self.product.stop_rtsp_livestream()
+                    else:
+                        await self.product.stop_livestream()
+        except Exception as exc:
+            _LOGGER.warning("Failed stream-start cleanup deferred: %s", type(exc).__name__)
+        finally:
+            self.product.stream_status = StreamStatus.IDLE
+            await self._stop_hass_streaming()
             self.async_write_ha_state()
-            return
-        if await self.product.start_livestream() is False:
-            raise ServiceValidationError(
-                f"{self.product.model} opened P2P but delivered no media"
-            )
-        self.async_write_ha_state()
+
+    async def _start_livestream(self) -> None:
+        """Start a user source independently of scheduled capture ownership."""
+        self._cancel_pending_stream_stop()
+        async with self.coordinator._snapshot_session_lock, self._scheduled_snapshot_lock:
+            if self.is_streaming:
+                self.async_write_ha_state()
+                return
+            started = False
+            try:
+                started = await self.product.start_livestream()
+                if not started:
+                    raise ServiceValidationError(
+                        f"{self.product.model} opened P2P but delivered no media"
+                    )
+            finally:
+                if not started:
+                    await self._retire_failed_stream_start()
+            self.async_write_ha_state()
 
     async def _stop_livestream(self) -> None:
         """stop byte based livestream on camera"""
@@ -598,12 +626,22 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         await super().async_will_remove_from_hass()
 
     async def _start_rtsp_livestream(self) -> None:
-        """Start the device RTSP source without creating an orphan HA worker."""
-        if await self.product.start_rtsp_livestream() is False:
-            raise ServiceValidationError(
-                f"{self.product.model} did not deliver an RTSP stream"
-            )
-        self.async_write_ha_state()
+        """Start RTSP under the same ownership boundary as scheduled stills."""
+        async with self.coordinator._snapshot_session_lock, self._scheduled_snapshot_lock:
+            if self.is_streaming and self.product.stream_provider == StreamProvider.RTSP:
+                self.async_write_ha_state()
+                return
+            started = False
+            try:
+                started = await self.product.start_rtsp_livestream()
+                if not started:
+                    raise ServiceValidationError(
+                        f"{self.product.model} did not deliver an RTSP stream"
+                    )
+            finally:
+                if not started:
+                    await self._retire_failed_stream_start(rtsp=True)
+            self.async_write_ha_state()
 
     async def _stop_rtsp_livestream(self) -> None:
         """stop rtsp based livestream on camera"""
