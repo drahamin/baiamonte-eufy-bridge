@@ -2,7 +2,7 @@
 
 Home Assistant companion integration for **Baiamonte eufy Bridge**.
 
-Version 9.6.53 is an in-place successor to `fuatakgun/eufy_security` 8.2.4. It deliberately retains
+Version 9.6.54 is an in-place successor to `fuatakgun/eufy_security` 8.2.4. It deliberately retains
 the `eufy_security` domain and entity unique-ID format, while replacing the visible product name,
 documentation, diagnostics, and connection handling.
 
@@ -40,3 +40,5 @@ MP4 and remain behind Home Assistant authentication.
 
 The S380 currently advertises the local database family. HomeBase Professional S1 uses the
 account index until its separate local record protocol is directly observed and validated.
+
+Automatic snapshot freshness is owned by Security for its complete current camera inventory. After event-cover recovery, the existing maintenance worker may take at most three old stills sequentially per 30-minute pass, with five-second gaps. It starts recovery after 18 hours to give the current inventory headroom before pictures become a day old. Failed attempts back off for two hours; user streams, busy Pro sessions, disconnected devices and retired registrations are skipped. Full-quality pixels and actual capture timestamps are retained.

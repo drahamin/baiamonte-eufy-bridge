@@ -27,7 +27,7 @@ from .eufy_security_api.exceptions import (
     WebSocketConnectionException,
 )
 from .eufy_security_api.metadata import Metadata
-from .snapshot import enhance_dashboard_snapshot, is_valid_snapshot, product_snapshot_bytes, snapshot_needs_recovery
+from .snapshot import enhance_dashboard_snapshot, is_valid_snapshot, product_snapshot_bytes, snapshot_needs_recovery, snapshot_source_has_capture_time
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
@@ -299,9 +299,10 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
             "snapshot_time_basis": (
                 "unknown" if not snapshot_updated_at else
                 "received" if "push_event" in str(snapshot_source) else
-                "capture" if "explicit_live_capture" in str(snapshot_source) else "event_record"
+                "capture" if "live_capture" in str(snapshot_source) else "event_record"
             ),
             "snapshot_available": snapshot is not None,
+            "snapshot_refresh_managed": bool(getattr(self.coordinator, "snapshot_refresh_managed", False)),
             "snapshot_refresh_needed": snapshot_needs_recovery(
                 snapshot, snapshot_updated_at, datetime.now(timezone.utc),
                 source=snapshot_source,
@@ -367,19 +368,18 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
     async def async_refresh_stale_snapshot(self, *, force: bool = False) -> bool:
         """Capture one bounded frame when requested or every source is stale."""
         updated_at = self.product.image_last_updated
-        if (
-            not force
-            and updated_at is not None
-            and datetime.now(timezone.utc) - updated_at < timedelta(hours=24)
-        ):
-            return False
+        if not force and isinstance(updated_at, datetime):
+            updated_at = updated_at.replace(tzinfo=timezone.utc) if updated_at.tzinfo is None else updated_at
+            age = datetime.now(timezone.utc) - updated_at
+            if (-timedelta(minutes=5) <= age < timedelta(hours=18)
+                    and snapshot_source_has_capture_time(getattr(self.product, "snapshot_source", None))
+                    and is_valid_snapshot(product_snapshot_bytes(self.product, getattr(self, "_last_image", None)))):
+                return False
         station = getattr(self.coordinator, "stations", {}).get(
             self.product.properties.get("stationSerialNumber")
         )
         if station is not None and str(station.model).upper().startswith("T9000"):
-            if not force:
-                return False
-            return await self._capture_pro_snapshot(station)
+            return await self._capture_pro_snapshot(station, force=force)
         if not {
             "start_livestream",
             "stop_livestream",
@@ -490,7 +490,7 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
                 if direct_codec else ("explicit_live_capture" if force else "scheduled_live_capture")
             )
 
-    async def _capture_pro_snapshot(self, station) -> bool:
+    async def _capture_pro_snapshot(self, station, *, force: bool = True) -> bool:
         """Use the Pro's RTC still path instead of an unreachable attached P2P start."""
         if self._scheduled_snapshot_lock.locked() or self.coordinator._pro_evidence_lock.locked():
             return False
@@ -517,7 +517,7 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
                     FailedCommandException, WebSocketConnectionException):
                 return False
             return await self._commit_snapshot_capture(
-                frame, captured_at, "explicit_live_capture:homebase_pro_rtc"
+                frame, captured_at, ("explicit_live_capture:" if force else "scheduled_live_capture:") + "homebase_pro_rtc"
             )
 
     async def _commit_snapshot_capture(self, frame: bytes, captured_at: datetime, source: str) -> bool:
