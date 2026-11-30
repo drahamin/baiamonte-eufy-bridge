@@ -490,6 +490,10 @@ class EventCollector:
         self.records: list[dict[str, Any]] = []
         self.pictures: list[dict[str, Any]] = []
         self.evidence: list[dict[str, Any]] = []
+        self.events: list[dict[str, Any]] = []
+        self.ai_table_attempted = False
+        self.ai_table_transaction: str | None = None
+        self.ai_table_timer: asyncio.TimerHandle | None = None
         self.people: list[dict[str, Any]] = []
         self.thumbnail_budget_timer: asyncio.TimerHandle | None = None
         self.thumbnail_queue: list[tuple[str, str]] = []
@@ -586,6 +590,35 @@ class EventCollector:
         if not transaction or (transaction != self.pending_transaction and not is_roster):
             return
         if self.done.is_set():
+            return
+        if self.phase == "event_people" and transaction == self.ai_table_transaction:
+            if self.ai_table_timer is not None:
+                self.ai_table_timer.cancel()
+                self.ai_table_timer = None
+            self.pending_transaction = None
+            if response.get("mIntRet", 0) == 0:
+                tables = self.parse_tables(response.get("data"))
+                rows = (self.rows(tables, "event_person_list")
+                        if any("table_name" in item for item in tables) else tables)
+                # Retain only recording-keyed associations. A roster person by
+                # itself is never evidence of appearing in a recording.
+                selected_ids = {str(item["record_id"]): item["record_id"]
+                                for item in [*self.records, *self.latest.values()] if item.get("record_id") is not None}
+                for item in rows[:MAX_PERSON_RECORDS]:
+                    record_id = selected_ids.get(str(item.get("record_id")))
+                    person_id = item.get("person_id", item.get("personId", item.get("personID")))
+                    if type(person_id) is int:
+                        pass
+                    elif isinstance(person_id, str) and person_id.isascii() and person_id.isdecimal():
+                        person_id = int(person_id)
+                    else:
+                        continue
+                    if record_id is not None and 0 < person_id < 2 ** 53:
+                        # No face images, embeddings or other table fields leave
+                        # the helper: only the exact recording/person join.
+                        self.events.append({"record_id": record_id, "person_id": person_id})
+            self.phase = "filters"
+            self.send_next_filter_or_thumbnails()
             return
         if response.get("mIntRet", 0) != 0:
             if is_roster:
@@ -697,6 +730,13 @@ class EventCollector:
                 )
             )
             return
+        if not self.ai_table_attempted and self.records:
+            self.ai_table_attempted = True
+            self.phase = "event_people"
+            self.ai_table_transaction = self.next_transaction()
+            self.oracle.send(build_table_query(self.account_id, "event_person_list", self.next_segment(), self.ai_table_transaction))
+            self.ai_table_timer = asyncio.get_running_loop().call_later(3, self.skip_event_people)
+            return
         self.phase = "thumbnails"
         # The compatibility inventory can lag a camera's move to this Pro. The
         # station's own authenticated table is authoritative for observed covers.
@@ -711,6 +751,16 @@ class EventCollector:
         if self.thumbnail_queue:
             self.thumbnail_budget_timer = asyncio.get_running_loop().call_later(6, self.finish_thumbnails)
         self.send_next_thumbnail()
+
+    def skip_event_people(self) -> None:
+        """An optional identity read cannot discard successful recording metadata."""
+        if self.phase == "event_people":
+            if self.ai_table_timer is not None:
+                self.ai_table_timer.cancel()
+                self.ai_table_timer = None
+            self.pending_transaction = None
+            self.phase = "filters"
+            self.send_next_filter_or_thumbnails()
 
     def finish_thumbnails(self) -> None:
         if self.thumbnail_budget_timer is not None:
@@ -797,7 +847,7 @@ class EventCollector:
         ]
         return {
             "record_list": selected_records,
-            "eventRecordList": [],
+            "eventRecordList": self.events[:MAX_RESULT_RECORDS],
             "recordPictureList": selected_pictures,
             "evidenceRecordList": selected_evidence,
             "personBasicInfoList": self.people[:MAX_PERSON_RECORDS],
@@ -1203,6 +1253,8 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
         if "receiver" in locals():
             receiver.cancel()
             await asyncio.gather(receiver, return_exceptions=True)
+        if collector.ai_table_timer is not None:
+            collector.ai_table_timer.cancel()
         if collector.thumbnail_budget_timer is not None:
             collector.thumbnail_budget_timer.cancel()
         for handle in collector.thumbnail_timeouts.values():

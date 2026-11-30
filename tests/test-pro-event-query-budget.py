@@ -282,6 +282,8 @@ def test_pro_history_table_fallback_accepts_flat_rows_but_rejects_late_aic() -> 
         collector.add_response({"transaction": collector.pending_transaction, "cmd": 10000,
             "data": [{"device_sn": "camera-a", "record_id": 3, "start_time": 100}]})
         assert collector.latest["camera-a"]["record_id"] == 3
+        assert collector.phase == "event_people"
+        collector.add_response({"transaction": collector.pending_transaction, "mIntRet": -1})
         assert collector.done.is_set()
         assert collector.event_reply_timer is None
 
@@ -319,6 +321,7 @@ def test_optional_cover_budget_preserves_metadata_and_stops_pending_reads():
         collector = COLLECTOR_NAMESPACE["EventCollector"]({"accountId": "account", "startSeconds": 0, "endSeconds": 1}, oracle)
         collector.records = [{"record_id": 1, "device_sn": "camera"}]
         collector.people = [{"person_id": 7, "person_name": "Example"}]
+        collector.ai_table_attempted = True  # Exercise the independent image budget.
         collector.latest = {str(i): {"record_id": i + 10, "thumb_path": f"/{i}.jpg"} for i in range(30)}
         collector.send_next_filter_or_thumbnails()
         assert len(sent) == 4 and not collector.done.is_set()
@@ -352,4 +355,47 @@ def test_empty_successful_aic_reads_history_once_without_a_retry_loop():
         collector.add_response({"transaction":collector.pending_transaction,"cmd":10000,"data":[]})
         assert collector.done.is_set()
         assert len(oracle.frames) == 3
+    asyncio.run(exercise())
+
+
+def test_event_people_read_is_bounded_record_scoped_and_drops_biometrics():
+    async def exercise():
+        sent = []
+        oracle = type("FakeOracle", (), {"send": lambda self, command: sent.append(command)})()
+        collector = COLLECTOR_NAMESPACE["EventCollector"]({"accountId": "account", "startSeconds": 0, "endSeconds": 1}, oracle)
+        collector.records = [{"record_id": 123, "device_sn": "camera"}]
+        collector.send_next_filter_or_thumbnails()
+        assert collector.phase == "event_people"
+        body = json.loads(sent[0][16:])
+        assert body["payload"]["cmd"] == 10000
+        assert body["payload"]["table"] == "event_person_list"
+        transaction = collector.pending_transaction
+        collector.add_response({"transaction": transaction, "cmd": 10000, "data": [
+            {"record_id": "123", "person_id": "7", "face_template": "never forwarded"},
+            {"record_id": 999, "person_id": 8},
+            {"record_id": 123, "person_id": True},
+            {"record_id": 123, "person_id": 7.9},
+            {"person_id": 9},
+        ]})
+        assert collector.done.is_set()
+        assert collector.ai_table_timer is None
+        assert collector.result()["eventRecordList"] == [{"record_id": 123, "person_id": 7}]
+        collector.add_response({"transaction": transaction, "cmd": 10000, "data": [{"record_id": 123, "person_id": 8}]})
+        assert len(collector.events) == 1
+    asyncio.run(exercise())
+
+
+def test_ignored_optional_event_people_read_preserves_records_and_rejects_late_reply():
+    async def exercise():
+        oracle = type("FakeOracle", (), {"send": lambda self, command: None})()
+        collector = COLLECTOR_NAMESPACE["EventCollector"]({"accountId": "account", "startSeconds": 0, "endSeconds": 1}, oracle)
+        collector.records = [{"record_id": 123, "device_sn": "camera"}]
+        collector.send_next_filter_or_thumbnails()
+        transaction = collector.pending_transaction
+        collector.skip_event_people()
+        assert collector.done.is_set() and collector.error is None
+        assert collector.result()["record_list"] == collector.records
+        assert collector.ai_table_timer is None
+        collector.add_response({"transaction": transaction, "data": [{"record_id": 123, "person_id": 7}]})
+        assert collector.events == []
     asyncio.run(exercise())

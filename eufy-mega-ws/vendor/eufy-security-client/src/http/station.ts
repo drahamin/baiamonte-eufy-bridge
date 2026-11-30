@@ -15736,6 +15736,7 @@ export class Station extends TypedEmitter<StationEvents> {
     rootHTTPLogger.info("HomeBase Pro evidence query coverage", {
       records: data.record_list.length,
       pictures: data.recordPictureList.length,
+      eventAssociations: data.eventRecordList.length,
       evidence: data.evidenceRecordList.length,
       people: data.personBasicInfoList.length,
       thumbnailResponses: coverageCount("thumbnailResponses"),
