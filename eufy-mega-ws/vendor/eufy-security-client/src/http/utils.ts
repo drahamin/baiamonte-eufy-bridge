@@ -1,3 +1,4 @@
+import { pictureWithCaptureEvidence, snapshotCaptureTime } from "./snapshotMetadata";
 import { createCipheriv, createDecipheriv } from "crypto";
 import {
   PATH_DATA_CAMERA,
@@ -1003,7 +1004,7 @@ export const loadEventImage = function (
               clearTimeout(p2pTimeouts.get(device.getSerial()));
               p2pTimeouts.delete(device.getSerial());
             }
-            device.updateProperty(PropertyName.DevicePicture, image, true);
+            device.updateProperty(PropertyName.DevicePicture, pictureWithCaptureEvidence(image, snapshotCaptureTime(message.event_time), "push_motion"), true);
           } else {
             //fallback
             loadImageOverP2P(station, device, device.getSerial(), p2pTimeouts);

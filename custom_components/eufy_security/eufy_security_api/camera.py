@@ -14,7 +14,7 @@ from .exceptions import (
 )
 from .p2p_streamer import P2PStreamer
 from .product import Device
-from ..snapshot import product_snapshot_bytes, snapshot_source_has_capture_time
+from ..snapshot import dated_picture_evidence, product_snapshot_bytes, snapshot_source_has_capture_time
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
@@ -76,6 +76,9 @@ class Camera(Device):
         self.voices = voices
         self.image_last_updated = None
         self.snapshot_source = "push_cache" if self.picture_base64 is not None else None
+        initial_picture = dated_picture_evidence(self.picture_base64, datetime.datetime.now(datetime.timezone.utc))
+        if initial_picture is not None:
+            _, self.image_last_updated, self.snapshot_source = initial_picture
 
         self.stream_future = None
         self.stream_checker = None
@@ -486,6 +489,21 @@ class Camera(Device):
     async def _handle_property_changed(self, event: Event):
         property_name = event.data[MessageField.NAME.value]
         previous_value = self.properties.get(property_name)
+        if property_name == MessageField.PICTURE.value:
+            dated = dated_picture_evidence(event.data.get(MessageField.VALUE.value), datetime.datetime.now(datetime.timezone.utc))
+            if dated is not None:
+                _, captured, source = dated
+                current = self.image_last_updated
+                if isinstance(current, datetime.datetime) and current.tzinfo is None:
+                    current = current.replace(tzinfo=datetime.timezone.utc)
+                if (isinstance(current, datetime.datetime) and current >= captured
+                        and snapshot_source_has_capture_time(getattr(self, "snapshot_source", None))
+                        and product_snapshot_bytes(self) is not None):
+                    return
+                await super()._handle_property_changed(event)
+                self.image_last_updated = captured
+                self.snapshot_source = source
+                return
         if (property_name == MessageField.PICTURE.value
                 and isinstance(self.image_last_updated, datetime.datetime)
                 and snapshot_source_has_capture_time(getattr(self, "snapshot_source", None))

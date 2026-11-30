@@ -60,6 +60,8 @@ v6 push: FCM token registered on the eufy_mega backend
 Push notification connection successfully established
 ```
 
+Provider capture times travel with Pro inline pictures, cloud covers and motion-push images. A newer dated event image can replace a prior still; undated replays do not acquire a fresh timestamp. Stable cover URLs are fetched again when their provider timestamp advances.
+
 Trigger motion or ring a doorbell and verify that the matching
 `image.<camera>_event_image` entity updates.
 
@@ -67,10 +69,10 @@ Trigger motion or ring a doorbell and verify that the matching
 
 | Component | Version/contract |
 | --- | --- |
-| Home Assistant custom integration | Baiamonte Eufy Security 9.6.56 |
+| Home Assistant custom integration | Baiamonte Eufy Security 9.6.57 |
 | WebSocket schema | 21 |
 | WebSocket server | `eufy-security-ws` 3.1.0 |
-| Client build | `eufy-security-client` 4.1.1-mega.48 (upstream 4.1.1) |
+| Client build | `eufy-security-client` 4.1.1-mega.54 (upstream 4.1.1) |
 | Home Assistant architectures | amd64, aarch64 |
 | Runtime | Node.js 24 on HA base 3.23 |
 

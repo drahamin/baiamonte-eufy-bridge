@@ -7,6 +7,7 @@ import EventEmitter from "events";
 
 import { EufySecurityEvents, EufySecurityConfig, EufySecurityPersistentData } from "./interfaces";
 import { HTTPApi } from "./http/api";
+import { aicSnapshotCaptureTime, pictureWithCaptureEvidence, snapshotCaptureTime, snapshotRequestKey, SnapshotEvidenceSource } from "./http/snapshotMetadata";
 import { MegaTransition, MegaTransitionHost } from "./http/megaTransition";
 import {
   Devices,
@@ -144,7 +145,7 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
 
   private cameraMaxLivestreamSeconds = 30;
   private cameraStationLivestreamTimeout: Map<string, NodeJS.Timeout> = new Map<string, NodeJS.Timeout>();
-  private dashboardSnapshotQueue: Array<{ device: Device; value: string }> = [];
+  private dashboardSnapshotQueue: Array<{ device: Device; value: string; capturedAt?: string; source: SnapshotEvidenceSource }> = [];
   private dashboardSnapshotActive = 0;
   private dashboardSnapshotUrls: Map<string, string> = new Map<string, string>();
   private dashboardSnapshotRequestedAt: Map<string, number> = new Map<string, number>();
@@ -1557,12 +1558,17 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
     }
   }
 
-  private queueDashboardSnapshot(device: Device, value: PropertyValue): void {
+  private queueDashboardSnapshot(device: Device, value: PropertyValue, capturedAt?: string, source: SnapshotEvidenceSource = "cloud_cover"): void {
     if (typeof value !== "string" || value === "" || !device.hasProperty(PropertyName.DevicePicture)) return;
+    if (!capturedAt) {
+      const cover = HTTPApi.selectDashboardCover(device.getRawDevice());
+      if (cover?.path === value) capturedAt = snapshotCaptureTime(cover.time);
+    }
+    const requestKey = snapshotRequestKey(value, capturedAt);
     const serial = device.getSerial();
     const requestedAt = this.dashboardSnapshotRequestedAt.get(serial) ?? 0;
     if (
-      this.dashboardSnapshotUrls.get(serial) === value &&
+      this.dashboardSnapshotUrls.get(serial) === requestKey &&
       Date.now() - requestedAt < this.DASHBOARD_SNAPSHOT_REFRESH_MS
     )
       return;
@@ -1570,9 +1576,9 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
     // replaced. A permanent URL-only dedupe therefore leaves HA showing an old,
     // soft event frame. Re-fetch it at a bounded cadence: serialized, cached and
     // never through an automatic livestream/P2P session.
-    this.dashboardSnapshotUrls.set(serial, value);
+    this.dashboardSnapshotUrls.set(serial, requestKey);
     this.dashboardSnapshotRequestedAt.set(serial, Date.now());
-    this.dashboardSnapshotQueue.push({ device, value });
+    this.dashboardSnapshotQueue.push({ device, value, capturedAt, source });
     if (this.dashboardSnapshotTimer === undefined) {
       this.dashboardSnapshotTimer = setTimeout(() => {
         this.dashboardSnapshotTimer = undefined;
@@ -1625,7 +1631,7 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
             picture.data.length <= this.SNAPSHOT_CACHE_MAX_BYTES &&
             picture.type.mime.startsWith("image/")
           ) {
-            item.device.updateProperty(PropertyName.DevicePicture, picture, true);
+            item.device.updateProperty(PropertyName.DevicePicture, pictureWithCaptureEvidence(picture, item.capturedAt, item.source), true);
             rootMainLogger.debug("Loaded authenticated dashboard snapshot", {
               deviceSN: item.device.getSerial(),
               bytes: picture.data.length,
@@ -4062,6 +4068,7 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
       for (const update of data.latest_updates) {
         const event = update.event;
         if (event === undefined) continue;
+        const capturedAt = aicSnapshotCaptureTime(event);
         const inlineData = typeof event.thumb_data === "string" ? event.thumb_data : undefined;
         // Inline bytes travel only inside the local helper/client boundary. Never
         // expose them in the schema event; Security serves cached media through
@@ -4100,14 +4107,15 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
                   bytes.length <= this.SNAPSHOT_CACHE_MAX_BYTES &&
                   device.hasProperty(PropertyName.DevicePicture)
                 ) {
-                  device.updateProperty(PropertyName.DevicePicture, { data: bytes, type } as Picture, true);
+                  device.updateProperty(PropertyName.DevicePicture,
+                    pictureWithCaptureEvidence({ data: bytes, type }, capturedAt, "homebase_pro_aic"), true);
                   usedInline = true;
                 }
               } catch {
                 // Fall through to the authenticated URL/HomeBase downloader.
               }
             }
-            if (!usedInline) this.queueDashboardSnapshot(device, image);
+            if (!usedInline) this.queueDashboardSnapshot(device, image, capturedAt, "homebase_pro_aic");
           })
           .catch((err) => {
             const error = ensureError(err);

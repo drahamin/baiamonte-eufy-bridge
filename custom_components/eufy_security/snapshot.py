@@ -108,6 +108,31 @@ def snapshot_source_has_capture_time(source: object) -> bool:
     return value not in {"", "push_cache", "push_event"}
 
 
+def dated_picture_evidence(value: object, now: datetime) -> tuple[bytes, datetime, str] | None:
+    """Read provider-dated picture metadata, never a local download/receipt time."""
+    if not isinstance(value, dict) or value.get("source") not in {"homebase_pro_aic", "cloud_cover", "push_motion"}:
+        return None
+    stamped = value.get("capturedAt")
+    if not isinstance(stamped, str):
+        return None
+    try:
+        captured = datetime.fromisoformat(stamped.replace("Z", "+00:00"))
+        if captured.tzinfo is None:
+            return None
+        captured = captured.astimezone(timezone.utc)
+        if captured.year < 2000 or captured > now + timedelta(minutes=5):
+            return None
+        content = value.get("data")
+        if isinstance(content, dict):
+            content = content.get("data")
+        if not isinstance(content, (bytes, bytearray, list)) or len(content) > MAX_SNAPSHOT_BYTES:
+            return None
+        content = bytes(content)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return (content, captured, value["source"]) if is_valid_snapshot(content) else None
+
+
 def cached_snapshot_outranks_current(
     current_source: object,
     current_updated_at: object,
