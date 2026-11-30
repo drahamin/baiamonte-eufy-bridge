@@ -832,7 +832,7 @@ class EventCollector:
                 ):
                     record = self.latest.get(serial)
                     if record is not None and record.get("thumb_path") == path:
-                        record["thumb_data"] = content
+                        record["thumb_data"] = base64.b64encode(decoded).decode("ascii")
                         self.thumbnail_images += 1
         except (ValueError, TypeError, json.JSONDecodeError):
             pass

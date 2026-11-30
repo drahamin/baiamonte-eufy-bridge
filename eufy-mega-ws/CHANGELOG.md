@@ -1,3 +1,8 @@
+## 1.6.82
+
+- Forward Pro covers as canonical Base64 of the validated image bytes. Data-URI prefixes and firmware whitespace cannot corrupt the subsequent decoder.
+- Keep an observable numeric accepted-cover count in privacy-filtered diagnostics. Client 4.1.1-mega.56; companion remains 9.6.57.
+
 ## 1.6.81
 
 - Read the optional event-person table with a three-second deadline; only recording-keyed rows can link a roster name to an event. Unsupported reads preserve existing recordings.
