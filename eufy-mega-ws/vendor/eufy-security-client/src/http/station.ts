@@ -15737,6 +15737,9 @@ export class Station extends TypedEmitter<StationEvents> {
       records: data.record_list.length,
       pictures: data.recordPictureList.length,
       eventAssociations: data.eventRecordList.length,
+      eventPersonRows: coverageCount("eventPersonRows"),
+      eventPersonStatus: ["success", "rejected", "timed_out", "not_queried"].includes(String(envelope?.eventPersonStatus))
+        ? envelope.eventPersonStatus : "unknown",
       evidence: data.evidenceRecordList.length,
       people: data.personBasicInfoList.length,
       thumbnailResponses: coverageCount("thumbnailResponses"),

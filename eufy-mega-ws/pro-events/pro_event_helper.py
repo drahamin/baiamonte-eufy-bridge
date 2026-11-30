@@ -492,6 +492,8 @@ class EventCollector:
         self.evidence: list[dict[str, Any]] = []
         self.events: list[dict[str, Any]] = []
         self.ai_table_attempted = False
+        self.ai_table_status = "not_queried"
+        self.ai_table_rows = 0
         self.ai_table_transaction: str | None = None
         self.ai_table_timer: asyncio.TimerHandle | None = None
         self.people: list[dict[str, Any]] = []
@@ -596,10 +598,12 @@ class EventCollector:
                 self.ai_table_timer.cancel()
                 self.ai_table_timer = None
             self.pending_transaction = None
+            self.ai_table_status = "success" if response.get("mIntRet", 0) == 0 else "rejected"
             if response.get("mIntRet", 0) == 0:
                 tables = self.parse_tables(response.get("data"))
                 rows = (self.rows(tables, "event_person_list")
                         if any("table_name" in item for item in tables) else tables)
+                self.ai_table_rows = min(len(rows), MAX_PERSON_RECORDS)
                 # Retain only recording-keyed associations. A roster person by
                 # itself is never evidence of appearing in a recording.
                 selected_ids = {str(item["record_id"]): item["record_id"]
@@ -732,6 +736,7 @@ class EventCollector:
             return
         if not self.ai_table_attempted and self.records:
             self.ai_table_attempted = True
+            self.ai_table_status = "pending"
             self.phase = "event_people"
             self.ai_table_transaction = self.next_transaction()
             self.oracle.send(build_table_query(self.account_id, "event_person_list", self.next_segment(), self.ai_table_transaction))
@@ -755,6 +760,7 @@ class EventCollector:
     def skip_event_people(self) -> None:
         """An optional identity read cannot discard successful recording metadata."""
         if self.phase == "event_people":
+            self.ai_table_status = "timed_out"
             if self.ai_table_timer is not None:
                 self.ai_table_timer.cancel()
                 self.ai_table_timer = None
@@ -1277,6 +1283,8 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
         "thumbnailDecoded": collector.thumbnail_decoded,
         "thumbnailImages": collector.thumbnail_images,
         "databaseReadMode": collector.event_read_mode,
+        "eventPersonStatus": collector.ai_table_status,
+        "eventPersonRows": collector.ai_table_rows,
     }
 
 

@@ -380,6 +380,7 @@ def test_event_people_read_is_bounded_record_scoped_and_drops_biometrics():
         assert collector.done.is_set()
         assert collector.ai_table_timer is None
         assert collector.result()["eventRecordList"] == [{"record_id": 123, "person_id": 7}]
+        assert collector.ai_table_status == "success" and collector.ai_table_rows == 5
         collector.add_response({"transaction": transaction, "cmd": 10000, "data": [{"record_id": 123, "person_id": 8}]})
         assert len(collector.events) == 1
     asyncio.run(exercise())
@@ -394,6 +395,7 @@ def test_ignored_optional_event_people_read_preserves_records_and_rejects_late_r
         transaction = collector.pending_transaction
         collector.skip_event_people()
         assert collector.done.is_set() and collector.error is None
+        assert collector.ai_table_status == "timed_out"
         assert collector.result()["record_list"] == collector.records
         assert collector.ai_table_timer is None
         collector.add_response({"transaction": transaction, "data": [{"record_id": 123, "person_id": 7}]})
