@@ -170,6 +170,10 @@ class SnapshotRefreshDiagnosticsView(HomeAssistantView):
             {
                 "updated": int(result.get("updated", 0)),
                 "indexed_events": int(result.get("indexed_events", 0)),
+                "unchanged": int(result.get("unchanged", 0)),
+                "thumbnail_failures": int(result.get("thumbnail_failures", 0)),
+                "matched_by_serial": int(result.get("matched_by_serial", 0)),
+                "deferred": bool(result.get("deferred", False)),
                 "warnings": list(result.get("warnings", []))[:16],
                 "live_streams_started": 0,
             },

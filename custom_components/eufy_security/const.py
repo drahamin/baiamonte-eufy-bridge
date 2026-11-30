@@ -21,7 +21,7 @@ _LOGGER: logging.Logger = logging.getLogger(__package__)
 # Base component constants
 NAME = "Baiamonte Eufy Security"
 DOMAIN = "eufy_security"
-VERSION = "9.6.56"
+VERSION = "9.6.57"
 COORDINATOR = "coordinator"
 DISCONNECTED = "eufy-security-ws-disconnected"
 BRIDGE_DEVICE_ID = "baiamonte_eufy_bridge"

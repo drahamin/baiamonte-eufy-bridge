@@ -4,6 +4,7 @@ import { join } from "path";
 
 import { EufySecurity } from "../eufysecurity";
 import { PropertyName } from "../http/types";
+import { DatabaseReturnCode } from "../p2p/types";
 import { normalizeAicEventData, normalizeDatabaseLatestInfo } from "../p2p/session";
 
 jest.mock("../logging", () => ({
@@ -141,14 +142,91 @@ describe("EufySecurity snapshot cache", () => {
     const device = {
       getSerial: () => "camera",
       getStationSerial: () => "station",
+      getRawDevice: () => ({ cover_path: "/mnt/data/cover.jpg", cover_time: 0 }),
       hasProperty: jest.fn().mockReturnValue(true),
     };
 
     (security as any).queueDashboardSnapshot(device, "/mnt/data/cover.jpg");
     await jest.advanceTimersByTimeAsync(10_000);
 
-    expect(downloadImage).toHaveBeenCalledWith("/mnt/data/cover.jpg");
+    expect(downloadImage).toHaveBeenCalledWith("/mnt/data/cover.jpg", undefined);
     jest.useRealTimers();
+  });
+
+
+  it("retains the Pro event capture time on inline pictures without leaking inline bytes into AIC metadata", async () => {
+    const captured = Date.now() - 60_000;
+    const updateProperty = jest.fn();
+    const device = { hasProperty: () => true, updateProperty };
+    Object.assign(security as any, { getDevice: jest.fn().mockResolvedValue(device), queueDashboardSnapshot: jest.fn(), emit: jest.fn() });
+    const event = { start_time_millis: captured, thumb_path: "/private/motion.jpg", thumb_data: Buffer.from([255, 216, 255, 217]).toString("base64") };
+    (security as any).onStationDatabaseQueryAicEvents({ getSerial: () => "station" }, DatabaseReturnCode.SUCCESSFUL,
+      { latest_updates: [{ device_sn: "camera", event }] });
+    await Promise.resolve();
+    expect(updateProperty).toHaveBeenCalledWith(PropertyName.DevicePicture, expect.objectContaining({
+      capturedAt: new Date(captured).toISOString(), source: "homebase_pro_aic",
+      data: Buffer.from([255, 216, 255, 217]),
+    }), true);
+    expect(event).not.toHaveProperty("thumb_data");
+  });
+
+  it("queues a newer provider cover behind a stable URL immediately", () => {
+    jest.useFakeTimers();
+    let captured = Date.now() - 60_000;
+    Object.assign(security as any, { dashboardSnapshotQueue: [], dashboardSnapshotActive: 0,
+      DASHBOARD_SNAPSHOT_REFRESH_MS: 25 * 60_000, dashboardSnapshotUrls: new Map(), dashboardSnapshotRequestedAt: new Map(), dashboardSnapshotTimer: 1 });
+    const device = { getSerial: () => "camera", hasProperty: () => true,
+      getRawDevice: () => ({ cover_path: "https://example.invalid/cover.jpg", cover_time: captured }) };
+    (security as any).queueDashboardSnapshot(device, "https://example.invalid/cover.jpg");
+    captured += 30_000;
+    (security as any).queueDashboardSnapshot(device, "https://example.invalid/cover.jpg");
+    expect((security as any).dashboardSnapshotQueue).toHaveLength(2);
+    expect((security as any).dashboardSnapshotQueue[0].capturedAt).not.toEqual((security as any).dashboardSnapshotQueue[1].capturedAt);
+    jest.useRealTimers();
+  });
+
+  it("carries local download capture evidence through asynchronous image-type detection", async () => {
+    const proof = { capturedAt: new Date(Date.now() - 60_000).toISOString(), source: "cloud_cover" };
+    const station = { consumeImageDownloadEvidence: jest.fn().mockReturnValue(proof) };
+    const bytes = Buffer.from([255, 216, 255, 217]);
+    const picture = await new Promise<any>((resolve) => {
+      Object.assign(security as any, { _emitStationImageDownload: (_station: unknown, _file: string, value: unknown) => resolve(value) });
+      (security as any).onStationImageDownload(station, "/local/cover.jpg", bytes);
+    });
+    expect(station.consumeImageDownloadEvidence).toHaveBeenCalledWith("/local/cover.jpg");
+    expect(picture.capturedAt).toBe(proof.capturedAt);
+    expect(picture.source).toBe(proof.source);
+    expect(picture.data).toBe(bytes);
+  });
+
+  it.each([
+    ["wrapper~https://example.invalid/cover.jpg", "https://example.invalid/cover.jpg"],
+    ["https://example.invalid/~camera/cover.jpg", "https://example.invalid/~camera/cover.jpg"],
+    ["/local/~camera/cover.jpg", "/local/~camera/cover.jpg"],
+  ])("matches capture times without changing real tilde paths: %s", (rawPath, transportPath) => {
+    const stamp = Date.now() - 60_000;
+    Object.assign(security as any, { dashboardSnapshotQueue: [], dashboardSnapshotActive: 0,
+      DASHBOARD_SNAPSHOT_REFRESH_MS: 25 * 60_000, dashboardSnapshotUrls: new Map(), dashboardSnapshotRequestedAt: new Map(), dashboardSnapshotTimer: 1 });
+    const device = { getSerial: () => "camera", hasProperty: () => true,
+      getRawDevice: () => ({ cover_path: rawPath, cover_time: stamp }) };
+    (security as any).queueDashboardSnapshot(device, rawPath);
+    (security as any).queueDashboardSnapshot(device, transportPath);
+    expect((security as any).dashboardSnapshotQueue).toHaveLength(1);
+    expect((security as any).dashboardSnapshotQueue[0]).toEqual(expect.objectContaining({
+      value: transportPath, capturedAt: new Date(stamp).toISOString(),
+    }));
+  });
+
+  it("matches local replies against app-wrapped picture paths", async () => {
+    const bytes = Buffer.from([255, 216, 255, 217]);
+    let update: (value: unknown) => void;
+    const updated = new Promise((resolve) => { update = resolve; });
+    const device = { getSerial: () => "camera", getPropertyValue: () => "wrapper~/local/cover.jpg",
+      updateProperty: (_name: string, value: unknown) => update(value) };
+    Object.assign(security as any, { getDevicesFromStation: jest.fn().mockResolvedValue([device]), emit: jest.fn() });
+    (security as any)._emitStationImageDownload({ getSerial: () => "station" }, "/local/cover.jpg",
+      { data: bytes, type: { ext: "jpg", mime: "image/jpeg" } });
+    expect(await updated).toEqual(expect.objectContaining({ data: bytes }));
   });
 
   it("normalizes current and legacy HomeBase latest-cover record shapes", () => {

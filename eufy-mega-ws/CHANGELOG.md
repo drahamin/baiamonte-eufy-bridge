@@ -1,3 +1,9 @@
+## 1.6.80
+
+- Carry provider capture times with Pro inline motion pictures, downloaded cloud covers and push-event images.
+- Re-fetch a stable cover URL when its capture time advances instead of waiting for URL-only cache expiry.
+- Client 4.1.1-mega.54; companion 9.6.57 accepts newer dated motion images while preserving protection against undated replays.
+
 ## 1.6.79
 
 - Select `sn` for native RSA cipher lookup and `station_sn` for ECC; scope cached/coalesced reads to the key kind.
