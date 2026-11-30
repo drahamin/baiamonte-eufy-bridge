@@ -199,6 +199,36 @@ describe("EufySecurity snapshot cache", () => {
     expect(picture.data).toBe(bytes);
   });
 
+  it.each([
+    ["wrapper~https://example.invalid/cover.jpg", "https://example.invalid/cover.jpg"],
+    ["https://example.invalid/~camera/cover.jpg", "https://example.invalid/~camera/cover.jpg"],
+    ["/local/~camera/cover.jpg", "/local/~camera/cover.jpg"],
+  ])("matches capture times without changing real tilde paths: %s", (rawPath, transportPath) => {
+    const stamp = Date.now() - 60_000;
+    Object.assign(security as any, { dashboardSnapshotQueue: [], dashboardSnapshotActive: 0,
+      DASHBOARD_SNAPSHOT_REFRESH_MS: 25 * 60_000, dashboardSnapshotUrls: new Map(), dashboardSnapshotRequestedAt: new Map(), dashboardSnapshotTimer: 1 });
+    const device = { getSerial: () => "camera", hasProperty: () => true,
+      getRawDevice: () => ({ cover_path: rawPath, cover_time: stamp }) };
+    (security as any).queueDashboardSnapshot(device, rawPath);
+    (security as any).queueDashboardSnapshot(device, transportPath);
+    expect((security as any).dashboardSnapshotQueue).toHaveLength(1);
+    expect((security as any).dashboardSnapshotQueue[0]).toEqual(expect.objectContaining({
+      value: transportPath, capturedAt: new Date(stamp).toISOString(),
+    }));
+  });
+
+  it("matches local replies against app-wrapped picture paths", async () => {
+    const bytes = Buffer.from([255, 216, 255, 217]);
+    let update: (value: unknown) => void;
+    const updated = new Promise((resolve) => { update = resolve; });
+    const device = { getSerial: () => "camera", getPropertyValue: () => "wrapper~/local/cover.jpg",
+      updateProperty: (_name: string, value: unknown) => update(value) };
+    Object.assign(security as any, { getDevicesFromStation: jest.fn().mockResolvedValue([device]), emit: jest.fn() });
+    (security as any)._emitStationImageDownload({ getSerial: () => "station" }, "/local/cover.jpg",
+      { data: bytes, type: { ext: "jpg", mime: "image/jpeg" } });
+    expect(await updated).toEqual(expect.objectContaining({ data: bytes }));
+  });
+
   it("normalizes current and legacy HomeBase latest-cover record shapes", () => {
     expect(
       normalizeDatabaseLatestInfo([

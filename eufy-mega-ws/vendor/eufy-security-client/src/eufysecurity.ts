@@ -116,7 +116,7 @@ import { InvalidPropertyError } from "./http/error";
 import { ServerPushEvent } from "./push/types";
 import { MQTTService } from "./mqtt/service";
 import { TalkbackStream } from "./p2p/talkback";
-import { getImage, getRandomPhoneModel, hexStringScheduleToSchedule, randomNumber } from "./http/utils";
+import { getImage, getImagePath, getRandomPhoneModel, hexStringScheduleToSchedule, randomNumber } from "./http/utils";
 import {
   Logger,
   dummyLogger,
@@ -1558,11 +1558,17 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
     }
   }
 
+  private snapshotImagePath(value: string): string {
+    // A tilde in a real URL or absolute filename is not the app's wrapper.
+    return isValidUrl(value) || value.startsWith("/") ? value : getImagePath(value);
+  }
+
   private queueDashboardSnapshot(device: Device, value: PropertyValue, capturedAt?: string, source: SnapshotEvidenceSource = "cloud_cover"): void {
     if (typeof value !== "string" || value === "" || !device.hasProperty(PropertyName.DevicePicture)) return;
+    value = this.snapshotImagePath(value);
     if (!capturedAt) {
       const cover = HTTPApi.selectDashboardCover(device.getRawDevice());
-      if (cover?.path === value) capturedAt = snapshotCaptureTime(cover.time);
+      if (cover && this.snapshotImagePath(cover.path) === value) capturedAt = snapshotCaptureTime(cover.time);
     }
     const requestKey = snapshotRequestKey(value, capturedAt);
     const serial = device.getSerial();
@@ -3976,7 +3982,8 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
     this.getDevicesFromStation(station.getSerial())
       .then((devices: Device[]) => {
         for (const device of devices) {
-          if (device.getPropertyValue(PropertyName.DevicePictureUrl) === file) {
+          const cover = device.getPropertyValue(PropertyName.DevicePictureUrl);
+          if (typeof cover === "string" && this.snapshotImagePath(cover) === file) {
             rootMainLogger.debug(
               `onStationImageDownload - Set picture for device ${device.getSerial()} file: ${file} picture_ext: ${picture.type.ext} picture_mime: ${picture.type.mime}`
             );
