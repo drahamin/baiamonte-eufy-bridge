@@ -62,7 +62,9 @@ def test_newer_provider_dated_motion_picture_replaces_a_verified_live_still():
         camera.image_last_updated=before;camera.snapshot_source='explicit_live_capture:h264_direct'
         incoming={'data':{'type':'Buffer','data':list(PREVIEW)},'capturedAt':captured.isoformat(),'source':'homebase_pro_aic'}
         await camera._handle_property_changed(SimpleNamespace(data={'name':'picture','value':incoming}))
-        assert camera.properties['picture'] is incoming
+        assert camera.properties['picture']['data']==PREVIEW
+        assert isinstance(camera.properties['picture']['data'],bytes)
+        assert camera.properties['picture']['capturedAt']==incoming['capturedAt']
         assert camera.image_last_updated==captured and camera.snapshot_source=='homebase_pro_aic'
         assert camera.image_last_updated!=now
     asyncio.run(exercise())
@@ -104,11 +106,14 @@ def test_dated_picture_metadata_survives_initial_inventory_and_reconnect():
     node=ast.ClassDef(name='Camera',bases=[ast.Name(id='Device',ctx=ast.Load())],keywords=[],body=[init],decorator_list=[])
     ns=dict(Device=Device,datetime=datetime,asyncio=asyncio,deque=deque,
         dated_picture_evidence=helpers.dated_picture_evidence,P2PStreamer=lambda _:object(),
-        StreamStatus=SimpleNamespace(IDLE='idle'),StreamProvider=SimpleNamespace(P2P='p2p',RTSP='rtsp'))
+        StreamStatus=SimpleNamespace(IDLE='idle'),StreamProvider=SimpleNamespace(P2P='p2p',RTSP='rtsp'),
+        MessageField=SimpleNamespace(PICTURE=SimpleNamespace(value='picture')))
     exec(compile(ast.fix_missing_locations(ast.Module(body=[node],type_ignores=[])),'camera.py','exec'),ns)
     stamp=datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(minutes=5)
     image={'data':list(PREVIEW),'capturedAt':stamp.isoformat(),'source':'push_motion'}
     camera=ns['Camera'](None,'camera',{'picture':image},{},[],None,False,False,{})
     assert camera.image_last_updated==stamp and camera.snapshot_source=='push_motion'
+    assert camera.properties['picture']['data']==PREVIEW
+    assert isinstance(camera.properties['picture']['data'],bytes)
     undated=ns['Camera'](None,'camera',{'picture':{'data':list(PREVIEW)}},{},[],None,False,False,{})
     assert undated.image_last_updated is None and undated.snapshot_source=='push_cache'

@@ -78,7 +78,8 @@ class Camera(Device):
         self.snapshot_source = "push_cache" if self.picture_base64 is not None else None
         initial_picture = dated_picture_evidence(self.picture_base64, datetime.datetime.now(datetime.timezone.utc))
         if initial_picture is not None:
-            _, self.image_last_updated, self.snapshot_source = initial_picture
+            content, self.image_last_updated, self.snapshot_source = initial_picture
+            self.properties[MessageField.PICTURE.value] = {**self.picture_base64, "data": content}
 
         self.stream_future = None
         self.stream_checker = None
@@ -492,7 +493,7 @@ class Camera(Device):
         if property_name == MessageField.PICTURE.value:
             dated = dated_picture_evidence(event.data.get(MessageField.VALUE.value), datetime.datetime.now(datetime.timezone.utc))
             if dated is not None:
-                _, captured, source = dated
+                content, captured, source = dated
                 current = self.image_last_updated
                 if isinstance(current, datetime.datetime) and current.tzinfo is None:
                     current = current.replace(tzinfo=datetime.timezone.utc)
@@ -501,6 +502,9 @@ class Camera(Device):
                         and product_snapshot_bytes(self) is not None):
                     return
                 await super()._handle_property_changed(event)
+                # Retain compact bytes, not a multi-million-entry JSON Buffer
+                # array that every camera/image attribute render would recopy.
+                self.properties[property_name] = {**event.data[MessageField.VALUE.value], "data": content}
                 self.image_last_updated = captured
                 self.snapshot_source = source
                 return
