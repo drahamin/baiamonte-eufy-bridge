@@ -157,7 +157,7 @@ class WebSocketClient:
                             self._event_errors = min(getattr(self, "_event_errors", 0) + 1, 1_000_000)
                             # Never log event contents, names or private media.
                             # Bound repeated malformed-input logging as well.
-                            if self._event_errors == 1 or self._event_errors % 100 == 0:
+                            if self._event_errors == 1 or (self._event_errors < 1_000_000 and self._event_errors % 100 == 0):
                                 _LOGGER.warning("Skipped invalid Eufy event; worker remains active: %s", type(exc).__name__)
                     # Explicitly hand control back to Home Assistant between every
                     # state update; large Eufy accounts must not monopolize a loop
