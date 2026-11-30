@@ -65,3 +65,12 @@ test("silent downloads cannot grow capture-context memory or rebind late replies
   tracker.note("/later.jpg", proof);
   expect(tracker.take("/later.jpg")).toBeUndefined();
 });
+
+
+test("Pro recording UTC milliseconds date a thumbnail even when display time has no zone", () => {
+  expect(aicSnapshotCaptureTime({
+    start_utc: Date.parse(captured), start_time: "2026-11-30 15:14:32", time_zone: "+0100",
+  })).toBe(captured);
+  expect(aicSnapshotCaptureTime({ startUtc: String(Date.parse(captured)) })).toBe(captured);
+  expect(aicSnapshotCaptureTime({ start_utc: null, start_time: "2026-11-30 14:14:32" })).toBeUndefined();
+});

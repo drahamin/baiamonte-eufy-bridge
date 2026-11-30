@@ -1,3 +1,9 @@
+## 1.6.81
+
+- Read the Pro recording's explicit UTC capture timestamp when handing motion images to Security; do not infer a zone for display-time strings.
+- Log bounded coverage counts for the Pro recording, AI, roster and thumbnail responses to distinguish missing source data from image delivery failures. Identities, paths and images remain private.
+- Client 4.1.1-mega.55; companion remains 9.6.57.
+
 ## 1.6.80
 
 - Carry provider capture times with Pro inline motion pictures, downloaded cloud covers and push-event images.

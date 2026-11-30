@@ -15726,8 +15726,25 @@ export class Station extends TypedEmitter<StationEvents> {
     count: number
   ): Promise<void> {
     const response = await this.runProRequest(helper, startDate, endDate, count);
-    const envelope = response as { data?: unknown };
-    this.onDatabaseQueryAicEvents(DatabaseReturnCode.SUCCESSFUL, normalizeAicEventData(envelope?.data));
+    const envelope = response as { data?: unknown; [key: string]: unknown };
+    const data = normalizeAicEventData(envelope?.data);
+    const coverageCount = (key: string): number => {
+      const value = envelope?.[key];
+      return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+    };
+    // Coverage only: never log roster identities, image bytes or private paths.
+    rootHTTPLogger.info("HomeBase Pro evidence query coverage", {
+      records: data.record_list.length,
+      pictures: data.recordPictureList.length,
+      evidence: data.evidenceRecordList.length,
+      people: data.personBasicInfoList.length,
+      thumbnailResponses: coverageCount("thumbnailResponses"),
+      thumbnailMatches: coverageCount("thumbnailMatches"),
+      thumbnailDecoded: coverageCount("thumbnailDecoded"),
+      thumbnailImages: coverageCount("thumbnailImages"),
+      historyFallback: envelope?.databaseReadMode === "history_table",
+    });
+    this.onDatabaseQueryAicEvents(DatabaseReturnCode.SUCCESSFUL, data);
   }
 
   /** A single explicit still via the Pro's RTC play slot (SDK #345), never a P2P start. */

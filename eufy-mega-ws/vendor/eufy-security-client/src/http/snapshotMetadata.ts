@@ -17,7 +17,7 @@ export function snapshotCaptureTime(value: unknown, now = Date.now()): string | 
 export function aicSnapshotCaptureTime(value: unknown): string | undefined {
   if (!value || typeof value !== "object") return undefined;
   const event = value as Record<string, unknown>;
-  for (const field of ["start_time_millis", "startTimeMillis", "start_timestamp", "startTimestamp", "start_time", "startTime"]) {
+  for (const field of ["start_utc", "startUtc", "start_time_millis", "startTimeMillis", "start_timestamp", "startTimestamp", "start_time", "startTime"]) {
     const captured = snapshotCaptureTime(event[field]);
     if (captured) return captured;
   }
