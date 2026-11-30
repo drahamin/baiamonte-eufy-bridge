@@ -1,3 +1,7 @@
+## 9.6.59 — 2026-11-30
+
+- Prefer Pro UTC start/end epochs over local display-time strings in recording and AI evidence. Preserve stable event IDs, legacy timestamp compatibility and provider subsecond precision.
+
 ## 9.6.58 — 2026-11-30
 
 - Keep the bounded event worker alive after a malformed or prematurely delivered event; later pictures and recording replies must still be dispatched.

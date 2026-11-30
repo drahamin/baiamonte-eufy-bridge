@@ -456,6 +456,27 @@ def aic_ai_details(record: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _aic_record_time(history: dict[str, Any], prefix: str) -> str | None:
+    """Prefer the Pro's explicit UTC epoch to its local display string."""
+    fields = [f"{prefix}_utc", f"{prefix}Utc", f"{prefix}_time_millis", f"{prefix}TimeMillis",
+              f"{prefix}_timestamp", f"{prefix}Timestamp", f"{prefix}_time", f"{prefix}Time"]
+    for field in fields:
+        value = history.get(field)
+        if value is None or value == "" or isinstance(value, bool):
+            continue
+        if field in {f"{prefix}_utc", f"{prefix}Utc"} and value in (0, "0"):
+            continue
+        if field not in {f"{prefix}_time", f"{prefix}Time"} and isinstance(value, str) and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", value):
+            value = float(value)
+        try:
+            timestamp = _iso(value)
+        except OverflowError:
+            timestamp = None
+        if timestamp is not None:
+            return timestamp
+    return None
+
+
 def normalize_aic_event(record: dict[str, Any]) -> dict[str, Any]:
     """Normalize one joined HomeBase Pro AIC event."""
     history = record.get("history") if isinstance(record.get("history"), dict) else record
@@ -479,8 +500,8 @@ def normalize_aic_event(record: dict[str, Any]) -> dict[str, Any]:
         "event_id": event_id,
         "source": "homebase_pro_aic",
         "device_name": history.get("device_name") or "Camera",
-        "start": _iso(_field(history, "start_time_millis", "startTimeMillis", "start_timestamp", "startTimestamp", "start_time", "startTime")),
-        "end": _iso(_field(history, "end_time_millis", "endTimeMillis", "end_timestamp", "endTimestamp", "end_time", "endTime")),
+        "start": _aic_record_time(history, "start"),
+        "end": _aic_record_time(history, "end"),
         "storage": _LOCAL_STORAGE_NAMES.get(_field(history, "storage_type", "storageType"), "other"),
         "video_type": _field(history, "video_type", "videoType"),
         "trigger_type": _field(history, "trigger_type", "triggerType"),

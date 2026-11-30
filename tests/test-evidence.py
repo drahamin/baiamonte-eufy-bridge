@@ -259,3 +259,19 @@ if __name__ == "__main__":
     test_homebase_pro_channel_only_and_camel_case_records()
     test_homebase_pro_latest_update_supplies_thumbnail()
     print("Evidence privacy and AI detail tests passed")
+
+
+def test_pro_recordings_use_explicit_utc_for_dates_but_keep_stable_event_ids():
+    record = {"station_sn": "station", "history": {"record_id": 42, "device_sn": "camera",
+              "start_time": "2026-11-30 14:18:22", "end_time": "2026-11-30 14:19:03", "time_zone": "+0100"}}
+    legacy = evidence.normalize_aic_event(record)
+    record["history"].update(start_utc=1796044702017, end_utc="1796044743284")
+    result = evidence.normalize_aic_event(record)
+    assert result["start"] == "2026-11-30T13:18:22.017000+00:00"
+    assert result["end"] == "2026-11-30T13:19:03.284000+00:00"
+    assert result["event_id"] == legacy["event_id"]
+    record["history"]["start_utc"] = "not a date"
+    assert evidence.normalize_aic_event(record)["start"] == legacy["start"]
+
+    record["history"]["start_utc"] = 0
+    assert evidence.normalize_aic_event(record)["start"] == legacy["start"]
