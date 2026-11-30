@@ -149,7 +149,7 @@ describe("EufySecurity snapshot cache", () => {
     (security as any).queueDashboardSnapshot(device, "/mnt/data/cover.jpg");
     await jest.advanceTimersByTimeAsync(10_000);
 
-    expect(downloadImage).toHaveBeenCalledWith("/mnt/data/cover.jpg");
+    expect(downloadImage).toHaveBeenCalledWith("/mnt/data/cover.jpg", undefined);
     jest.useRealTimers();
   });
 
@@ -183,6 +183,20 @@ describe("EufySecurity snapshot cache", () => {
     expect((security as any).dashboardSnapshotQueue).toHaveLength(2);
     expect((security as any).dashboardSnapshotQueue[0].capturedAt).not.toEqual((security as any).dashboardSnapshotQueue[1].capturedAt);
     jest.useRealTimers();
+  });
+
+  it("carries local download capture evidence through asynchronous image-type detection", async () => {
+    const proof = { capturedAt: new Date(Date.now() - 60_000).toISOString(), source: "cloud_cover" };
+    const station = { consumeImageDownloadEvidence: jest.fn().mockReturnValue(proof) };
+    const bytes = Buffer.from([255, 216, 255, 217]);
+    const picture = await new Promise<any>((resolve) => {
+      Object.assign(security as any, { _emitStationImageDownload: (_station: unknown, _file: string, value: unknown) => resolve(value) });
+      (security as any).onStationImageDownload(station, "/local/cover.jpg", bytes);
+    });
+    expect(station.consumeImageDownloadEvidence).toHaveBeenCalledWith("/local/cover.jpg");
+    expect(picture.capturedAt).toBe(proof.capturedAt);
+    expect(picture.source).toBe(proof.source);
+    expect(picture.data).toBe(bytes);
   });
 
   it("normalizes current and legacy HomeBase latest-cover record shapes", () => {

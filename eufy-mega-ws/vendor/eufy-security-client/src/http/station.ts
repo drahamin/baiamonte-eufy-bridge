@@ -5,6 +5,7 @@ import { runProRtcHelper } from "./proRtcHelper";
 const { format } = require("date-and-time");
 
 import { HTTPApi } from "./api";
+import { ImageDownloadEvidence, SnapshotCaptureEvidence } from "./snapshotMetadata";
 import { homeBase3RecordingPath } from "../p2p/recording";
 import {
   AlarmMode,
@@ -220,6 +221,7 @@ import { start } from "repl";
 import { rootHTTPLogger } from "../logging";
 
 export class Station extends TypedEmitter<StationEvents> {
+  private imageDownloadEvidence = new ImageDownloadEvidence();
   private api: HTTPApi;
   private rawStation: StationListResponse;
 
@@ -15580,7 +15582,11 @@ export class Station extends TypedEmitter<StationEvents> {
     this.emit("image download", this, file, image);
   }
 
-  public downloadImage(cover_path: string): void {
+  public consumeImageDownloadEvidence(file: string): SnapshotCaptureEvidence | undefined {
+    return this.imageDownloadEvidence?.take(file);
+  }
+
+  public downloadImage(cover_path: string, evidence?: SnapshotCaptureEvidence): void {
     const commandData: CommandData = {
       name: CommandName.StationDownloadImage,
       value: cover_path,
@@ -15593,6 +15599,7 @@ export class Station extends TypedEmitter<StationEvents> {
     if (this.isStationHomeBasePro() || Station.isStationHomeBaseProBySn(this.getSerial())) {
       throw new NotSupportedError("Pro images must come from the authenticated RTC evidence response");
     }
+    (this.imageDownloadEvidence ??= new ImageDownloadEvidence()).note(cover_path, evidence);
     const channel = this.isStation() ? Station.CHANNEL : 0;
     rootHTTPLogger.debug(`Station download image - sending command`, {
       stationSN: this.getSerial(),

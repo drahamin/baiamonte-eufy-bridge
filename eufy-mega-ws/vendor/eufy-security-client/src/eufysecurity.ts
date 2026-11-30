@@ -1600,7 +1600,7 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
         this.getStation(item.device.getStationSerial())
           .then((station: Station) => {
             if (station.isConnected() && station.hasCommand(CommandName.StationDownloadImage)) {
-              station.downloadImage(item.value);
+              station.downloadImage(item.value, item.capturedAt ? { capturedAt: item.capturedAt, source: item.source } : undefined);
               rootMainLogger.debug("Requested HomeBase dashboard snapshot", {
                 deviceSN: item.device.getSerial(),
                 stationSN: station.getSerial(),
@@ -3996,6 +3996,11 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
   }
 
   private onStationImageDownload(station: Station, file: string, image: Buffer): void {
+    // Capture the request context before asynchronous MIME detection can reorder
+    // callback completion. Other callers' undated/mixed requests invalidate it.
+    const evidence = station.consumeImageDownloadEvidence?.(file);
+    const withEvidence = (picture: Picture): Picture => evidence
+      ? pictureWithCaptureEvidence(picture, evidence.capturedAt, evidence.source) : picture;
     import("image-type")
       .then(({ default: imageType }) => {
         imageType(image)
@@ -4004,20 +4009,20 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
               data: image,
               type: type !== null && type !== undefined ? type : { ext: "unknown", mime: "application/octet-stream" },
             };
-            this._emitStationImageDownload(station, file, picture);
+            this._emitStationImageDownload(station, file, withEvidence(picture));
           })
           .catch(() => {
-            this._emitStationImageDownload(station, file, {
+            this._emitStationImageDownload(station, file, withEvidence({
               data: image,
               type: { ext: "unknown", mime: "application/octet-stream" },
-            });
+            }));
           });
       })
       .catch(() => {
-        this._emitStationImageDownload(station, file, {
+        this._emitStationImageDownload(station, file, withEvidence({
           data: image,
           type: { ext: "unknown", mime: "application/octet-stream" },
-        });
+        }));
       });
   }
 

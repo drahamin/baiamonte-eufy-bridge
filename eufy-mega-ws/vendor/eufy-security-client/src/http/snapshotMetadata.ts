@@ -32,3 +32,43 @@ export function pictureWithCaptureEvidence(picture: Picture, capturedAt: string 
 export function snapshotRequestKey(path: string, capturedAt: string | undefined): string {
   return JSON.stringify([path, capturedAt ?? null]);
 }
+
+export interface SnapshotCaptureEvidence {
+  capturedAt: string;
+  source: SnapshotEvidenceSource;
+}
+
+/** A file-only reply cannot disambiguate overlapping requests for different versions. */
+export class ImageDownloadEvidence {
+  private entries = new Map<string, { pending: number; evidence?: SnapshotCaptureEvidence; ambiguous: boolean }>();
+  private exhausted = false;
+
+  note(file: string, evidence?: SnapshotCaptureEvidence): void {
+    if (this.exhausted) return;
+    if (file.length > 4096 || (!this.entries.has(file) && this.entries.size >= 128)) {
+      // Never evict a timed-out request and then stamp its late reply as a newer
+      // request. Disable metadata rather than weaken correlation or grow memory.
+      this.exhausted = true;
+      this.entries.clear();
+      return;
+    }
+    const capturedAt = snapshotCaptureTime(evidence?.capturedAt);
+    const proof = capturedAt && evidence ? { capturedAt, source: evidence.source } : undefined;
+    const existing = this.entries.get(file);
+    if (existing) {
+      existing.pending++;
+      existing.ambiguous ||= !proof || !existing.evidence || existing.evidence.capturedAt !== proof.capturedAt || existing.evidence.source !== proof.source;
+    } else {
+      this.entries.set(file, { pending: 1, evidence: proof, ambiguous: !proof });
+    }
+  }
+
+  take(file: string): SnapshotCaptureEvidence | undefined {
+    if (this.exhausted) return undefined;
+    const entry = this.entries.get(file);
+    if (!entry) return undefined;
+    entry.pending--;
+    if (entry.pending === 0) this.entries.delete(file);
+    return entry.ambiguous ? undefined : entry.evidence;
+  }
+}

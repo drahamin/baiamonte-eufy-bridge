@@ -1,4 +1,4 @@
-import { aicSnapshotCaptureTime, pictureWithCaptureEvidence, snapshotCaptureTime, snapshotRequestKey } from "./snapshotMetadata";
+import { ImageDownloadEvidence, aicSnapshotCaptureTime, pictureWithCaptureEvidence, snapshotCaptureTime, snapshotRequestKey } from "./snapshotMetadata";
 
 const now = Date.UTC(2026, 10, 30, 15);
 beforeEach(() => jest.spyOn(Date, "now").mockReturnValue(now));
@@ -39,4 +39,29 @@ test("motion push pictures retain the provider event time instead of download ti
   expect(picture.capturedAt).toBe(captured);
   expect(picture.source).toBe("push_motion");
   expect(picture.data).toBe(image.data);
+});
+
+
+test("local HomeBase replies retain capture context and mixed same-path requests stay undated", () => {
+  const tracker = new ImageDownloadEvidence();
+  const proof = { capturedAt: captured, source: "homebase_pro_aic" as const };
+  tracker.note("/local/event.jpg", proof);
+  expect(tracker.take("/local/event.jpg")).toEqual(proof);
+  tracker.note("/stable.jpg", proof);
+  tracker.note("/stable.jpg", { ...proof, capturedAt: "2026-11-30T14:15:32.000Z" });
+  expect(tracker.take("/stable.jpg")).toBeUndefined();
+  expect(tracker.take("/stable.jpg")).toBeUndefined();
+  tracker.note("/stable.jpg", proof);
+  tracker.note("/stable.jpg"); // A concurrent manual request has no timestamp.
+  expect(tracker.take("/stable.jpg")).toBeUndefined();
+  expect(tracker.take("/stable.jpg")).toBeUndefined();
+});
+
+test("silent downloads cannot grow capture-context memory or rebind late replies", () => {
+  const tracker = new ImageDownloadEvidence();
+  const proof = { capturedAt: captured, source: "cloud_cover" as const };
+  for (let index = 0; index < 129; index++) tracker.note(`/silent/${index}.jpg`, proof);
+  expect(tracker.take("/silent/0.jpg")).toBeUndefined();
+  tracker.note("/later.jpg", proof);
+  expect(tracker.take("/later.jpg")).toBeUndefined();
 });
