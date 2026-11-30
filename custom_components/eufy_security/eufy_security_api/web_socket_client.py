@@ -40,6 +40,7 @@ class WebSocketClient:
         self.event_task: asyncio.Task | None = None
         self._pending_events: OrderedDict[tuple, dict] = OrderedDict()
         self._event_ready = asyncio.Event()
+        self._event_errors = 0
 
     async def connect(self):
         """Set up web socket connection"""
@@ -146,7 +147,18 @@ class WebSocketClient:
                 while self._pending_events:
                     _, payload = self._pending_events.popitem(last=False)
                     if self.message_callback is not None:
-                        await self.message_callback(payload)
+                        try:
+                            await self.message_callback(payload)
+                        except DeviceNotInitializedYetException:
+                            _LOGGER.debug("Skipped Eufy event before product initialization")
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as exc:
+                            self._event_errors = min(getattr(self, "_event_errors", 0) + 1, 1_000_000)
+                            # Never log event contents, names or private media.
+                            # Bound repeated malformed-input logging as well.
+                            if self._event_errors == 1 or self._event_errors % 100 == 0:
+                                _LOGGER.warning("Skipped invalid Eufy event; worker remains active: %s", type(exc).__name__)
                     # Explicitly hand control back to Home Assistant between every
                     # state update; large Eufy accounts must not monopolize a loop
                     # iteration even when the bridge reconnects many stations.

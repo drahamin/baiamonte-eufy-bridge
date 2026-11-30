@@ -1,3 +1,8 @@
+## 9.6.58 — 2026-11-30
+
+- Keep the bounded event worker alive after a malformed or prematurely delivered event; later pictures and recording replies must still be dispatched.
+- Report authenticated local worker health and bounded error counts without querying cameras, exposing event data or logging media.
+
 ## 9.6.50 — 2026-11-28
 
 - Wait up to 45 seconds for stream startup to cover the bridge's bounded 20-second first-video window. Keep snapshot decode and cleanup timeouts unchanged.
