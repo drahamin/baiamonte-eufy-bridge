@@ -15745,7 +15745,7 @@ export class Station extends TypedEmitter<StationEvents> {
       thumbnailResponses: coverageCount("thumbnailResponses"),
       thumbnailMatches: coverageCount("thumbnailMatches"),
       thumbnailDecoded: coverageCount("thumbnailDecoded"),
-      thumbnailImages: coverageCount("thumbnailImages"),
+      acceptedCovers: coverageCount("thumbnailImages"),
       historyFallback: envelope?.databaseReadMode === "history_table",
     });
     this.onDatabaseQueryAicEvents(DatabaseReturnCode.SUCCESSFUL, data);

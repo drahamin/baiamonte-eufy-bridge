@@ -2,6 +2,7 @@
 """Dependency-free tests for bounded HomeBase Pro history backfill."""
 
 import ast
+import base64
 import asyncio
 import json
 from pathlib import Path
@@ -49,6 +50,7 @@ COLLECTOR_CLASS = next(
 )
 COLLECTOR_NAMESPACE = {
     "asyncio": asyncio,
+    "base64": base64,
     "json": json,
     "struct": struct,
     "time": time,
@@ -400,4 +402,19 @@ def test_ignored_optional_event_people_read_preserves_records_and_rejects_late_r
         assert collector.ai_table_timer is None
         collector.add_response({"transaction": transaction, "data": [{"record_id": 123, "person_id": 7}]})
         assert collector.events == []
+    asyncio.run(exercise())
+
+
+def test_pro_data_uri_cover_is_forwarded_as_canonical_validated_base64():
+    async def exercise():
+        oracle = type("FakeOracle", (), {"send": lambda self, command: None})()
+        collector = COLLECTOR_NAMESPACE["EventCollector"]({"accountId": "account", "startSeconds": 0, "endSeconds": 1}, oracle)
+        image = b"\xff\xd8\xff" + b"x" * 1200
+        encoded = base64.b64encode(image).decode("ascii")
+        collector.latest = {"camera": {"record_id": 1, "thumb_path": "/stored"}}
+        collector.thumbnail_by_path = {"/stored": "camera"}
+        collector.add_thumbnail(json.dumps({"file": "/stored", "content": "data:image/jpeg;base64,\n" + encoded}).encode())
+        value = collector.result()["record_list"][0]["thumb_data"]
+        assert value == encoded and base64.b64decode(value, validate=True) == image
+        assert collector.thumbnail_images == 1
     asyncio.run(exercise())
