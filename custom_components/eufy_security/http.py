@@ -149,6 +149,28 @@ class EvidenceAIImageView(HomeAssistantView):
         )
 
 
+class EventWorkerDiagnosticsView(HomeAssistantView):
+    """Report local event-worker health without opening camera or Pro sessions."""
+
+    url = "/api/baiamonte_eufy/diagnostics/events"
+    name = "api:baiamonte_eufy:diagnostics:events"
+    requires_auth = True
+
+    def __init__(self, coordinator_getter):
+        self._coordinator_getter = coordinator_getter
+
+    async def get(self, request):
+        coordinator = self._coordinator_getter(request.app[KEY_HASS])
+        client = getattr(getattr(coordinator, "_api", None), "_client", None)
+        worker = getattr(client, "event_task", None)
+        return web.json_response({
+            "connected": bool(getattr(client, "available", False)),
+            "worker_active": worker is not None and not worker.done(),
+            "skipped_invalid_events": getattr(client, "_event_errors", 0),
+            "pending_events": len(getattr(client, "_pending_events", {})),
+        }, headers={"Cache-Control": "no-store"})
+
+
 class SnapshotRefreshDiagnosticsView(HomeAssistantView):
     """Run one authenticated, non-live snapshot-index refresh and report totals."""
 
@@ -188,3 +210,4 @@ def register_evidence_views(hass: HomeAssistant, coordinator_getter) -> None:
     hass.http.register_view(EvidenceRecognitionImageView(coordinator_getter))
     hass.http.register_view(EvidenceAIImageView(coordinator_getter))
     hass.http.register_view(SnapshotRefreshDiagnosticsView(coordinator_getter))
+    hass.http.register_view(EventWorkerDiagnosticsView(coordinator_getter))
