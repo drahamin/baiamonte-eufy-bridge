@@ -313,3 +313,11 @@ describe("EufySecurity snapshot cache", () => {
     expect(result.latest_updates[0]).toMatchObject({ device_sn: "camera-mega", event_count: 1 });
   });
 });
+
+
+it("selects the latest Pro image by UTC across a repeated daylight-saving hour", () => {
+  const old = {record_id: 1, device_sn: "camera", start_utc: Date.parse("2026-10-25T00:50:00Z"), start_time: "2026-10-25 02:50:00"};
+  const latest = {record_id: 2, device_sn: "camera", start_utc: Date.parse("2026-10-25T01:10:00Z"), start_time: "2026-10-25 02:10:00"};
+  expect(normalizeAicEventData({record_list: [old, latest]}).latest_updates[0].event).toBe(latest);
+  expect(normalizeAicEventData({record_list: [latest, old]}).latest_updates[0].event).toBe(latest);
+});

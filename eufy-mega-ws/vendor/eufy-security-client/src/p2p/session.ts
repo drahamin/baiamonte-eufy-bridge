@@ -1,3 +1,4 @@
+import { aicSnapshotCaptureTime } from "../http/snapshotMetadata";
 import { hasAppOwnLiveCatalog, appOwnLiveStart } from "./appLiveCatalog";
 import { createSocket, Socket, RemoteInfo } from "dgram";
 import { createECDH } from "crypto";
@@ -240,6 +241,8 @@ const aicString = (record: Record<string, unknown>, keys: readonly string[]): st
 };
 
 const aicEventTime = (record: Record<string, unknown>): number => {
+  const capturedAt = aicSnapshotCaptureTime(record);
+  if (capturedAt !== undefined) return Date.parse(capturedAt);
   for (const key of ["start_time_millis", "start_timestamp", "start_time", "start_utc", "update_time"]) {
     const value = record[key];
     if (typeof value === "number" && Number.isFinite(value)) return value;
