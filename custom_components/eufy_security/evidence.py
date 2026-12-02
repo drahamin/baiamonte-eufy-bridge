@@ -615,9 +615,29 @@ def normalize_local_event(record: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def combined_event_person_names(*events: dict[str, Any]) -> list[str]:
+    """Keep names reported by either copy of the same recording."""
+    names: dict[str, str] = {}
+    for event in events:
+        ai = event.get("ai") if isinstance(event.get("ai"), dict) else {}
+        for labels in (ai.get("recognized_people"), event.get("recognized_people")):
+            if not isinstance(labels, list):
+                continue
+            for label in labels[:64]:
+                if not isinstance(label, str):
+                    continue
+                name = " ".join(label.split())[:128]
+                if name and not re.fullmatch(r"stranger\d+|unknown|unrecognized", name, re.I):
+                    names.setdefault(name.casefold(), name)
+    return sorted(names.values(), key=str.casefold)[:64]
+
+
 def event_merge_key(event: dict[str, Any]) -> tuple[Any, ...]:
     """Deduplicate cloud and local descriptions of the same camera event."""
-    return (event.get("device_name"), event.get("start"), event.get("end"))
+    camera, start, end = event.get("device_name"), event.get("start"), event.get("end")
+    if not camera or str(camera).strip().casefold() in {"camera", "unknown"} or not start or not end:
+        return (event["event_id"],)
+    return (camera, start, end)
 
 
 def event_in_window(value: object, start: datetime, end: datetime) -> bool:

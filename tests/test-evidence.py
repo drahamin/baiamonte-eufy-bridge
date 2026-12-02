@@ -275,3 +275,14 @@ def test_pro_recordings_use_explicit_utc_for_dates_but_keep_stable_event_ids():
 
     record["history"]["start_utc"] = 0
     assert evidence.normalize_aic_event(record)["start"] == legacy["start"]
+
+
+def test_matching_recordings_keep_names_from_either_source():
+    shared = {"device_name": "Garage", "start": "2026-12-02T10:10:00Z", "end": "2026-12-02T10:10:12Z"}
+    local = {**shared, "event_id": "local", "ai": {"recognized_people": []}}
+    cloud = {**shared, "event_id": "cloud", "ai": {"recognized_people": ["Sample Person", "sample person", "stranger12"]}}
+    assert evidence.event_merge_key(local) == evidence.event_merge_key(cloud)
+    assert evidence.combined_event_person_names(local, cloud) == ["Sample Person"]
+    assert evidence.combined_event_person_names(cloud, local) == ["Sample Person"]
+    assert evidence.event_merge_key({**local, "device_name": "Camera"}) != evidence.event_merge_key({**cloud, "device_name": "Camera"})
+    assert evidence.event_merge_key({**local, "end": None}) != evidence.event_merge_key({**cloud, "end": None})
