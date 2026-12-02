@@ -37,6 +37,7 @@ from .evidence import (
     aic_ai_details,
     aic_thumbnail_sources,
     cloud_ai_details,
+    combined_event_person_names,
     event_merge_key,
     event_in_window,
     join_aic_event_data,
@@ -526,6 +527,12 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                     current_ai["crops"] = incoming_ai["crops"]
                 if incoming_ai.get("faces"):
                     current_ai["faces"] = incoming_ai["faces"]
+                names = combined_event_person_names(current, event)
+                if names:
+                    current_ai["recognized_people"] = names
+                    current_ai.pop("ha_persons", None)
+                    current.pop("ha_persons", None)
+                    self._link_ha_people(current)
             else:
                 merged[key] = event
         result = sorted(
