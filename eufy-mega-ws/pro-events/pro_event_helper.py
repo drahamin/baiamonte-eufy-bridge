@@ -1004,6 +1004,35 @@ class EventCollector:
         }
 
 
+class ImageCollector(EventCollector):
+    """One already-recorded image via the verified RTC 1308 file command."""
+
+    def __init__(self, config: dict[str, Any], oracle: Oracle) -> None:
+        file = config.get("file")
+        if (not isinstance(file, str) or not 1 <= len(file) <= 1024
+                or ".." in file or any(ch in file for ch in ("\\", "\0", "\n", "\r"))
+                or "://" in file or not file.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))):
+            raise ValueError("Invalid Pro evidence image path")
+        super().__init__(config, oracle)
+        self.file = file
+        self.phase = "images"
+        self.latest = {file: {"thumb_path": file}}
+        self.thumbnail_queue = [(file, file)]
+
+    def send_initial(self) -> None:
+        self.thumbnail_queue.clear()
+        self.thumbnail_by_path[self.file] = self.file
+        self.oracle.send(build_command(self.account_id, 1308, [{"file": self.file}], self.next_segment()))
+        self.thumbnail_timeouts[self.file] = asyncio.get_running_loop().call_later(
+            15, self.thumbnail_timed_out, self.file)
+
+    def result(self) -> dict[str, Any]:
+        content = self.latest.get(self.file, {}).get("thumb_data")
+        if not content:
+            raise RuntimeError("Pro returned no stored evidence image")
+        return {"image": {"data": content}}
+
+
 class SnapshotCollector(EventCollector):
     """One explicit Pro still; holds no retained video and always releases its play slot."""
 
@@ -1158,7 +1187,8 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
     log("RTC sign accepted")
     oracle = Oracle()
     # Validate capture mode and codec availability before starting a worker.
-    collector = SnapshotCollector(config, oracle) if config.get("mode") == "snapshot" else EventCollector(config, oracle)
+    collector = (SnapshotCollector(config, oracle) if config.get("mode") == "snapshot" else
+                 ImageCollector(config, oracle) if config.get("mode") == "image" else EventCollector(config, oracle))
     try:
         await oracle.start()
     except BaseException:
@@ -1441,7 +1471,7 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
                 f"refused={int(collector.start_refused)}, media={collector.media_packets_seen}, "
                 f"frames={collector.media_frames}, image={int(collector.image is not None)}, stop={int(collector.stop_sent)}")
         # Fixed local state only: no station IDs, URLs, tokens or SDP in diagnostics.
-        phase = collector.phase if collector.phase in {"roster", "initial", "filters", "combined_ai", "event_people", "thumbnails", "snapshot"} else "unknown"
+        phase = collector.phase if collector.phase in {"roster", "initial", "filters", "combined_ai", "event_people", "thumbnails", "snapshot", "images"} else "unknown"
         peer_state = peer.connectionState if peer.connectionState in {"new", "connecting", "connected", "disconnected", "failed", "closed"} else "unknown"
         log(f"RTC session end: phase={phase}, peer={peer_state}, command_open={int(command_open)}")
         if collector.event_reply_timer is not None:

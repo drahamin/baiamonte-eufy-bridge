@@ -208,12 +208,12 @@ describe("stored image command routing", () => {
     });
     station.close();
   });
-  it("fails unsupported Pro local-file fallback without opening a P2P session", async () => {
+  it("refuses Pro image requests without its RTC helper and never opens P2P", async () => {
     const station = await Station.getInstance(
       {} as never,
       { station_sn: "T9000TEST", device_type: DeviceType.HOMEBASE_PRO, member: { admin_user_id: "account" } } as never
     );
-    expect(() => station.downloadImage("/stored-image.jpg")).toThrow("authenticated RTC evidence response");
+    expect(() => station.downloadImage("/stored-image.jpg")).toThrow("unavailable or busy");
     expect((station as any).p2pSession.sendCommandWithStringPayload).not.toHaveBeenCalled();
     station.close();
   });
@@ -256,4 +256,33 @@ describe("Wired Cam C31", () => {
     expect(context.command.name).toBe(CommandName.DeviceStartLivestream);
     station.close();
   });
+  it("routes exact Pro stored images through RTC and holds the busy guard", async () => {
+    const previous = process.env.BAIAMONTE_PRO_EVENT_HELPER;
+    process.env.BAIAMONTE_PRO_EVENT_HELPER = "/test/helper.py";
+    const station = await Station.getInstance(
+      {} as never,
+      { station_sn: "T9000TEST", device_type: DeviceType.HOMEBASE_PRO, member: { admin_user_id: "account" } } as never
+    );
+    try {
+      const bytes = Buffer.from([255, 216, 255, 1, 2, 3]);
+      const run = jest.fn().mockResolvedValue({ data: { image: { data: bytes.toString("base64") } } });
+      (station as any).runProRequest = run;
+      const received = jest.fn();
+      station.on("image download", received);
+      station.downloadImage("/stored-image.jpg");
+      expect((station as any).proEventQueryRunning).toBe(true);
+      expect(() => station.downloadImage("/another.jpg")).toThrow("busy");
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(run.mock.calls[0][4]).toEqual({ mode: "image", file: "/stored-image.jpg" });
+      expect(received).toHaveBeenCalledWith(station, "/stored-image.jpg", bytes);
+      expect((station as any).proEventQueryRunning).toBe(false);
+      expect((station as any).p2pSession.sendCommandWithStringPayload).not.toHaveBeenCalled();
+      expect(() => station.downloadImage("../config.jpg")).toThrow("Invalid Pro evidence image path");
+    } finally {
+      station.close();
+      if (previous === undefined) delete process.env.BAIAMONTE_PRO_EVENT_HELPER;
+      else process.env.BAIAMONTE_PRO_EVENT_HELPER = previous;
+    }
+  });
+
 });

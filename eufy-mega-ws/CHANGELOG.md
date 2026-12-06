@@ -1,3 +1,8 @@
+## 1.6.89
+
+- Retrieve exact stored HomeBase Pro event frames and person crops through the authenticated RTC 1308 image command, sharing the existing station busy guard and signed-session cleanup.
+- Validate requested image paths and returned image bytes; never open live video or overwrite snapshot timestamps when reading event evidence.
+
 ## 1.6.88
 
 - Decode bounded Pro stills in AVC/H.264 as well as HEVC, selecting only the advertised supported codec.
