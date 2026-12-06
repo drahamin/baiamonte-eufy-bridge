@@ -1,3 +1,9 @@
+## 1.6.88
+
+- Decode bounded Pro stills in AVC/H.264 as well as HEVC, selecting only the advertised supported codec.
+- Accept tall dual-camera geometry within the same total pixel budget.
+- Log at most three numeric media-header profiles per owned capture to diagnose rejected firmware formats without retaining video or logging pixels.
+
 ## 1.6.87
 
 - Add the Pro's full SDP call format and acknowledge accepted calls immediately.

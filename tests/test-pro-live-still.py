@@ -24,7 +24,7 @@ NAMES = {'build_command', 'build_live_command', 'parse_live_media', 'encode_live
          'build_table_query', 'build_event_query', 'bounded_backfill_serials', 'codec_selftest'}
 NAMESPACE = dict(asyncio=asyncio, base64=base64, json=json, struct=struct, time=time,
                  datetime=datetime, timezone=timezone, Fraction=Fraction, Any=Any, Oracle=object,
-                 MAX_IMAGE_BYTES=10*1024*1024, MAX_RESULT_RECORDS=300, MAX_PERSON_RECORDS=500,
+                 log=lambda _: None, MAX_IMAGE_BYTES=10*1024*1024, MAX_RESULT_RECORDS=300, MAX_PERSON_RECORDS=500,
                  MAX_THUMBNAIL_IN_FLIGHT=4, THUMBNAIL_RESPONSE_SECONDS=3, LIVE_QUERY_BACKFILL_SERIALS=0,
                  __file__=str(PATH))
 NODES = [n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name in NAMES or
@@ -77,7 +77,7 @@ def test_non_camera_channels_never_start(channel):
 def test_bad_media_never_reaches_decoder():
     parse = NAMESPACE['parse_live_media']; good = video_packet(b'hevc')
     assert parse(good, 5) == b'hevc'
-    for frame, link in [(good, 3), (good[:-1], 5), (video_packet(b'hevc', codec=0), 5),
+    for frame, link in [(good, 3), (good[:-1], 5), (video_packet(b'hevc', codec=2), 5),
                         (video_packet(b'hevc', channel=102), 5), (b'bad', 5)]:
         assert parse(frame, link) is None
     oversized = bytearray(good); struct.pack_into('<I', oversized, 16, 4*1024*1024+1)
@@ -98,7 +98,8 @@ def test_refused_start_never_stops_somebody_elses_play_slot():
 
 
 @pytest.mark.parametrize("with_ack", [True, False])
-def test_real_hevc_frame_becomes_a_full_size_jpeg_and_releases_slot(with_ack):
+@pytest.mark.parametrize("codec,codec_id,fixture", [("hevc",1,"pro-still.hevc"),("h264",0,"pro-still.h264")])
+def test_real_video_frame_becomes_a_full_size_jpeg_and_releases_slot(with_ack,codec,codec_id,fixture):
     async def exercise():
         c, o = collector()
         ack = bytearray(20); ack[:4] = b'XZYH'
@@ -109,10 +110,10 @@ def test_real_hevc_frame_becomes_a_full_size_jpeg_and_releases_slot(with_ack):
         c.send_initial(); ack[11] = c.start_segment
         if with_ack:
             c.add_ack(bytes(ack), 1); assert c.start_accepted
-        parser = av.CodecContext.create('hevc', 'r')
-        raw = (PATH.parent/'fixtures/pro-still.hevc').read_bytes()
+        parser = av.CodecContext.create(codec, 'r')
+        raw = (PATH.parent/'fixtures'/fixture).read_bytes()
         for packet in [*parser.parse(raw), *parser.parse(b'')]:
-            await c.add_media(video_packet(bytes(packet)), 5)
+            await c.add_media(video_packet(bytes(packet), codec=codec_id), 5)
             if c.done.is_set(): break
         assert c.error is None and c.image and c.captured_at
         c.stop(); assert json.loads(o.frames[-1][16:])['cmd'] == 1004
@@ -199,3 +200,11 @@ def test_pro_routing_does_not_require_legacy_p2p_commands():
         assert await capture(camera,force=False)
         call.assert_awaited_once_with(station, force=False)
     asyncio.run(exercise())
+
+
+def test_tall_dual_camera_geometry_uses_the_same_total_pixel_budget():
+    frame = bytearray(video_packet(b"video", codec=0))
+    struct.pack_into("<HH", frame, 26, 1920, 3000)
+    assert NAMESPACE["parse_live_media"](bytes(frame), 5) == b"video"
+    struct.pack_into("<HH", frame, 26, 4096, 4096)
+    assert NAMESPACE["parse_live_media"](bytes(frame), 5) is None
