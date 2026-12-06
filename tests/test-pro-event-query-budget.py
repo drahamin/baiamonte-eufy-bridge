@@ -9,7 +9,7 @@ from pathlib import Path
 import struct
 import time
 from typing import Any
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 
 HELPER_PATH = (
@@ -58,6 +58,7 @@ COLLECTOR_NAMESPACE = {
     "Any": Any,
     "Oracle": object,
     "datetime": datetime,
+    "timedelta": timedelta,
     "timezone": timezone,
     "MAX_IMAGE_BYTES": 10 * 1024 * 1024,
     "MAX_RESULT_RECORDS": 300,
@@ -440,7 +441,7 @@ def test_rejected_person_table_uses_one_ai_page_and_keeps_record_scoped_names_on
         assert collector.phase == "combined_ai"
         wire = json.loads(sent[-1][16:])["payload"]
         assert wire["cmd"] == 10011 and wire["payload"]["count"] == 100
-        assert wire["payload"]["need_ai"] == 1 and wire["payload"]["start_date"] == "20261130"
+        assert wire["payload"]["need_ai"] == 1 and wire["payload"]["start_date"] == "20261206"
         tx = collector.pending_transaction
         collector.add_response({"transaction":tx,"cmd":10011,"data":[
             {"table_name":"history_record_info","payload":[{"record_id":124,"device_sn":"camera","start_utc":1796515100000}]},
@@ -448,12 +449,14 @@ def test_rejected_person_table_uses_one_ai_page_and_keeps_record_scoped_names_on
             {"table_name":"face_feature_info","payload":[{"record_id":124,"person_id":9,"feature":"secret"}]},
             {"table_name":"person_basic_info","payload":[{"person_id":7,"name":"Alice"}]},
         ]})
+        while collector.phase == "combined_ai":
+            collector.add_response({"transaction":collector.pending_transaction,"cmd":10011,"data":[]})
         assert collector.done.is_set() and collector.combined_ai_status == "success"
         assert collector.result()["eventRecordList"] == [{"record_id":124,"person_id":7}]
         assert len(collector.result()["record_list"]) == 2
         assert "secret" not in json.dumps(collector.result())
         collector.add_response({"transaction":old,"cmd":10000,"data":[{"record_id":123,"person_id":8}]})
-        assert len(sent) == 2 and len(collector.events) == 1
+        assert len(sent) == 8 and len(collector.events) == 1
     asyncio.run(exercise())
 
 
@@ -489,4 +492,26 @@ def test_late_roster_does_not_steal_combined_ai_transaction():
         assert collector.people==[{"person_id":7,"name":"Alice"}]
         collector.add_response({"transaction":tx,"cmd":10011,"mIntRet":-1})
         assert collector.done.is_set() and collector.combined_ai_status=="rejected"
+    asyncio.run(exercise())
+
+
+def test_combined_history_is_daily_newest_first_and_uses_one_deadline():
+    async def exercise():
+        sent=[]
+        oracle=type("FakeOracle",(),{"send":lambda self,cmd:sent.append(cmd)})()
+        c=COLLECTOR_NAMESPACE["EventCollector"]({"accountId":"a","stationSn":"hub","startSeconds":1796342400,"endSeconds":1796515200},oracle)
+        c.records=[{"record_id":1,"device_sn":"camera"}]
+        c.ai_table_attempted=True
+        c.send_next_filter_or_thumbnails()
+        deadline=c.ai_table_timer
+        days=[]
+        while c.phase=="combined_ai":
+            wire=json.loads(sent[-1][16:])["payload"]["payload"]
+            assert wire["start_date"]==wire["end_date"]
+            days.append(wire["start_date"])
+            assert c.ai_table_timer is deadline
+            c.add_response({"transaction":c.pending_transaction,"cmd":10011,"data":[{"table_name":"history_record_info","payload":[{"record_id":999,"device_sn":"hub"}]}]})
+        assert days==["20261206","20261205","20261204"]
+        assert c.done.is_set() and deadline.cancelled()
+        assert all(r["device_sn"]!="hub" for r in c.result()["record_list"])
     asyncio.run(exercise())

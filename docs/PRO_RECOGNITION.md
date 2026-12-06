@@ -7,9 +7,9 @@ a roster entry alone is never a sighting. Person and station scoping are retaine
 Observed on Baiamonte on December 6, 2026: 10066 returned no usable AIC history,
 whole-table history returned four recordings, and the separate `event_person_list`
 read was rejected. The helper now retains `event_record_info` / `event_person_list`
-associations in an AIC reply. If no associations were returned, one bounded 10011
-combined history/AI page is attempted before the thumbnail phase. It has a five
-second reply budget, no pagination and preserves earlier results on failure.
+associations in an AIC reply. If no associations were returned, bounded 10011
+combined history/AI daily pages are attempted before the thumbnail phase. They share a twelve
+second reply budget, with at most eight calendar-day pages of 100 rows each and preserves earlier results on failure.
 
 The request uses documented wire fields, independently implemented in Python:
 - https://github.com/mega-yfue/eufy-sdk/blob/main/src/transport/p2p/database-wire.ts
@@ -23,3 +23,9 @@ feature or embedding libraries are requested or forwarded by this fallback.
 Background still capture skips reported batteries <=10%; stored/event images
 remain eligible to update without waking the camera. Unknown battery readings
 are not treated as offline. Explicit user capture remains available.
+
+Version 1.6.85 sends the same date for `start_date` and `end_date` on each
+combined read. The upstream CLI documents per-day iteration, rather than a
+multi-day query: https://github.com/alaraun/python-eufy-home-security/blob/0fbbfcc16e95426b59ed2086a44c56840b89d884/docs/reference/cli.md
+Seven rolling days span at most eight UTC calendar dates. Longer requested
+windows remain capped at eight recent daily pages and the public event limit.

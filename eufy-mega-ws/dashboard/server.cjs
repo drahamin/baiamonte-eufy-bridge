@@ -104,12 +104,13 @@ function bridgeSession(schemaVersion, onState) {
     socket.on("message", async (raw) => {
       const message = JSON.parse(raw.toString());
       if (message.type === "event") {
+        const event = message.event && typeof message.event === "object" ? message.event : message;
         for (let index = eventWaiters.length - 1; index >= 0; index--) {
           const waiter = eventWaiters[index];
-          if (!waiter.predicate(message)) continue;
+          if (!waiter.predicate(event)) continue;
           eventWaiters.splice(index, 1);
           clearTimeout(waiter.timeout);
-          waiter.yes(message);
+          waiter.yes(event);
         }
         return;
       }
@@ -193,7 +194,7 @@ async function refreshAicSummary() {
         events: Array.isArray(data.eventRecordList) ? data.eventRecordList.length : 0,
         pictures: Array.isArray(data.recordPictureList) ? data.recordPictureList.length : 0,
         evidence: Array.isArray(data.evidenceRecordList) ? data.evidenceRecordList.length : 0,
-        recognizedPeople: people.filter((item) => item && typeof item.name === "string" && !/^stranger\d+$/i.test(item.name)).length,
+        recognizedPeople: people.filter((item) => item && typeof item.name === "string" && !/^stranger[_ -]?\d+$/i.test(item.name)).length,
         rosterEntries: people.length,
         latestUpdates: updates.length,
         serialIdentified: records.filter((item) => hasAny(item, ["device_sn", "deviceSn", "device_serial", "deviceSerial"])).length,

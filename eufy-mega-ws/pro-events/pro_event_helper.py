@@ -19,7 +19,7 @@ import sys
 import time
 import uuid
 from fractions import Fraction
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from collections.abc import Callable
 import truststore
 truststore.inject_into_ssl()
@@ -506,6 +506,7 @@ class EventCollector:
         self.pictures: list[dict[str, Any]] = []
         self.evidence: list[dict[str, Any]] = []
         self.events: list[dict[str, Any]] = []
+        self.combined_ai_dates: list[int] = []
         self.combined_ai_attempted = False
         self.combined_ai_status = "not_queried"
         self.ai_table_attempted = False
@@ -622,13 +623,21 @@ class EventCollector:
                 seen.add(key)
 
     def send_combined_ai(self) -> None:
-        self.combined_ai_attempted = True
-        self.combined_ai_status = "pending"
+        if not self.combined_ai_attempted:
+            self.combined_ai_attempted = True
+            self.combined_ai_status = "pending"
+            # 10011 is a calendar-day query, not a multi-day range. Read newest
+            # first, with one shared deadline and at most eight daily pages.
+            last_day = datetime.fromtimestamp(self.end_seconds, timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+            first_day = datetime.fromtimestamp(self.start_seconds, timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+            count = min(8, max(1, (last_day - first_day).days + 1))
+            self.combined_ai_dates = [int((last_day - timedelta(days=offset)).timestamp()) for offset in range(count)]
+            self.ai_table_timer = asyncio.get_running_loop().call_later(12, self.skip_combined_ai)
         self.phase = "combined_ai"
+        day_seconds = self.combined_ai_dates.pop(0)
         transaction = self.next_transaction()
-        self.oracle.send(build_combined_ai_query(self.account_id, self.start_seconds,
-                         self.end_seconds, self.next_segment(), transaction))
-        self.ai_table_timer = asyncio.get_running_loop().call_later(5, self.skip_combined_ai)
+        self.oracle.send(build_combined_ai_query(self.account_id, day_seconds,
+                         day_seconds, self.next_segment(), transaction))
 
     def skip_combined_ai(self) -> None:
         if self.phase != "combined_ai":
@@ -649,21 +658,19 @@ class EventCollector:
         if self.done.is_set():
             return
         if self.phase == "combined_ai" and transaction == self.pending_transaction:
-            if self.ai_table_timer is not None:
-                self.ai_table_timer.cancel()
-                self.ai_table_timer = None
             self.pending_transaction = None
-            self.combined_ai_status = "success" if response.get("mIntRet", 0) == 0 else "rejected"
-            if self.combined_ai_status == "success":
+            successful = response.get("mIntRet", 0) == 0
+            if successful:
                 tables = self.parse_tables(response.get("data"))
                 # Only named, documented metadata tables are accepted. In particular,
                 # face/embedding libraries returned beside history are never forwarded.
                 history = self.rows(tables, "history_record_info")[:100]
                 for record in history:
                     serial = record.get("device_sn")
-                    if not isinstance(serial, str) or not serial:
+                    if not isinstance(serial, str) or not serial or serial == self.config.get("stationSn"):
                         continue
-                    self.records.append(record)
+                    if len(self.records) < MAX_RESULT_RECORDS:
+                        self.records.append(record)
                     current = self.latest.get(serial)
                     if current is None or self.record_time(record) > self.record_time(current):
                         self.latest[serial] = record
@@ -677,6 +684,13 @@ class EventCollector:
                     if str(person.get("person_id")) not in known_people:
                         self.people.append(person)
                         known_people.add(str(person.get("person_id")))
+            if successful and self.combined_ai_dates and len(self.records) < MAX_RESULT_RECORDS:
+                self.send_combined_ai()
+                return
+            self.combined_ai_status = "success" if successful else "rejected"
+            if self.ai_table_timer is not None:
+                self.ai_table_timer.cancel()
+                self.ai_table_timer = None
             self.phase = "filters"
             self.send_next_filter_or_thumbnails()
             return
