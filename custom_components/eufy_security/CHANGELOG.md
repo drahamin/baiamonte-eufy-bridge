@@ -1,5 +1,6 @@
 ## 9.6.61 — 2026-12-06
 
+- Restrict the HomeBase table page to T8030/T9000 queries; standalone camera databases remain available through general event search. Avoid unrelated camera wakes and serial timeout queues.
 - Accept provider-dated HomeBase latest-event images using the same validation and durable-cache ordering as cloud, push and Pro evidence.
 - Includes 9.6.60's familiar-person name preservation when account and HomeBase descriptions of one recording merge, plus exact HA-person relinking. Does not assign roster identities to anonymous events.
 
