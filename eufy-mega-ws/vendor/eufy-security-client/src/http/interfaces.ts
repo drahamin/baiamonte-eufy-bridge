@@ -191,7 +191,7 @@ export interface Picture {
   data: Buffer;
   type: ImageType;
   capturedAt?: string;
-  source?: "homebase_pro_aic" | "cloud_cover" | "push_motion";
+  source?: "homebase_pro_aic" | "homebase_event" | "cloud_cover" | "push_motion";
 }
 
 export interface HTTPApiEvents {

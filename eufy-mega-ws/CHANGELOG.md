@@ -1,3 +1,9 @@
+## 1.6.83 — 2026-12-06
+
+- Retry the stored latest-event cover after a successful empty local/date history read, sharing the existing ten-minute station budget. Exclude unsupported, disconnected and Pro transports; failed replies do not trigger this fallback. Adapted from mega-yfue/ha-eufy-sdk-bridge#226.
+- Preserve validated UTC capture metadata from a latest-info image row through the image download and HA cache. Wrapper dates, download times and unzoned dates cannot make an old image current.
+- Client 4.1.1-mega.57; pair with Security 9.6.61. Existing single-client connection ownership and bounded direct H.264/H.265 still decoding remain in use.
+
 ## 1.6.82
 
 - Forward Pro covers as canonical Base64 of the validated image bytes. Data-URI prefixes and firmware whitespace cannot corrupt the subsequent decoder.

@@ -369,6 +369,8 @@ export interface AicEventData {
 }
 
 export interface DatabaseQueryLatestInfoBase {
+  /** Provider capture time from this same image row, never receipt time. */
+  capturedAt?: string;
   device_sn: string;
   event_count: number;
 }
