@@ -15601,9 +15601,9 @@ export class Station extends TypedEmitter<StationEvents> {
       if (!helper || this.proEventQueryRunning || this.mediaStations.size > 0) {
         throw new Error("HomeBase Pro evidence connection is unavailable or busy");
       }
-      if (typeof cover_path !== "string" || cover_path.length > 1024 ||
+      if (typeof cover_path !== "string" || cover_path.length === 0 || cover_path.length > 1024 ||
           /[\\\x00\r\n]/.test(cover_path) || cover_path.includes("..") ||
-          cover_path.includes("://") || !/\.(jpe?g|png|webp)$/i.test(cover_path)) {
+          cover_path.includes("://")) {
         throw new TypeError("Invalid Pro evidence image path");
       }
       this.proEventQueryRunning = true;

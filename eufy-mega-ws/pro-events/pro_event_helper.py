@@ -1011,7 +1011,7 @@ class ImageCollector(EventCollector):
         file = config.get("file")
         if (not isinstance(file, str) or not 1 <= len(file) <= 1024
                 or ".." in file or any(ch in file for ch in ("\\", "\0", "\n", "\r"))
-                or "://" in file or not file.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))):
+                or "://" in file):
             raise ValueError("Invalid Pro evidence image path")
         super().__init__(config, oracle)
         self.file = file

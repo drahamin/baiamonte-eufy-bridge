@@ -1,3 +1,7 @@
+## 1.6.90
+
+- Accept opaque native Pro person-crop references, which may lack a normal photo extension. Retain path length, traversal, URL and control-character guards and strictly validate returned JPEG/PNG/WebP bytes before exposing any data.
+
 ## 1.6.89
 
 - Retrieve exact stored HomeBase Pro event frames and person crops through the authenticated RTC 1308 image command, sharing the existing station busy guard and signed-session cleanup.
