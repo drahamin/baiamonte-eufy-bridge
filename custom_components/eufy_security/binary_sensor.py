@@ -1,3 +1,4 @@
+from .discovery import setup_inventory_platform
 import logging
 
 from homeassistant.components.binary_sensor import (
@@ -35,22 +36,25 @@ async def async_setup_entry(
 ) -> None:
     """Setup binary sensor entities."""
     coordinator: EufySecurityDataUpdateCoordinator = hass.data[DOMAIN][COORDINATOR]
-    product_properties = get_product_properties_by_filter(
-        [coordinator.devices.values(), coordinator.stations.values()],
-        PlatformToPropertyType[Platform.BINARY_SENSOR.name].value,
-    )
-    entities = [
-        EufySecurityBinarySensor(coordinator, metadata)
-        for metadata in product_properties
-    ]
+    def build(devices, stations):
+        product_properties = get_product_properties_by_filter(
+            [devices.values(), stations.values()],
+            PlatformToPropertyType[Platform.BINARY_SENSOR.name].value,
+        )
+        entities = [
+            EufySecurityBinarySensor(coordinator, metadata)
+            for metadata in product_properties
+        ]
 
-    for device in coordinator.devices.values():
-        entities.append(EufySecurityProductEntity(coordinator, device))
+        for device in devices.values():
+            entities.append(EufySecurityProductEntity(coordinator, device))
 
-    for device in coordinator.stations.values():
-        entities.append(EufySecurityProductEntity(coordinator, device))
-    entities.append(BaiamonteBridgeConnectionSensor(coordinator))
-    async_add_entities(entities)
+        for device in stations.values():
+            entities.append(EufySecurityProductEntity(coordinator, device))
+        entities.append(BaiamonteBridgeConnectionSensor(coordinator))
+        return entities
+
+    setup_inventory_platform(config_entry, coordinator, async_add_entities, build)
 
 
 class BaiamonteBridgeConnectionSensor(CoordinatorEntity, BinarySensorEntity):
@@ -134,7 +138,7 @@ class EufySecurityProductEntity(BinarySensorEntity):
 
     @property
     def available(self) -> bool:
-        return self.coordinator.available
+        return self.coordinator.available and not self.product.retired
 
     @property
     def is_on(self):

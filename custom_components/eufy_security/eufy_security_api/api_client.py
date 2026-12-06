@@ -58,6 +58,12 @@ class ApiClient:
         self._devices: dict = None
         self._stations: dict = None
         self._pending_product_events: list[Event] = []
+        self._inventory_listeners = set()
+        self._inventory_lock = asyncio.Lock()
+        self._inventory_retry_at = {}
+        self._inventory_removed = set()
+        self.inventory_diagnostics = {"added": 0, "deferred": 0, "removed": 0, "checks": 0}
+
         self._captcha_future: asyncio.Future[dict] = (
             asyncio.get_running_loop().create_future()
         )
@@ -218,6 +224,71 @@ class ApiClient:
             product = Station(self, serial_no, properties, metadata, commands)
 
         return product
+
+    def add_inventory_listener(self, listener):
+        self._inventory_listeners.add(listener)
+        return lambda: self._inventory_listeners.discard(listener)
+
+    async def reconcile_inventory(self):
+        """Recover at most two products per sweep; preserve existing objects and snapshots."""
+        if self._inventory_lock.locked() or not self.available:
+            return
+        async with self._inventory_lock:
+            result = await self._send_message_get_response(OutgoingMessage(OutgoingMessageType.get_inventory))
+            if result.get("connected") is not True:
+                return
+            self.inventory_diagnostics["checks"] += 1
+            now = asyncio.get_running_loop().time()
+            pending = []
+            for kind in (ProductType.station, ProductType.device):
+                products = self._stations if kind is ProductType.station else self._devices
+                rows = result.get(kind.value + "s", [])
+                if not isinstance(rows, list):
+                    continue
+                for serial in rows[:512]:
+                    key = (kind.value, serial) if isinstance(serial, str) else None
+                    if key and serial not in products and key not in self._inventory_removed and now >= self._inventory_retry_at.get(key, 0):
+                        pending.append((kind, serial))
+            added = {"device": {}, "station": {}}
+            # The same two product limit as startup; per-product requests stay sequential.
+            for kind, serial in pending[:2]:
+                key = (kind.value, serial)
+                try:
+                    async with asyncio.timeout(20):
+                        product = await self._build_product(kind, serial)
+                except (asyncio.TimeoutError, WebSocketConnectionException, FailedCommandException):
+                    self._inventory_retry_at[key] = now + 120
+                    self.inventory_diagnostics["deferred"] += 1
+                    continue
+                if key in self._inventory_removed:
+                    continue
+                products = self._stations if kind is ProductType.station else self._devices
+                products[serial] = product
+                added[kind.value][serial] = product
+                self._inventory_retry_at.pop(key, None)
+                self.inventory_diagnostics["added"] += 1
+            # Never let bad discovery replies grow retry memory without limit.
+            while len(self._inventory_retry_at) > 512:
+                self._inventory_retry_at.pop(next(iter(self._inventory_retry_at)))
+            connections = result.get("connections")
+            if not isinstance(connections, dict):
+                connections = {}
+            for serial, diagnostic in list(connections.items())[:512]:
+                product = self._stations.get(serial)
+                if product is not None and isinstance(diagnostic, dict):
+                    reason = diagnostic.get("reason")
+                    if reason in {"connected", "peer-closed", "timed-out", "local", "idle-sleep", "socket-closed"}:
+                        updated_at = diagnostic.get("updatedAt")
+                        if product.connection_reason != reason or product.connection_updated_at != updated_at:
+                            product.connection_reason = reason
+                            product.connection_updated_at = updated_at
+                            product.notify_state_update()
+            if any(added.values()):
+                for listener in tuple(self._inventory_listeners):
+                    try:
+                        listener(added["device"], added["station"])
+                    except Exception as exc:
+                        _LOGGER.error("A recovered-product listener failed: %s", type(exc).__name__)
 
     async def set_captcha_and_connect(self, captcha_id: str, captcha_input: str):
         """Set captcha set products"""
@@ -712,7 +783,25 @@ class ApiClient:
             # Defer that short burst instead of killing the WebSocket event worker.
             plural_product = "_" + event.data[MessageField.SOURCE.value] + "s"
             products = self.__dict__[plural_product]
-            serial_no = event.data[MessageField.SERIAL_NO.value]
+            serial_no = event.data.get(MessageField.SERIAL_NO.value) or event.data.get(event.data[MessageField.SOURCE.value])
+            if isinstance(serial_no, dict):
+                serial_no = serial_no.get("serialNumber")
+            if not isinstance(serial_no, str):
+                return
+            kind = event.data[MessageField.SOURCE.value]
+            if event.type in {"device removed", "station removed"}:
+                self._inventory_removed.add((kind, serial_no))
+                if products and serial_no in products:
+                    products[serial_no].retired = True
+                    products[serial_no].notify_state_update()
+                self.inventory_diagnostics["removed"] += 1
+                return
+            if event.type in {"device added", "station added"}:
+                self._inventory_removed.discard((kind, serial_no))
+                if products and serial_no in products:
+                    products[serial_no].retired = False
+                    products[serial_no].notify_state_update()
+                return
             if products is None:
                 if len(self._pending_product_events) >= 512:
                     self._pending_product_events.pop(0)
@@ -791,6 +880,7 @@ class ApiClient:
     async def disconnect(self):
         """Disconnect the web socket and destroy it"""
         self._on_error_callback = None
+        self._inventory_listeners.clear()
         for future in self._result_futures.values():
             if not future.done():
                 future.cancel()

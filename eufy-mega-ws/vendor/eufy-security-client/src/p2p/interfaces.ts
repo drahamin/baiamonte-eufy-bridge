@@ -21,11 +21,13 @@ import {
   InternalP2PCommandType,
 } from "./types";
 
+export type P2PCloseReason = "peer-closed" | "timed-out" | "local" | "idle-sleep" | "socket-closed";
+
 export interface P2PClientProtocolEvents {
   "alarm mode": (mode: AlarmMode) => void;
   "camera info": (cameraInfo: CmdCameraInfoResponse) => void;
   connect: (address: Address) => void;
-  close: () => void;
+  close: (reason?: P2PCloseReason) => void;
   command: (result: CommandResult) => void;
   "download started": (channel: number, metadata: StreamMetadata, videoStream: Readable, audioStream: Readable) => void;
   "download finished": (channel: number) => void;

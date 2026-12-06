@@ -80,6 +80,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         self._session = aiohttp_client.async_get_clientsession(self.hass)
         self._api = ApiClient(self.config, self._session, self._on_error)
         self._reload_pending = False
+        self._inventory_recovery_task: asyncio.Task | None = None
         self.last_bridge_error: str | None = None
         self._evidence_records: dict[str, dict] = {}
         self._homebase_rosters: dict[str, dict] = {}
@@ -123,6 +124,10 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                 await self._api.connect()
                 await self._refresh_bridge_status()
                 await self._restore_snapshot_cache()
+                self._api.add_inventory_listener(self._on_inventory_added)
+                self._inventory_recovery_task = self.hass.async_create_background_task(
+                    self._recover_inventory(), "eufy_inventory_recovery"
+                )
                 if self.config.s380_person_from_record:
                     self._setup_person_recovery()
                 self._schedule_snapshot_cache_write()
@@ -153,6 +158,25 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                 "Baiamonte eufy Bridge inventory did not finish within 180 seconds"
             ) from exc
 
+    def _on_inventory_added(self, devices, stations):
+        if self.config.s380_person_from_record:
+            self._setup_person_recovery()
+        self.async_update_listeners()
+
+    async def _recover_inventory(self):
+        while not self._snapshot_maintenance_unloading:
+            await asyncio.sleep(30)
+            try:
+                before = set(self.devices)
+                await self._api.reconcile_inventory()
+                recovered = {key: value for key, value in self.devices.items() if key not in before}
+                if recovered:
+                    await self._restore_snapshot_cache(recovered)
+                    for product in recovered.values():
+                        product.notify_state_update()
+            except (asyncio.TimeoutError, WebSocketConnectionException, FailedCommandException):
+                _LOGGER.debug("Bridge inventory recovery deferred")
+
     @property
     def platforms(self):
         """Initialized platforms list"""
@@ -170,7 +194,10 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
 
     def _setup_person_recovery(self) -> None:
         """Opt-in, S380-only reads; at most one per minute per camera and one at a time."""
+        registered = {id(device) for device, _listener in self._person_recovery_listeners}
         for device in self.devices.values():
+            if id(device) in registered:
+                continue
             station = self.stations.get(device.properties.get("stationSerialNumber"))
             if station is None or station.model != "T8030":
                 continue
@@ -1128,10 +1155,10 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             and record[1].get("updated_at") == captured_at.isoformat()
         )
 
-    async def _restore_snapshot_cache(self) -> None:
+    async def _restore_snapshot_cache(self, devices=None) -> None:
         """Restore the last valid image for cameras missing one after restart."""
         restored = 0
-        for device in self.devices.values():
+        for device in (self.devices if devices is None else devices).values():
             if not getattr(device, "is_camera", False):
                 continue
             cached = await asyncio.to_thread(
@@ -1651,6 +1678,10 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
     async def disconnect(self):
         """disconnect from api"""
         self._snapshot_maintenance_unloading = True
+        if self._inventory_recovery_task is not None:
+            self._inventory_recovery_task.cancel()
+            await asyncio.gather(self._inventory_recovery_task, return_exceptions=True)
+            self._inventory_recovery_task = None
         for device, listener in self._person_recovery_listeners:
             device.remove_state_update_listener(listener)
         self._person_recovery_listeners.clear()

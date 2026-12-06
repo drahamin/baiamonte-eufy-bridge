@@ -23,6 +23,14 @@
 
 # Changelog
 
+## 9.6.63
+
+- Recover up to two late or deferred products per 30-second discovery sweep, with bounded requests and failure backoff; keep existing product objects, snapshots and active sessions.
+- Add recovered products to every entity platform without restarting HA; only explicit removal retires a product, and missing partial discovery never removes one.
+- Expose bounded connection reasons in entity attributes and aggregate diagnostics; distinguish session closure from camera reachability.
+- Hide known nonfunctional T81A0 speaker-volume and manual-brightness controls, retaining read-only measurements.
+
+
 ## 9.6.49 — 2026-11-24
 
 - Keep snapshots with only a push receipt time eligible for bounded stored-image recovery.

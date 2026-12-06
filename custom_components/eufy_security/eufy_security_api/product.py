@@ -36,6 +36,9 @@ class Product:
         self.metadata_org = metadata
         self.commands = commands
         self.connected = True
+        self.retired = False
+        self.connection_reason = None
+        self.connection_updated_at = None
 
         self.state_update_listeners: set[Callable] = set()
 
@@ -153,12 +156,16 @@ class Product:
         self.pin_verified_future.set_result(event)
 
     async def _handle_connected(self, event: Event):
+        self.connection_reason = "connected"
         self.properties[MessageField.CONNECTED.value] = True
 
     async def _handle_disconnected(self, event: Event):
+        reason = event.data.get("reason")
+        self.connection_reason = reason if reason in {"peer-closed", "timed-out", "local", "idle-sleep", "socket-closed"} else "socket-closed"
         self.properties[MessageField.CONNECTED.value] = False
 
     async def _handle_connection_error(self, event: Event):
+        self.connection_reason = "timed-out"
         self.properties[MessageField.CONNECTED.value] = False
 
     @property

@@ -60,6 +60,7 @@ class OutgoingMessageType(Enum):
     }
 
     # driver level commands
+    get_inventory = {MessageField.DUMMY: auto(), MessageField.DOMAIN: EventSourceType.driver}
     connect = {MessageField.DUMMY: auto(), MessageField.DOMAIN: EventSourceType.driver}
     disconnect = {
         MessageField.DUMMY: auto(),

@@ -776,7 +776,7 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
     });
   }
 
-  private _disconnected(): void {
+  private _disconnected(reason: import("./interfaces").P2PCloseReason = "timed-out"): void {
     this._clearHeartbeatTimeout();
     this._clearKeepaliveTimeout();
     this._clearLocalLookupRetryTimeout();
@@ -803,7 +803,7 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
         queue.p2pCommand.commandType !== CommandType.CMD_GET_DEVICE_PING
     );
     if (this.connected) {
-      this.emit("close");
+      this.emit("close", reason);
     } else if (!this.terminating) {
       this.emit("timeout");
     }
@@ -840,7 +840,7 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
             `Initiated closing of connection to station ${this.rawStation.station_sn} for saving battery.`
           );
           this.terminating = true;
-          this._disconnected();
+          this._disconnected("idle-sleep");
         }, this.ESD_DISCONNECT_TIMEOUT);
       }
     }
@@ -1867,7 +1867,7 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
       if (this.energySavingDevice && this.connected) {
         this.closeEnergySavingDevice();
       }
-      this.onClose();
+      this.onClose("peer-closed");
       return;
     } else if (hasHeader(msg, ResponseMessageType.ACK)) {
       // Device ACK a message from our side
@@ -4671,7 +4671,7 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
     if (this.socket) {
       if (this.connected) {
         await this.sendMessage(`Send end connection`, this.connectAddress!, RequestMessageType.END);
-        this._disconnected();
+        this._disconnected("local");
       } else {
         this._initialize();
       }
@@ -4683,7 +4683,7 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
     if (this.disposed) return;
     this.disposed = true;
     await this.close();
-    this._disconnected();
+    this._disconnected("local");
     try {
       this.socket.close();
     } catch {
@@ -4695,7 +4695,7 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
     return this.HEARTBEAT_INTERVAL;
   }
 
-  private onClose(): void {
+  private onClose(reason: import("./interfaces").P2PCloseReason = "socket-closed"): void {
     this.socket.removeAllListeners();
     if (this.disposed) {
       this.binded = false;
@@ -4706,7 +4706,7 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
     this.socket.on("error", (error) => this.onError(error));
     this.socket.on("close", () => this.onClose());
     this.binded = false;
-    this._disconnected();
+    this._disconnected(reason);
   }
 
   private onError(err: any): void {

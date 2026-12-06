@@ -48,4 +48,6 @@ def test_event_health_diagnostic_reads_local_state_without_pro_queries():
     client = SimpleNamespace(available=True, event_task=SimpleNamespace(done=lambda: False), _event_errors=2, _pending_events={"one": 1})
     view = SimpleNamespace(_coordinator_getter=lambda hass: SimpleNamespace(_api=SimpleNamespace(_client=client)))
     result = asyncio.run(namespace["get"](view, SimpleNamespace(app={"hass": object()})))
-    assert result == {"connected": True, "worker_active": True, "skipped_invalid_events": 2, "pending_events": 1}
+    assert result == {"connected": True, "worker_active": True, "skipped_invalid_events": 2, "pending_events": 1,
+                      "discovery_recovery": {}, "connection_reasons": {key: 0 for key in
+                      ("connected", "peer-closed", "timed-out", "local", "idle-sleep", "socket-closed")}}

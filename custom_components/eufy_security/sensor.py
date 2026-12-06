@@ -1,3 +1,4 @@
+from .discovery import setup_inventory_platform
 import json
 import logging
 from enum import Enum
@@ -54,36 +55,39 @@ async def async_setup_entry(
 ) -> None:
     """Setup sensor entities."""
     coordinator: EufySecurityDataUpdateCoordinator = hass.data[DOMAIN][COORDINATOR]
-    product_properties = get_product_properties_by_filter(
-        [coordinator.devices.values(), coordinator.stations.values()],
-        PlatformToPropertyType[Platform.SENSOR.name].value,
-    )
-    for camera in coordinator.devices.values():
-        if camera.is_camera is True:
-            for metadata in CameraSensor:
-                product_properties.append(
-                    Metadata.parse(
-                        camera, {"name": metadata.name, "label": metadata.value}
-                    )
-                )
-    entities = [
-        EufySecuritySensor(coordinator, metadata) for metadata in product_properties
-    ]
-    structured_ai_properties = []
-    for product in [*coordinator.devices.values(), *coordinator.stations.values()]:
-        structured_ai_properties.extend(
-            metadata
-            for metadata in product.metadata.values()
-            if metadata.readable
-            and metadata.type is PropertyType.object
-            and CAPABILITY_PROPERTY_PATTERN.search(metadata.name) is not None
+    def build(devices, stations):
+        product_properties = get_product_properties_by_filter(
+            [devices.values(), stations.values()],
+            PlatformToPropertyType[Platform.SENSOR.name].value,
         )
-    entities.extend(
-        EufySecurityStructuredAISensor(coordinator, metadata)
-        for metadata in structured_ai_properties
-    )
-    entities.append(BaiamonteCatalogCoverageSensor(coordinator))
-    async_add_entities(entities)
+        for camera in devices.values():
+            if camera.is_camera is True:
+                for metadata in CameraSensor:
+                    product_properties.append(
+                        Metadata.parse(
+                            camera, {"name": metadata.name, "label": metadata.value}
+                        )
+                    )
+        entities = [
+            EufySecuritySensor(coordinator, metadata) for metadata in product_properties
+        ]
+        structured_ai_properties = []
+        for product in [*devices.values(), *stations.values()]:
+            structured_ai_properties.extend(
+                metadata
+                for metadata in product.metadata.values()
+                if metadata.readable
+                and metadata.type is PropertyType.object
+                and CAPABILITY_PROPERTY_PATTERN.search(metadata.name) is not None
+            )
+        entities.extend(
+            EufySecurityStructuredAISensor(coordinator, metadata)
+            for metadata in structured_ai_properties
+        )
+        entities.append(BaiamonteCatalogCoverageSensor(coordinator))
+        return entities
+
+    setup_inventory_platform(config_entry, coordinator, async_add_entities, build)
 
 
 class BaiamonteCatalogCoverageSensor(CoordinatorEntity, SensorEntity):

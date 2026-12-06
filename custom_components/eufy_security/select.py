@@ -1,3 +1,4 @@
+from .discovery import setup_inventory_platform
 import logging
 
 from homeassistant.components.select import SelectEntity
@@ -28,14 +29,17 @@ async def async_setup_entry(
     """Setup select entities."""
 
     coordinator: EufySecurityDataUpdateCoordinator = hass.data[DOMAIN][COORDINATOR]
-    product_properties = get_product_properties_by_filter(
-        [coordinator.devices.values(), coordinator.stations.values()],
-        PlatformToPropertyType[Platform.SELECT.name].value,
-    )
-    entities = [
-        EufySelectEntity(coordinator, metadata) for metadata in product_properties
-    ]
-    async_add_entities(entities)
+    def build(devices, stations):
+        product_properties = get_product_properties_by_filter(
+            [devices.values(), stations.values()],
+            PlatformToPropertyType[Platform.SELECT.name].value,
+        )
+        entities = [
+            EufySelectEntity(coordinator, metadata) for metadata in product_properties
+        ]
+        return entities
+
+    setup_inventory_platform(config_entry, coordinator, async_add_entities, build)
 
 
 class EufySelectEntity(SelectEntity, EufySecurityEntity):

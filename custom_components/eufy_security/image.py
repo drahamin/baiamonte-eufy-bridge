@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .discovery import setup_inventory_platform
+
 import logging
 from datetime import datetime
 
@@ -24,17 +26,20 @@ async def async_setup_entry(
 ) -> None:
     """Setup camera entities."""
     coordinator: EufySecurityDataUpdateCoordinator = hass.data[DOMAIN][COORDINATOR]
-    product_properties = []
-    for product in coordinator.devices.values():
-        if product.is_camera is True:
-            product_properties.append(
-                Metadata.parse(product, {"name": "camera", "label": "Camera"})
-            )
+    def build(devices, stations):
+        product_properties = []
+        for product in devices.values():
+            if product.is_camera is True:
+                product_properties.append(
+                    Metadata.parse(product, {"name": "camera", "label": "Camera"})
+                )
 
-    entities = [
-        EufySecurityImage(coordinator, metadata) for metadata in product_properties
-    ]
-    async_add_entities(entities)
+        entities = [
+            EufySecurityImage(coordinator, metadata) for metadata in product_properties
+        ]
+        return entities
+
+    setup_inventory_platform(config_entry, coordinator, async_add_entities, build)
 
 
 class EufySecurityImage(ImageEntity, EufySecurityEntity):

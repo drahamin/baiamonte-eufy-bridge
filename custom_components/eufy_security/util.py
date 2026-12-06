@@ -13,6 +13,7 @@ from .const import (
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
 _MODEL_UNSUPPORTED_PROPERTIES = {
+    "T81A0": {"speakerVolume", "lightSettingsBrightnessManual"},
     # Solo-camera native detection enum supports Human and All Other Motion only.
     "T8134": {
         "motionDetectionTypeHumanRecognition",
@@ -78,7 +79,7 @@ def get_product_properties_by_filter(lists: [], filtering: MetadataFilter):
         for product in products:
             metadatas = get_properties_by_filter(product.metadata, filtering)
             for name, value in metadatas.items():
-                if not _property_supported_for_product(product, name):
+                if value.writeable and not _property_supported_for_product(product, name):
                     continue
                 product_properties.append(value)
     return product_properties

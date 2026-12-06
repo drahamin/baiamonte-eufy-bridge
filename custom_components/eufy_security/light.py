@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .discovery import setup_inventory_platform
+
 from typing import Any
 
 from homeassistant.components.light import ColorMode, LightEntity
@@ -26,15 +28,18 @@ async def async_setup_entry(
 ) -> None:
     """Set up camera light entities advertised by the bridge."""
     coordinator: EufySecurityDataUpdateCoordinator = hass.data[DOMAIN][COORDINATOR]
-    properties = get_product_properties_by_filter(
-        [coordinator.devices.values(), coordinator.stations.values()],
-        PlatformToPropertyType[Platform.SWITCH.name].value,
-    )
-    async_add_entities([
-        EufyLightEntity(coordinator, metadata)
-        for metadata in properties
-        if metadata.name == LIGHT_PROPERTY
-    ])
+    def build(devices, stations):
+        properties = get_product_properties_by_filter(
+            [devices.values(), stations.values()],
+            PlatformToPropertyType[Platform.SWITCH.name].value,
+        )
+        return [
+            EufyLightEntity(coordinator, metadata)
+            for metadata in properties
+            if metadata.name == LIGHT_PROPERTY
+        ]
+
+    setup_inventory_platform(config_entry, coordinator, async_add_entities, build)
 
 
 class EufyLightEntity(LightEntity, EufySecurityEntity):

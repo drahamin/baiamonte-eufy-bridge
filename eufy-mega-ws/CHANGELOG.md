@@ -1,3 +1,9 @@
+## 1.6.91
+
+- Report P2P session endings as peer-closed, timed-out, local, idle-sleep or socket-closed; retain existing session and battery policies. Adapted from mega-yfue/eufy-sdk#736.
+- Add a read-only, in-memory discovery endpoint for bounded HA inventory reconciliation, inspired by mega-yfue/ha-eufy-sdk-bridge#215. Discovery does not poll the cloud, wake cameras or start video.
+- Reject the app-audited S120 (T81A0) speaker-volume and manual-brightness writes that cannot send the selected value; retain read access. Client 4.1.1-mega.61; companion 9.6.63.
+
 ## 1.6.90
 
 - Accept opaque native Pro person-crop references, which may lack a normal photo extension. Retain path length, traversal, URL and control-character guards and strictly validate returned JPEG/PNG/WebP bytes before exposing any data.

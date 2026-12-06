@@ -656,12 +656,13 @@ export class EventForwarder {
       );
     });
 
-    station.on("close", () => {
+    station.on("close", (_station, reason) => {
       this.forwardEvent(
         {
           source: "station",
           event: StationEvent.disconnected,
           serialNumber: station.getSerial(),
+          reason: reason ?? "socket-closed",
         },
         0,
       );

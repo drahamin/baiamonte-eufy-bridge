@@ -1,0 +1,132 @@
+"""Exercise partial discovery, retries, identity preservation and platform subscription."""
+import ast
+import asyncio
+from enum import Enum
+from pathlib import Path
+from types import SimpleNamespace
+
+ROOT = Path(__file__).parents[1]
+API = ROOT / "custom_components/eufy_security/eufy_security_api/api_client.py"
+
+class ProductType(Enum):
+    station = "station"
+    device = "device"
+
+
+def method(name):
+    tree = ast.parse(API.read_text())
+    node = next(n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == name)
+    ns = dict(asyncio=asyncio, ProductType=ProductType, WebSocketConnectionException=ConnectionError,
+              FailedCommandException=ValueError, OutgoingMessage=lambda x:x,
+              OutgoingMessageType=SimpleNamespace(get_inventory="inventory"))
+    exec(compile(ast.Module(body=[node], type_ignores=[]), str(API), "exec"), ns)
+    return ns[name]
+
+
+def test_recovery_preserves_existing_camera_and_never_removes_absent_products():
+    async def run():
+        existing = SimpleNamespace(picture=b"saved", active_stream=object())
+        calls, added = [], []
+        async def request(msg):
+            assert msg == "inventory"
+            return {"connected": True, "devices": ["late1", "late2", "late3"], "stations": []}
+        async def build(kind, sn):
+            calls.append(sn)
+            return SimpleNamespace(serial_no=sn)
+        api = SimpleNamespace(available=True, _inventory_lock=asyncio.Lock(), _devices={"saved": existing},
+            _stations={}, _inventory_removed=set(), _inventory_retry_at={}, _inventory_listeners={lambda d,s:added.append(d)},
+            inventory_diagnostics=dict(checks=0,added=0,deferred=0,removed=0), _send_message_get_response=request, _build_product=build)
+        reconcile = method("reconcile_inventory")
+        await reconcile(api)
+        assert calls == ["late1", "late2"]
+        assert api._devices["saved"] is existing and existing.picture == b"saved"
+        assert len(added[0]) == 2
+        await reconcile(api)
+        assert calls == ["late1", "late2", "late3"]
+        await reconcile(api)
+        assert len(calls) == 3
+    asyncio.run(run())
+
+
+def test_failed_product_backs_off_without_blocking_next_product_and_removed_is_not_revived():
+    async def run():
+        calls = []
+        async def request(_):
+            return {"connected": True, "devices": ["bad", "good", "removed"], "stations": []}
+        async def build(kind, sn):
+            calls.append(sn)
+            if sn == "bad": raise ConnectionError()
+            return SimpleNamespace(serial_no=sn)
+        api = SimpleNamespace(available=True, _inventory_lock=asyncio.Lock(), _devices={}, _stations={},
+            _inventory_removed={("device", "removed")}, _inventory_retry_at={}, _inventory_listeners=set(),
+            inventory_diagnostics=dict(checks=0,added=0,deferred=0,removed=0), _send_message_get_response=request, _build_product=build)
+        reconcile = method("reconcile_inventory")
+        await reconcile(api)
+        await reconcile(api)
+        assert calls == ["bad", "good"]
+        assert set(api._devices) == {"good"}
+        assert api.inventory_diagnostics["deferred"] == 1
+    asyncio.run(run())
+
+
+def test_recovery_is_single_flight_and_skips_disconnected_driver():
+    async def run():
+        calls = []
+        async def request(_):
+            calls.append(1)
+            return {"connected": False, "devices": ["must-not-add"]}
+        api = SimpleNamespace(available=True, _inventory_lock=asyncio.Lock(), _send_message_get_response=request)
+        reconcile = method("reconcile_inventory")
+        await api._inventory_lock.acquire()
+        await reconcile(api)
+        api._inventory_lock.release()
+        assert calls == []
+        await reconcile(api)
+        assert calls == [1]
+    asyncio.run(run())
+
+
+def test_platform_adds_late_camera_once_and_unsubscribes():
+    ns = {}
+    exec((ROOT/"custom_components/eufy_security/discovery.py").read_text(), ns)
+    listeners, unsubs, added = [], [], []
+    def subscribe(fn):
+        listeners.append(fn)
+        return lambda:listeners.remove(fn)
+    coordinator = SimpleNamespace(devices={"old": 1}, stations={}, _api=SimpleNamespace(add_inventory_listener=subscribe))
+    entry = SimpleNamespace(async_on_unload=unsubs.append)
+    def build(devices, stations):
+        return [SimpleNamespace(unique_id=key) for key in [*devices, *stations]]
+    ns["setup_inventory_platform"](entry, coordinator, lambda rows:added.extend(rows), build)
+    listeners[0]({"new": 2}, {})
+    listeners[0]({"new": 2}, {})
+    assert [e.unique_id for e in added] == ["old", "new"]
+    unsubs[0]()
+    assert listeners == []
+
+
+def test_diagnostic_response_is_additive_and_rejects_unrecognized_reasons():
+    async def run():
+        notifications = []
+        station = SimpleNamespace(connection_reason=None, connection_updated_at=None,
+                                  notify_state_update=lambda:notifications.append(1))
+        async def request(_):
+            return {"connected": True, "devices": [], "stations": ["hub"],
+                    "connections": {"hub": {"reason": "idle-sleep", "updatedAt": "2026-12-06T12:00:00Z"}}}
+        api = SimpleNamespace(available=True, _inventory_lock=asyncio.Lock(), _devices={}, _stations={"hub":station},
+            _inventory_removed=set(), _inventory_retry_at={}, _inventory_listeners=set(),
+            inventory_diagnostics=dict(checks=0,added=0,deferred=0,removed=0), _send_message_get_response=request)
+        reconcile = method("reconcile_inventory")
+        await reconcile(api)
+        await reconcile(api)
+        assert station.connection_reason == "idle-sleep" and notifications == [1]
+    asyncio.run(run())
+
+
+def test_explicitly_retired_camera_cannot_start_snapshot_capture_even_when_forced():
+    tree = ast.parse((ROOT/"custom_components/eufy_security/camera.py").read_text())
+    node = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "async_refresh_stale_snapshot")
+    ns = {}
+    exec(compile(ast.Module(body=[node], type_ignores=[]), "camera", "exec"), ns)
+    camera = SimpleNamespace(product=SimpleNamespace(retired=True))
+    assert asyncio.run(ns["async_refresh_stale_snapshot"](camera, force=True)) is False

@@ -4,6 +4,7 @@ import { DriverCommand } from "./command.js";
 import { LogLevelName } from "../logging.js";
 
 export interface DriverResultTypes {
+  [DriverCommand.getInventory]: { connected: boolean; devices: string[]; stations: string[]; connections: Record<string, { reason: string; updatedAt: string } | null> };
   [DriverCommand.setVerifyCode]: { result?: boolean };
   [DriverCommand.setCaptcha]: { result?: boolean };
   [DriverCommand.pollRefresh]: Record<string, never>;

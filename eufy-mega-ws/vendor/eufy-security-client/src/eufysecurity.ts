@@ -1,3 +1,4 @@
+import { controlWriteSupported } from "./http/controlSupport";
 import { TypedEmitter } from "tiny-typed-emitter";
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "fs";
 import * as path from "path";
@@ -689,7 +690,7 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
               station.on("connection error", (station: Station, error: Error) =>
                 this.onStationConnectionError(station, error)
               );
-              station.on("close", (station: Station) => this.onStationClose(station));
+              station.on("close", (station: Station, reason) => this.onStationClose(station, reason));
               station.on("raw device property changed", (deviceSN: string, params: RawValues) =>
                 this.updateDeviceProperties(deviceSN, params)
               );
@@ -927,8 +928,8 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
     this.emit("station connection error", station, error);
   }
 
-  private onStationClose(station: Station): void {
-    this.emit("station close", station);
+  private onStationClose(station: Station, reason?: import("./p2p/interfaces").P2PCloseReason): void {
+    this.emit("station close", station, reason);
     for (const device_sn of this.cameraStationLivestreamTimeout.keys()) {
       this.getDevice(device_sn)
         .then((device: Device) => {
@@ -1992,6 +1993,9 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
 
   public async setDeviceProperty(deviceSN: string, name: string, value: unknown): Promise<void> {
     const device = await this.getDevice(deviceSN);
+    if (!controlWriteSupported(device.getModel(), name)) {
+      throw new NotSupportedError("The app does not provide a working write for this control");
+    }
     const station = await this.getStation(device.getStationSerial());
     const metadata = device.getPropertyMetadata(name);
 
