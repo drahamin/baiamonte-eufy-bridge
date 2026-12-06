@@ -15597,7 +15597,37 @@ export class Station extends TypedEmitter<StationEvents> {
       });
     }
     if (this.isStationHomeBasePro() || Station.isStationHomeBaseProBySn(this.getSerial())) {
-      throw new NotSupportedError("Pro images must come from the authenticated RTC evidence response");
+      const helper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
+      if (!helper || this.proEventQueryRunning || this.mediaStations.size > 0) {
+        throw new Error("HomeBase Pro evidence connection is unavailable or busy");
+      }
+      if (typeof cover_path !== "string" || cover_path.length > 1024 ||
+          /[\\\x00\r\n]/.test(cover_path) || cover_path.includes("..") ||
+          cover_path.includes("://") || !/\.(jpe?g|png|webp)$/i.test(cover_path)) {
+        throw new TypeError("Invalid Pro evidence image path");
+      }
+      this.proEventQueryRunning = true;
+      const now = new Date();
+      this.runProRequest(helper, now, now, 1, { mode: "image", file: cover_path })
+        .then((response) => {
+          const value = (response as { data?: { image?: { data?: unknown } } })?.data?.image?.data;
+          if (typeof value !== "string" || value.length > 11_184_816 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) {
+            throw new Error("Invalid Pro evidence image response");
+          }
+          const bytes = Buffer.from(value, "base64");
+          if (bytes.length > 8 * 1024 * 1024 || !(bytes.subarray(0, 3).equals(Buffer.from([255,216,255])) ||
+              bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])) ||
+              (bytes.subarray(0, 4).toString() === "RIFF" && bytes.subarray(8, 12).toString() === "WEBP"))) {
+            throw new Error("Invalid Pro evidence image bytes");
+          }
+          this.onImageDownload(cover_path, bytes);
+        })
+        .catch(() => {
+          rootHTTPLogger.warn("HomeBase Pro stored image unavailable");
+          this.onImageDownload(cover_path, Buffer.alloc(0));
+        })
+        .finally(() => { this.proEventQueryRunning = false; });
+      return;
     }
     (this.imageDownloadEvidence ??= new ImageDownloadEvidence()).note(cover_path, evidence);
     const channel = this.isStation() ? Station.CHANNEL : 0;
@@ -15800,7 +15830,7 @@ export class Station extends TypedEmitter<StationEvents> {
     startDate: Date,
     endDate: Date,
     count: number,
-    extra: { mode?: "snapshot"; cameraChannel?: number } = {}
+    extra: { mode?: "snapshot" | "image"; cameraChannel?: number; file?: string } = {}
   ): Promise<unknown> {
     const python = process.env.BAIAMONTE_PRO_EVENT_PYTHON || "python3";
     const persistentPath = process.env.BAIAMONTE_PERSISTENT_FILE || "/data/persistent.json";

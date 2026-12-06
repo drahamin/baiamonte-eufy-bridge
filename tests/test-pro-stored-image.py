@@ -1,0 +1,37 @@
+"""Bounded Pro stored image command: no live play, path guard and image validation."""
+import ast, asyncio, base64, json, runpy
+from pathlib import Path
+import pytest
+ROOT=Path(__file__).resolve().parents[1]
+shared=runpy.run_path(str(ROOT/'tests/test-pro-live-still.py'))
+namespace=shared['NAMESPACE']
+node=next(n for n in shared['TREE'].body if isinstance(n,ast.ClassDef) and n.name=='ImageCollector')
+exec(compile(ast.Module(body=[node],type_ignores=[]),'stored-image','exec'),namespace)
+
+def test_exact_file_response_and_no_live_play():
+    async def run():
+        oracle=shared['Oracle']();path='/media/Camera00/20261206/person.jpg'
+        collector=namespace['ImageCollector'](dict(file=path,accountId='test',startSeconds=1,endSeconds=2),oracle)
+        collector.send_initial()
+        assert len(oracle.frames)==1
+        # Unmatched replies cannot be attached to this event.
+        data=b'\xff\xd8\xff'+b'x'*2000
+        collector.add_thumbnail(json.dumps({'file':'other.jpg','content':base64.b64encode(data).decode()}).encode())
+        assert not collector.done.is_set()
+        collector.add_thumbnail(json.dumps({'file':path,'content':base64.b64encode(data).decode()}).encode())
+        assert collector.done.is_set() and base64.b64decode(collector.result()['image']['data'])==data
+        assert len(oracle.frames)==1
+    asyncio.run(run())
+
+@pytest.mark.parametrize('path',['../private.jpg','https://example.com/x.jpg','x\x00.jpg','x\\y.jpg','config.json','',None])
+def test_refuse_non_image_paths_before_command(path):
+    with pytest.raises(ValueError):namespace['ImageCollector'](dict(file=path),shared['Oracle']())
+
+def test_missing_or_invalid_image_is_not_a_success():
+    async def run():
+        collector=namespace['ImageCollector'](dict(file='frame.jpg',accountId='test',startSeconds=1,endSeconds=2),shared['Oracle']())
+        collector.send_initial()
+        collector.add_thumbnail(json.dumps({'file':'frame.jpg','content':base64.b64encode(b'not-an-image'*200).decode()}).encode())
+        assert collector.done.is_set()
+        with pytest.raises(RuntimeError):collector.result()
+    asyncio.run(run())
