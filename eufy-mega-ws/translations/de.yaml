@@ -44,3 +44,6 @@ configuration:
   pro_session_compatibility:
     name: Pro-Sitzungskompatibilität
     description: Verwendet das frühere Nachrichtenformat für Pro-Firmware, die es benötigt. Die Mega-Authentifizierung bleibt aktiv.
+  pro_signalling_mode:
+    name: Pro-Verbindungsformat
+    description: Verwendet das vollständige Call-Format für Pro-Firmware, die kompakte Aufrufe nicht beantwortet. Kompakt bleibt die Standardeinstellung.

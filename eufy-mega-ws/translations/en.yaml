@@ -44,3 +44,6 @@ configuration:
   pro_session_compatibility:
     name: Pro session compatibility
     description: Use the earlier portal message format only for Pro firmware that needs it. Mega authentication stays enabled.
+  pro_signalling_mode:
+    name: Pro connection format
+    description: Use the full call format for Pro firmware that does not answer compact calls. Compact remains the default.

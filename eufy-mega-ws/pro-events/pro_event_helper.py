@@ -29,7 +29,7 @@ from typing import Any
 import aiohttp
 import websockets
 import aiortc.rtcdtlstransport as aiortc_dtls
-from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
+from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 from aiortc.sdp import candidate_from_sdp
 from aiortc.rtcdtlstransport import RTCCertificate
 from OpenSSL import crypto
@@ -360,6 +360,47 @@ def offer_sdp(ice: dict[str, str], setup: str) -> str:
         f"a=fingerprint:sha-256 {fingerprint}\r\na=setup:{setup}\r\n"
         "a=sctp-port:5000\r\na=max-message-size:262144\r\n"
     )
+
+
+def pro_offer_sdp(value: Any) -> tuple[str, bool]:
+    """Accept the compact or full offer selected by the hub, preserving fingerprint checks."""
+    if isinstance(value, str):
+        if len(value) > 65_536:
+            raise ValueError("Pro SDP offer exceeds limit")
+        if value.lstrip().startswith("v=0"):
+            # Match the SDK's DTLS role: the Pro is passive, this peer is active.
+            return re.sub(r"(?m)^a=setup:(?:actpass|active)(?=\r?$)", "a=setup:passive", value), True
+        value = json.loads(value)
+    if not isinstance(value, dict) or not isinstance(value.get("ice"), dict):
+        raise ValueError("Invalid Pro SDP offer")
+    return offer_sdp(value["ice"], value.get("setup", "actpass")), False
+
+
+def pro_turn_servers(turn: Any) -> list[RTCIceServer]:
+    """Use only bounded relay credentials supplied by the authenticated RTC service."""
+    if not isinstance(turn, dict):
+        return []
+    user, password = turn.get("turn_user"), turn.get("turn_password")
+    if not all(isinstance(v, str) and 0 < len(v) <= 1024 for v in (user, password)):
+        return []
+    servers = []
+    for prefix in ("", "alt_"):
+        host, port = turn.get(prefix + "turn_addr"), turn.get(prefix + "turn_port")
+        if not isinstance(host, str) or re.fullmatch(r"[A-Za-z0-9.-]{1,253}", host) is None:
+            continue
+        if type(port) is not int or not 1 <= port <= 65535:
+            continue
+        servers.append(RTCIceServer(urls=[f"turn:{host}:{port}?transport=udp", f"turn:{host}:{port}?transport=tcp"], username=user, credential=password))
+    return servers
+
+
+def pro_application_section(sdp: str) -> tuple[str, int]:
+    sections = re.split(r"(?m)^m=", sdp)[1:]
+    for index, section in enumerate(sections):
+        if section.startswith("application "):
+            mid = re.search(r"(?m)^a=mid:([^\r\n]+)", section)
+            return (mid.group(1) if mid else "2"), index
+    return "2", 0
 
 
 def local_ice(sdp: str) -> tuple[str, str, str, list[str]]:
@@ -1070,6 +1111,9 @@ async def sign_token(url: str, headers: dict[str, str]) -> str:
 
 
 async def run(config: dict[str, Any]) -> dict[str, Any]:
+    signalling_mode = os.environ.get("BAIAMONTE_PRO_SIGNALING_MODE", "scall")
+    if signalling_mode not in {"scall", "call"}:
+        raise ValueError("Unsupported Pro signalling mode")
     persistent_path = config.get("persistentPath")
     if not isinstance(persistent_path, str) or not persistent_path:
         raise ValueError("Persistent session path is required")
@@ -1106,7 +1150,8 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
     except BaseException:
         await oracle.close()
         raise
-    peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+    rtc_config = RTCConfiguration(iceServers=[])
+    peer = RTCPeerConnection(rtc_config)
     channels: dict[str, Any] = {}
     connected = False
     command_open = False
@@ -1244,6 +1289,7 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
             await signal.join()
             answered = False
             pending_candidates: list[str] = []
+            remote_description = {"mid": "2", "index": 0}
 
             async def heartbeat_loop() -> None:
                 await asyncio.sleep(0.5)
@@ -1256,8 +1302,8 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
 
             async def add_candidate(value: str) -> None:
                 candidate = candidate_from_sdp(value.split(":", 1)[1])
-                candidate.sdpMid = "2"
-                candidate.sdpMLineIndex = 0
+                candidate.sdpMid = remote_description["mid"]
+                candidate.sdpMLineIndex = remote_description["index"]
                 await peer.addIceCandidate(candidate)
 
             async def receive_signals() -> None:
@@ -1266,7 +1312,7 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
                     inner, data = parse_signal(raw)
                     if not isinstance(inner, dict):
                         continue
-                    if inner.get("action") == 3 and inner.get("dataType") == "hangup" and not command_open:
+                    if inner.get("action") == 3 and inner.get("dataType") == "hangup" and not command_open and signalling_mode == "scall":
                         log("RTC hub hung up before the command channel opened")
                         collector.error = RuntimeError("HomeBase Pro ended the call before its command channel opened")
                         collector.done.set()
@@ -1279,9 +1325,16 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
                             collector.done.set()
                             return
                         log("RTC signalling authorization accepted")
-                        await signal.action("scall", {"timestamp": int(time.time()), "account": signal.account()})
+                        await signal.action(signalling_mode, {})
                     elif inner.get("action") == 3 and isinstance(data, dict):
-                        if inner.get("dataType") == "scall" and data.get("status") in {408, 486}:
+                        if inner.get("dataType") in {"scall", "call"} and data.get("status") == 100:
+                            # aiortc creates ICE transports when the offer is applied.
+                            # Supply the grant before that happens, without persisting credentials.
+                            rtc_config.iceServers = pro_turn_servers(data.get("turn"))
+                        if inner.get("dataType") in {"scall", "call"} and data.get("status") == 200:
+                            await signal.action("ack", {})
+                            log("RTC accepted call acknowledged")
+                        if inner.get("dataType") in {"scall", "call"} and data.get("status") in {408, 486}:
                             status = int(data["status"])
                             log(f"RTC session refused: status={status}")
                             collector.error = RuntimeError("HomeBase Pro RTC session is busy or timed out")
@@ -1290,28 +1343,24 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
                         if data.get("format") == "SDP" and not answered:
                             log("RTC offer received")
                             answered = True
-                            value = data["value"]
-                            if isinstance(value, str):
-                                value = json.loads(value)
-                            await peer.setRemoteDescription(
-                                RTCSessionDescription(
-                                    sdp=offer_sdp(value["ice"], value.get("setup", "actpass")),
-                                    type="offer",
-                                )
-                            )
+                            remote_sdp, full_offer = pro_offer_sdp(data["value"])
+                            mid, mline_index = pro_application_section(remote_sdp)
+                            remote_description.update(mid=mid, index=mline_index)
+                            await peer.setRemoteDescription(RTCSessionDescription(sdp=remote_sdp, type="offer"))
                             for label in ("WebrtcDataChannel", "audio", "idr", "video", "notify", "download"):
                                 channels[label] = peer.createDataChannel(label)
                                 attach(channels[label])
                             answer = await peer.createAnswer()
                             await peer.setLocalDescription(answer)
                             ufrag, password, fingerprint, candidates = local_ice(peer.localDescription.sdp)
-                            await signal.action("ack", {"timestamp": int(time.time()), "account": signal.account()})
+                            if signalling_mode == "scall":
+                                await signal.action("ack", {})
                             await signal.action(
                                 "info",
                                 {
                                     "timestamp": int(time.time()),
                                     "account": signal.account(),
-                                    "sdp": json.dumps(
+                                    "sdp": peer.localDescription.sdp if full_offer else json.dumps(
                                         {
                                             "ice": {
                                                 "ufrag": ufrag,

@@ -1,3 +1,10 @@
+## 1.6.87
+
+- Add the Pro's full SDP call format and acknowledge accepted calls immediately.
+- Configure the authenticated TURN relay grant before creating ICE transports.
+- Match the offered application channel's MID/index while preserving signed hangup, fingerprint validation and existing worker budgets.
+- Keep compact calls as the default; the connection format can be selected per installation.
+
 ## 1.6.86 — 2026-12-06
 
 - Explicitly release this worker's signed RTC signalling session before socket

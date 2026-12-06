@@ -44,3 +44,6 @@ configuration:
   pro_session_compatibility:
     name: Compatibiliteit voor Pro-sessies
     description: Gebruik het eerdere berichtformaat alleen voor Pro-firmware die dit nodig heeft. Mega-authenticatie blijft actief.
+  pro_signalling_mode:
+    name: Pro-verbindingsformaat
+    description: Gebruik het volledige oproepformaat voor Pro-firmware die niet op compacte oproepen reageert. Compact blijft de standaard.
