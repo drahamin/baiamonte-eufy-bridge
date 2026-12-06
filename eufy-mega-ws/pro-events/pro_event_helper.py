@@ -197,7 +197,7 @@ def build_live_command(account_id: str, channel: int, segment: int, *, stop: boo
 
 
 def parse_live_media(frame: bytes, link: int) -> bytes | None:
-    """Accept only complete Pro HEVC video on live link 5 / play channel 101."""
+    """Accept complete AVC/HEVC frames on the owned live link/play channel."""
     if link != 5 or len(frame) < 38 or frame[:4] != b"XZYH":
         return None
     if struct.unpack_from("<H", frame, 4)[0] != 1300 or frame[12] != 101:
@@ -208,9 +208,9 @@ def parse_live_media(frame: bytes, link: int) -> bytes | None:
     body = frame[16:16 + length]
     video_length = struct.unpack_from("<I", body, 0)[0]
     width, height = struct.unpack_from("<HH", body, 10)
-    if body[5] != 1 or not 0 < video_length <= 4 * 1024 * 1024 or video_length > len(body) - 22:
+    if body[5] not in {0, 1} or not 0 < video_length <= 4 * 1024 * 1024 or video_length > len(body) - 22:
         return None
-    if width > 4096 or height > 2160:
+    if width > 4096 or height > 4096 or width * height > 4096 * 2160:
         return None
     return body[22:22 + video_length]
 
@@ -219,7 +219,7 @@ def encode_live_still(frame) -> bytes:
     """Encode a high-quality JPEG within the companion's existing WS size limit."""
     import av
 
-    if not 0 < frame.width <= 4096 or not 0 < frame.height <= 2160:
+    if not 0 < frame.width <= 4096 or not 0 < frame.height <= 4096 or frame.width * frame.height > 4096 * 2160:
         raise ValueError("Pro snapshot dimensions exceed limit")
     encoder = av.CodecContext.create("mjpeg", "w")
     encoder.width, encoder.height = frame.width, frame.height
@@ -1025,7 +1025,9 @@ class SnapshotCollector(EventCollector):
         self.media_packets_seen = 0
         self.image: bytes | None = None
         self.captured_at: str | None = None
-        self.decoder = av.CodecContext.create("hevc", "r")
+        self.decoder_codec = "hevc"
+        self.decoder = av.CodecContext.create(self.decoder_codec, "r")
+        self.media_profiles: set[tuple[int, int, int, int]] = set()
         self.decoder.thread_count = 1
 
     def send_initial(self) -> None:
@@ -1048,10 +1050,14 @@ class SnapshotCollector(EventCollector):
         else:
             self.start_accepted = True
 
-    def _decode(self, data: bytes) -> bytes | None:
+    def _decode(self, data: bytes, codec: str) -> bytes | None:
         import av
 
         try:
+            if codec != self.decoder_codec:
+                self.decoder = av.CodecContext.create(codec, "r")
+                self.decoder.thread_count = 1
+                self.decoder_codec = codec
             frames = self.decoder.decode(av.Packet(data))
         except av.FFmpegError:
             return None
@@ -1060,6 +1066,14 @@ class SnapshotCollector(EventCollector):
     async def add_media(self, frame: bytes, link: int) -> None:
         if self.done.is_set() or not self.start_sent:
             return
+        # Header-only diagnostics explain rejected firmware variants without
+        # logging camera pixels, identifiers, or arbitrary packet contents.
+        if link == 5 and len(frame) >= 38 and frame[:4] == b"XZYH" and struct.unpack_from("<H", frame, 4)[0] == 1300:
+            width, height = struct.unpack_from("<HH", frame, 26)
+            profile = (frame[12], frame[21], width, height)
+            if profile not in self.media_profiles and len(self.media_profiles) < 3:
+                self.media_profiles.add(profile)
+                log(f"RTC still media header: channel={profile[0]}, codec={profile[1]}, size={width}x{height}")
         media = parse_live_media(frame, link)
         if media is None:
             return
@@ -1069,7 +1083,7 @@ class SnapshotCollector(EventCollector):
             self.done.set()
             return
         try:
-            image = await asyncio.to_thread(self._decode, media)
+            image = await asyncio.to_thread(self._decode, media, "h264" if frame[21] == 0 else "hevc")
         except Exception as error:
             self.error = RuntimeError("HomeBase Pro snapshot decoding failed")
             self.error.__cause__ = error
