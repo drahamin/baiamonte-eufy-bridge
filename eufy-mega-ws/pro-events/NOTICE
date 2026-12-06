@@ -8,3 +8,7 @@ encoding, explicit-only capture, shared evidence/capture serialization,
 bounded buffers/deadlines, refusal handling and unconditional owned cleanup.
 The included 64x48 HEVC regression fixture is a synthetic gray frame sequence
 generated locally for this project; it contains no camera or personal imagery.
+
+Full/compact RTC negotiation, accepted-call acknowledgement and relay configuration
+are adapted from mega-yfue/eufy-sdk src/transport/rtc/{session,peer,signaling}.ts
+(Apache-2.0), with bounded aiortc configuration and per-installation selection.

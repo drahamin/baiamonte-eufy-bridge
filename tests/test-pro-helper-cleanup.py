@@ -53,7 +53,7 @@ def test_pro_hangup_before_command_channel_fails_without_waiting_for_deadline():
                 return "synthetic-hangup"
         collector = SimpleNamespace(error=None, done=asyncio.Event())
         namespace = dict(websocket=Socket(), parse_signal=lambda raw: ({"action": 3, "dataType": "hangup"}, None),
-                         command_open=False, collector=collector, log=lambda text: None)
+                         command_open=False, signalling_mode="scall", collector=collector, log=lambda text: None)
         exec(compile(ast.Module(body=[wrapper], type_ignores=[]), str(PATH), "exec"), namespace)
         await namespace["exercise_receiver"]()
         assert collector.done.is_set()
@@ -99,7 +99,7 @@ def test_refused_auth_and_busy_session_finish_without_waiting_for_deadline():
                 if getattr(self,"sent",False):raise StopAsyncIteration
                 self.sent=True;return "fixture"
         collector=SimpleNamespace(error=None,done=asyncio.Event())
-        ns={"websocket":Socket(),"parse_signal":lambda _: (inner,data),"command_open":False,"collector":collector,"log":lambda _:None}
+        ns={"websocket":Socket(),"parse_signal":lambda _: (inner,data),"command_open":False,"signalling_mode":"scall","collector":collector,"log":lambda _:None}
         exec(compile(ast.Module(body=[wrapper],type_ignores=[]),str(PATH),"exec"),ns)
         await ns["receiver_scope"]()
         assert collector.done.is_set() and isinstance(collector.error,RuntimeError)

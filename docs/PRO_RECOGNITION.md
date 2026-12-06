@@ -35,3 +35,14 @@ session shutdown, including failures, before closing its WebSocket:
 https://github.com/mega-yfue/eufy-sdk/blob/main/src/transport/rtc/session.ts
 Only the current worker's sign/session identifier is used. An owned live-still
 play slot is stopped first; closing a failed control session never starts video.
+
+Version 1.6.87 adds the upstream full SDP `call` exchange alongside compact
+`scall`. Accepted calls are acknowledged before waiting for an offer; the
+service-supplied TURN grant is applied before aiortc creates ICE transports.
+Both formats retain peer fingerprint verification, the 50-second total budget
+and signed-session cleanup. `pro_signalling_mode` defaults to `scall`; select
+`call` only on installations verified to require full SDP negotiation.
+
+An isolated Baiamonte signalling probe received an authenticated full SDP offer
+with `call` after acknowledging status 200. This proves negotiation, not a
+recording read or fresh image; those require separate live verification.
