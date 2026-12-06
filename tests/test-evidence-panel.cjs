@@ -45,3 +45,31 @@ test("non-admin cannot initiate a roster service call", async () => {
   panel._hass = { user: { is_admin: false }, callWS() { throw new Error("must not call"); } };
   await panel.loadHomebaseTables();
 });
+
+for (const wrapped of [true, false]) {
+  test(`bridge diagnostics match ${wrapped ? 'schema-21 wrapped' : 'legacy flat'} events`, async () => {
+    const {EventEmitter} = require('node:events');
+    const source = fs.readFileSync(path.join(__dirname,'../eufy-mega-ws/dashboard/server.cjs'),'utf8');
+    const snippet = source.slice(source.indexOf('function bridgeSession('),source.indexOf('async function refreshAicSummary'));
+    let socket;
+    class FakeSocket extends EventEmitter {
+      static OPEN=1; static CONNECTING=0;
+      readyState=1;
+      constructor() { super(); socket=this; queueMicrotask(()=>this.emit('open')); }
+      send(raw) {
+        const message=JSON.parse(raw);
+        if(message.messageId==='state') queueMicrotask(()=>this.emit('message',Buffer.from(JSON.stringify({type:'result',messageId:'state',success:true,result:{state:{}}}))));
+      }
+      close() { this.readyState=3; }
+      terminate() { this.close(); }
+    }
+    const ctx={WebSocket:FakeSocket,bridgeHost:'127.0.0.1',bridgePort:3000,bridgeSessionTimeoutMs:1000,bridgeEventTimeoutMs:500,setTimeout,clearTimeout};
+    vm.runInNewContext(snippet+';globalThis.run=bridgeSession;',ctx);
+    const result=ctx.run(21,(_state,_send,wait)=>wait(e=>e.source==='station'&&e.event==='database query aic events'));
+    await new Promise(setImmediate);
+    const event={source:'station',event:'database query aic events',data:{record_list:[{record_id:1}]}};
+    socket.emit('message',Buffer.from(JSON.stringify(wrapped ? {type:'event',event} : {type:'event',...event})));
+    assert.equal((await result).data.record_list[0].record_id,1);
+    assert.equal(socket.readyState,3);
+  });
+}

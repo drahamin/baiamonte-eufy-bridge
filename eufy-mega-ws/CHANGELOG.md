@@ -1,3 +1,13 @@
+## 1.6.85 — 2026-12-06
+
+- Read combined AI history one calendar day at a time as the documented app
+  protocol requires: newest first, at most eight pages and twelve seconds total.
+  Preserve completed pages on timeout; omit the hub's arming audit from camera
+  recordings and keep the existing bounded result/media limits.
+- Unwrap schema-21 event envelopes in bridge diagnostics so successful Pro
+  reads no longer appear to time out in the dashboard.
+- Keep unfamiliar `stranger_…` roster labels out of diagnostic familiar counts.
+
 ## 1.6.84 — 2026-12-06
 
 - Retain exact recording/person associations from named Pro AIC event tables.
