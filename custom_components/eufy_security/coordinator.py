@@ -48,6 +48,7 @@ from .evidence import (
     normalize_face_roster,
 )
 from .snapshot import (
+    background_capture_has_power,
     cached_snapshot_outranks_current,
     disk_cache_source,
     decode_inline_snapshot,
@@ -668,7 +669,8 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             product = getattr(getattr(refresh, "__self__", None), "product", None)
             if product is None or self.devices.get(product.serial_no) is not product:
                 continue
-            if product.properties.get("connected") is False or product.properties.get("enabled") is False:
+            if (product.properties.get("connected") is False or product.properties.get("enabled") is False
+                    or not background_capture_has_power(product.properties)):
                 continue
             last_attempt = self._scheduled_snapshot_attempts.get(product.serial_no)
             if last_attempt is not None and clock - last_attempt < 2 * 60 * 60:
@@ -684,7 +686,8 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                                updated.timestamp() if known else 0, refresh, product))
         for _, _, refresh, product in sorted(candidates, key=lambda value: value[:2])[:3]:
             async with self._snapshot_session_lock:
-                if product.properties.get("enabled") is False:
+                if (product.properties.get("enabled") is False
+                        or not background_capture_has_power(product.properties)):
                     continue
                 # A user may open a stream after selection. Never start a background
                 # capture beside it, including on another camera attached to its hub.

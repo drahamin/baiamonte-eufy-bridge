@@ -90,7 +90,7 @@ def _recognized_people(record: dict[str, Any]) -> list[str]:
         if person_id is None or not isinstance(name, str):
             continue
         name = name.strip()[:128]
-        if not name or re.fullmatch(r"stranger\d+", name, re.IGNORECASE):
+        if not name or re.fullmatch(r"stranger[_ -]?\d+", name, re.IGNORECASE):
             continue
         names[person_id] = name
 
@@ -292,7 +292,7 @@ def normalize_face_roster(rows: Any, station_key: str) -> list[dict[str, Any]]:
         result.append({
             "reference": _token("roster", station_key, identity),
             "name": name,
-            "recognized": re.fullmatch(r"stranger\d+", name, re.IGNORECASE) is None,
+            "recognized": re.fullmatch(r"stranger[_ -]?\d+", name, re.IGNORECASE) is None,
         })
     return result
 
