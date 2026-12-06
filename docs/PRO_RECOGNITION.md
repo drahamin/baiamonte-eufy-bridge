@@ -29,3 +29,9 @@ combined read. The upstream CLI documents per-day iteration, rather than a
 multi-day query: https://github.com/alaraun/python-eufy-home-security/blob/0fbbfcc16e95426b59ed2086a44c56840b89d884/docs/reference/cli.md
 Seven rolling days span at most eight UTC calendar dates. Longer requested
 windows remain capped at eight recent daily pages and the public event limit.
+
+Version 1.6.86 mirrors the explicit signed-session hangup in the upstream RTC
+session shutdown, including failures, before closing its WebSocket:
+https://github.com/mega-yfue/eufy-sdk/blob/main/src/transport/rtc/session.ts
+Only the current worker's sign/session identifier is used. An owned live-still
+play slot is stopped first; closing a failed control session never starts video.

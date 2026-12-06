@@ -493,6 +493,18 @@ class Signal:
         return hmac.new(self.token.encode(), f"0{self.account_id}{ts}".encode(), hashlib.sha256).hexdigest()
 
 
+async def release_pro_signalling(signal: Signal) -> None:
+    """Release only this worker's signed RTC session before closing its socket."""
+    try:
+        async with asyncio.timeout(1):
+            await signal.action("hangup", {})
+        log("RTC owned signalling session released")
+    except Exception:
+        # An already-closed socket must not discard completed metadata or mask
+        # the original failure; the signed session identifies only this caller.
+        log("RTC owned signalling session already closed")
+
+
 class EventCollector:
     def __init__(self, config: dict[str, Any], oracle: Oracle) -> None:
         self.config = config
@@ -1260,8 +1272,21 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
                         collector.done.set()
                         return
                     if inner.get("action") == 1:
+                        code = inner.get("code", 200)
+                        if type(code) is int and code not in {0, 200}:
+                            log(f"RTC signalling authorization refused: status={code}")
+                            collector.error = RuntimeError("HomeBase Pro refused RTC signalling authorization")
+                            collector.done.set()
+                            return
+                        log("RTC signalling authorization accepted")
                         await signal.action("scall", {"timestamp": int(time.time()), "account": signal.account()})
                     elif inner.get("action") == 3 and isinstance(data, dict):
+                        if inner.get("dataType") == "scall" and data.get("status") in {408, 486}:
+                            status = int(data["status"])
+                            log(f"RTC session refused: status={status}")
+                            collector.error = RuntimeError("HomeBase Pro RTC session is busy or timed out")
+                            collector.done.set()
+                            return
                         if data.get("format") == "SDP" and not answered:
                             log("RTC offer received")
                             answered = True
@@ -1324,9 +1349,20 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
                     collector.error.__cause__ = task.exception()
                     collector.done.set()
             receiver.add_done_callback(signalling_finished)
-            await asyncio.wait_for(collector.done.wait(), timeout=55)
-            receiver.cancel()
-            await asyncio.gather(receiver, return_exceptions=True)
+            try:
+                await asyncio.wait_for(collector.done.wait(), timeout=55)
+            finally:
+                receiver.cancel()
+                await asyncio.gather(receiver, return_exceptions=True)
+                # Match the SDK session shutdown: stop any play slot this worker
+                # owns, then hang up its signed call while signalling is open.
+                if isinstance(collector, SnapshotCollector):
+                    try:
+                        collector.stop()
+                        await asyncio.sleep(0.15)
+                    except (BrokenPipeError, ConnectionError, RuntimeError):
+                        pass
+                await release_pro_signalling(signal)
     finally:
         if capture_keepalive:
             capture_keepalive.cancel()

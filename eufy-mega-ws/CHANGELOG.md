@@ -1,3 +1,11 @@
+## 1.6.86 — 2026-12-06
+
+- Explicitly release this worker's signed RTC signalling session before socket
+  closure, on success, timeout and cancellation, matching upstream SDK shutdown.
+  Stop an owned live-still play slot before hangup; other sessions are untouched.
+- Identify refused signalling authentication and the documented busy/timeout
+  session statuses without logging account IDs, tokens, SDP or response bodies.
+
 ## 1.6.85 — 2026-12-06
 
 - Read combined AI history one calendar day at a time as the documented app
