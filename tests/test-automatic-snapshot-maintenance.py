@@ -6,6 +6,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace, MethodType
 from unittest.mock import AsyncMock
+import importlib.util
+spec=importlib.util.spec_from_file_location("power_snapshot",Path(__file__).resolve().parents[1]/"custom_components/eufy_security/snapshot.py")
+power_snapshot=importlib.util.module_from_spec(spec);spec.loader.exec_module(power_snapshot)
 
 ROOT = Path(__file__).resolve().parents[1]
 STATUS = SimpleNamespace(IDLE='idle', STREAMING='streaming')
@@ -17,6 +20,7 @@ def harness():
               StreamStatus=STATUS, is_valid_snapshot=lambda value: value == b'frame',
               product_snapshot_bytes=lambda product: product.picture,
               snapshot_source_has_capture_time=lambda source: source == 'capture',
+              background_capture_has_power=power_snapshot.background_capture_has_power,
               _LOGGER=logging.getLogger('test'))
     tree = ast.parse((ROOT/'custom_components/eufy_security/coordinator.py').read_text())
     node = next(n for n in ast.walk(tree) if isinstance(n,ast.AsyncFunctionDef) and n.name == '_refresh_due_camera_snapshots')
@@ -188,3 +192,25 @@ def test_worker_ownership_is_published_on_start_and_completion_only_to_current_c
         owner._snapshot_maintenance_unloading=True;owner._publish_snapshot_maintenance_state()
         assert len(published)==2
     asyncio.run(exercise())
+
+
+def test_critically_low_battery_is_skipped_and_recovers_without_manual_reset():
+    async def exercise():
+        run,owner,add,calls,clock,*_=harness()
+        battery=add("solar",hours=99,result=True)
+        battery.properties["battery"]=5
+        add("mains",hours=20,result=True)
+        assert (await run(owner))["attempted"]==1
+        assert calls==[("mains",False)]
+        assert "solar" not in owner._scheduled_snapshot_attempts
+        battery.properties["battery"]=11
+        assert (await run(owner))["captured"]==1
+        assert calls[-1]==("solar",False)
+    asyncio.run(exercise())
+
+
+def test_power_guard_does_not_treat_unknown_or_invalid_levels_as_dead():
+    for value in (None,"unavailable","unknown",True,-1,101,float("nan")):
+        assert power_snapshot.background_capture_has_power({"battery":value})
+    for value in (0,2,5,10,"5"):
+        assert not power_snapshot.background_capture_has_power({"battery":value})

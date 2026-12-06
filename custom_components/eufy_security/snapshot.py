@@ -257,3 +257,15 @@ def snapshot_needs_recovery(
         updated_at = updated_at.replace(tzinfo=timezone.utc)
     # Future timestamps cannot establish freshness either.
     return updated_at > now + timedelta(minutes=5) or now - updated_at >= timedelta(hours=24)
+
+
+def background_capture_has_power(properties: dict) -> bool:
+    """Avoid waking critically depleted batteries; unknown levels do not imply offline."""
+    value = properties.get("battery")
+    if isinstance(value, bool) or value is None:
+        return True
+    try:
+        level = float(value)
+    except (TypeError, ValueError):
+        return True
+    return not (0 <= level <= 10)

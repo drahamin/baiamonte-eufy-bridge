@@ -9,6 +9,7 @@ from pathlib import Path
 import struct
 import time
 from typing import Any
+from datetime import datetime, timezone
 
 
 HELPER_PATH = (
@@ -43,7 +44,7 @@ COLLECTOR_FUNCTIONS = [
     node
     for node in TREE.body
     if isinstance(node, ast.FunctionDef)
-    and node.name in {"bounded_backfill_serials", "build_command", "build_event_query", "build_table_query"}
+    and node.name in {"bounded_backfill_serials", "build_command", "build_event_query", "build_table_query", "build_combined_ai_query"}
 ]
 COLLECTOR_CLASS = next(
     node for node in TREE.body if isinstance(node, ast.ClassDef) and node.name == "EventCollector"
@@ -56,6 +57,8 @@ COLLECTOR_NAMESPACE = {
     "time": time,
     "Any": Any,
     "Oracle": object,
+    "datetime": datetime,
+    "timezone": timezone,
     "MAX_IMAGE_BYTES": 10 * 1024 * 1024,
     "MAX_RESULT_RECORDS": 300,
     "MAX_PERSON_RECORDS": 500,
@@ -286,6 +289,8 @@ def test_pro_history_table_fallback_accepts_flat_rows_but_rejects_late_aic() -> 
         assert collector.latest["camera-a"]["record_id"] == 3
         assert collector.phase == "event_people"
         collector.add_response({"transaction": collector.pending_transaction, "mIntRet": -1})
+        assert collector.phase == "combined_ai"
+        collector.skip_combined_ai()
         assert collector.done.is_set()
         assert collector.event_reply_timer is None
 
@@ -324,6 +329,7 @@ def test_optional_cover_budget_preserves_metadata_and_stops_pending_reads():
         collector.records = [{"record_id": 1, "device_sn": "camera"}]
         collector.people = [{"person_id": 7, "person_name": "Example"}]
         collector.ai_table_attempted = True  # Exercise the independent image budget.
+        collector.combined_ai_attempted = True
         collector.latest = {str(i): {"record_id": i + 10, "thumb_path": f"/{i}.jpg"} for i in range(30)}
         collector.send_next_filter_or_thumbnails()
         assert len(sent) == 4 and not collector.done.is_set()
@@ -396,6 +402,8 @@ def test_ignored_optional_event_people_read_preserves_records_and_rejects_late_r
         collector.send_next_filter_or_thumbnails()
         transaction = collector.pending_transaction
         collector.skip_event_people()
+        assert collector.phase == "combined_ai"
+        collector.skip_combined_ai()
         assert collector.done.is_set() and collector.error is None
         assert collector.ai_table_status == "timed_out"
         assert collector.result()["record_list"] == collector.records
@@ -417,4 +425,68 @@ def test_pro_data_uri_cover_is_forwarded_as_canonical_validated_base64():
         value = collector.result()["record_list"][0]["thumb_data"]
         assert value == encoded and base64.b64decode(value, validate=True) == image
         assert collector.thumbnail_images == 1
+    asyncio.run(exercise())
+
+
+def test_rejected_person_table_uses_one_ai_page_and_keeps_record_scoped_names_only():
+    async def exercise():
+        sent = []
+        oracle = type("FakeOracle", (), {"send": lambda self, cmd: sent.append(cmd)})()
+        collector = COLLECTOR_NAMESPACE["EventCollector"]({"accountId":"a","startSeconds":1795996800,"endSeconds":1796515200}, oracle)
+        collector.records = [{"record_id":123,"device_sn":"camera"}]
+        collector.send_next_filter_or_thumbnails()
+        old = collector.pending_transaction
+        collector.add_response({"transaction":old,"cmd":10000,"mIntRet":-1})
+        assert collector.phase == "combined_ai"
+        wire = json.loads(sent[-1][16:])["payload"]
+        assert wire["cmd"] == 10011 and wire["payload"]["count"] == 100
+        assert wire["payload"]["need_ai"] == 1 and wire["payload"]["start_date"] == "20261130"
+        tx = collector.pending_transaction
+        collector.add_response({"transaction":tx,"cmd":10011,"data":[
+            {"table_name":"history_record_info","payload":[{"record_id":124,"device_sn":"camera","start_utc":1796515100000}]},
+            {"table_name":"event_record_info","payload":[{"record_id":"124","person_id":"7","face_template":"secret"},{"record_id":999,"person_id":8}]},
+            {"table_name":"face_feature_info","payload":[{"record_id":124,"person_id":9,"feature":"secret"}]},
+            {"table_name":"person_basic_info","payload":[{"person_id":7,"name":"Alice"}]},
+        ]})
+        assert collector.done.is_set() and collector.combined_ai_status == "success"
+        assert collector.result()["eventRecordList"] == [{"record_id":124,"person_id":7}]
+        assert len(collector.result()["record_list"]) == 2
+        assert "secret" not in json.dumps(collector.result())
+        collector.add_response({"transaction":old,"cmd":10000,"data":[{"record_id":123,"person_id":8}]})
+        assert len(sent) == 2 and len(collector.events) == 1
+    asyncio.run(exercise())
+
+
+def test_combined_ai_timeout_preserves_prior_records_and_never_retries():
+    async def exercise():
+        sent=[]
+        oracle=type("FakeOracle",(),{"send":lambda self,cmd:sent.append(cmd)})()
+        collector=COLLECTOR_NAMESPACE["EventCollector"]({"accountId":"a","startSeconds":1,"endSeconds":2},oracle)
+        collector.records=[{"record_id":123,"device_sn":"camera"}]
+        collector.send_next_filter_or_thumbnails()
+        collector.skip_event_people()
+        tx=collector.pending_transaction
+        collector.skip_combined_ai()
+        assert collector.done.is_set() and collector.combined_ai_status == "timed_out"
+        assert collector.ai_table_timer is None and len(sent)==2
+        collector.add_response({"transaction":tx,"cmd":10011,"data":[]})
+        assert collector.result()["record_list"] == [{"record_id":123,"device_sn":"camera"}]
+        assert len(sent)==2
+    asyncio.run(exercise())
+
+
+def test_late_roster_does_not_steal_combined_ai_transaction():
+    async def exercise():
+        oracle=type("FakeOracle",(),{"send":lambda self,cmd:None})()
+        collector=COLLECTOR_NAMESPACE["EventCollector"]({"accountId":"a","startSeconds":1,"endSeconds":2},oracle)
+        collector.roster_transaction="earlier-roster"
+        collector.records=[{"record_id":1,"device_sn":"camera"}]
+        collector.ai_table_attempted=True
+        collector.send_next_filter_or_thumbnails()
+        tx=collector.pending_transaction
+        collector.add_response({"transaction":"earlier-roster","cmd":10000,"data":[{"person_id":7,"name":"Alice"}]})
+        assert collector.pending_transaction==tx and collector.phase=="combined_ai"
+        assert collector.people==[{"person_id":7,"name":"Alice"}]
+        collector.add_response({"transaction":tx,"cmd":10011,"mIntRet":-1})
+        assert collector.done.is_set() and collector.combined_ai_status=="rejected"
     asyncio.run(exercise())

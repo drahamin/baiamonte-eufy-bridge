@@ -286,3 +286,11 @@ def test_matching_recordings_keep_names_from_either_source():
     assert evidence.combined_event_person_names(cloud, local) == ["Sample Person"]
     assert evidence.event_merge_key({**local, "device_name": "Camera"}) != evidence.event_merge_key({**cloud, "device_name": "Camera"})
     assert evidence.event_merge_key({**local, "end": None}) != evidence.event_merge_key({**cloud, "end": None})
+
+
+def test_pro_underscore_stranger_is_not_a_named_sighting():
+    roster=[{"person_id":7,"name":"stranger_1790163454796"},{"person_id":8,"name":"Alice"}]
+    result=evidence.normalize_face_roster(roster,"hub")
+    assert not result[0]["recognized"] and result[1]["recognized"]
+    records={"record_list":[{"record_id":12,"device_sn":"camera"}],"eventRecordList":[{"record_id":12,"person_id":7}],"personBasicInfoList":roster}
+    assert evidence.aic_ai_details(evidence.join_aic_event_data(records)[0])["recognized_people"]==[]

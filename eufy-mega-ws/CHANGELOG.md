@@ -1,3 +1,14 @@
+## 1.6.84 — 2026-12-06
+
+- Retain exact recording/person associations from named Pro AIC event tables.
+- If the optional event-person table is rejected or empty, try one read-only
+  10011 combined AI/history page (100 rows, five-second response budget).
+  Existing records, thumbnails and roster survive a rejection or timeout.
+  Face-feature and re-identification libraries are excluded from this fallback.
+- Companion 9.6.62 skips background still captures at a reported battery level
+  of 10% or less, and resumes eligibility when reported power recovers.
+- Treat Pro `stranger_…` placeholder labels as unfamiliar, not recognized names.
+
 ## 1.6.83 — 2026-12-06
 
 - Retry the stored latest-event cover after a successful empty local/date history read, sharing the existing ten-minute station budget. Exclude unsupported, disconnected and Pro transports; failed replies do not trigger this fallback. Adapted from mega-yfue/ha-eufy-sdk-bridge#226.
