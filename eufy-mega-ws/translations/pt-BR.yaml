@@ -44,3 +44,6 @@ configuration:
   pro_session_compatibility:
     name: Compatibilidade da sessão Pro
     description: Usa o formato anterior de mensagens apenas no firmware Pro que precisa dele. A autenticação Mega continua ativa.
+  pro_signalling_mode:
+    name: Formato de conexão Pro
+    description: Usa o formato de chamada completo para firmware Pro que não responde a chamadas compactas. O formato compacto continua sendo o padrão.

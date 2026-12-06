@@ -44,3 +44,6 @@ configuration:
   pro_session_compatibility:
     name: Zgodność sesji Pro
     description: Używa wcześniejszego formatu wiadomości tylko dla oprogramowania Pro, które go wymaga. Uwierzytelnianie Mega pozostaje aktywne.
+  pro_signalling_mode:
+    name: Format połączenia Pro
+    description: Używa pełnego formatu wywołania dla oprogramowania Pro, które nie odpowiada na wywołania kompaktowe. Format kompaktowy pozostaje domyślny.
