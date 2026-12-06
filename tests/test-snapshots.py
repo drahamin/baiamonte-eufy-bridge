@@ -190,3 +190,14 @@ def test_pro_offline_status_images_are_not_camera_snapshots() -> None:
         now = datetime.now(timezone.utc)
         assert snapshot.snapshot_needs_recovery(content, now, now, source="explicit_live_capture")
     assert snapshot.is_valid_snapshot(good)  # Same size is insufficient to reject a scene.
+
+
+def test_homebase_latest_info_preserves_the_provider_capture_date():
+    from datetime import datetime, timezone
+    image = b"\xff\xd8\xff" + b"a" * 1200
+    now = datetime(2026, 12, 6, tzinfo=timezone.utc)
+    value = {"data": image, "capturedAt": "2026-12-05T23:59:00Z", "source": "homebase_event"}
+    result = snapshot.dated_picture_evidence(value, now)
+    assert result == (image, datetime(2026, 12, 5, 23, 59, tzinfo=timezone.utc), "homebase_event")
+    value["capturedAt"] = "2026-12-05 23:59:00"
+    assert snapshot.dated_picture_evidence(value, now) is None

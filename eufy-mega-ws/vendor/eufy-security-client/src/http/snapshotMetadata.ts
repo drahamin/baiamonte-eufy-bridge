@@ -1,6 +1,6 @@
 import { Picture } from "./interfaces";
 
-export type SnapshotEvidenceSource = "homebase_pro_aic" | "cloud_cover" | "push_motion";
+export type SnapshotEvidenceSource = "homebase_pro_aic" | "homebase_event" | "cloud_cover" | "push_motion";
 
 /** Preserve provider capture times; downloading or replaying bytes is not a capture. */
 export function snapshotCaptureTime(value: unknown, now = Date.now()): string | undefined {

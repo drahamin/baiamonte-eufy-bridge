@@ -48,6 +48,51 @@ describe("EufySecurity snapshot cache", () => {
     expect(stations.reduce((n, s) => n + s.databaseQueryLatestInfo.mock.calls.length, 0)).toBe(5);
   });
 
+  it("falls back on successful empty history once per shared budget, never on failed reads or Pro", () => {
+    const station = { getSerial: () => "station", getModel: () => "T8030",
+      isConnected: () => true, isStationHomeBasePro: () => false, hasCommand: () => true,
+      databaseQueryLatestInfo: jest.fn() };
+    const emit = jest.fn();
+    Object.assign(security as any, { emit });
+    (security as any).onStationDatabaseQueryLocal(station, 1, []);
+    expect(station.databaseQueryLatestInfo).not.toHaveBeenCalled();
+    (security as any).onStationDatabaseQueryLocal(station, DatabaseReturnCode.SUCCESSFUL, [{}]);
+    expect(station.databaseQueryLatestInfo).not.toHaveBeenCalled();
+    (security as any).onStationDatabaseQueryLocal(station, DatabaseReturnCode.SUCCESSFUL, []);
+    (security as any).onStationDatabaseQueryByDate(station, DatabaseReturnCode.SUCCESSFUL, []);
+    expect(station.databaseQueryLatestInfo).toHaveBeenCalledTimes(1);
+    (security as any).queryStoredSnapshotLatest(station, Date.now() + 600_001);
+    expect(station.databaseQueryLatestInfo).toHaveBeenCalledTimes(2);
+    (security as any).latestSnapshotQueryAt.clear();
+    station.isStationHomeBasePro = () => true;
+    (security as any).onStationDatabaseQueryLocal(station, DatabaseReturnCode.SUCCESSFUL, []);
+    expect(station.databaseQueryLatestInfo).toHaveBeenCalledTimes(2);
+    expect(emit).toHaveBeenCalledTimes(5);
+  });
+
+  it("retains provider time for a latest-info crop without borrowing wrapper times", () => {
+    const capturedAt = "2026-11-30T13:14:00.000Z";
+    const rows = normalizeDatabaseLatestInfo([
+      { device_sn: "camera", payload: { crop_hb3_path: "/event", start_utc: Date.parse(capturedAt) } },
+      { device_sn: "other", payload: { start_utc: Date.parse(capturedAt), nested: { crop_hb3_path: "/old" } } },
+      { device_sn: "undated", payload: { crop_hb3_path: "/no-date", update_time: Date.now() } },
+    ]);
+    expect(rows[0]).toMatchObject({ capturedAt, crop_local_path: "/event" });
+    expect(rows[1]).not.toHaveProperty("capturedAt");
+    expect(rows[2]).not.toHaveProperty("capturedAt");
+  });
+
+  it("hands the exact latest-info timestamp to the stored-image downloader", async () => {
+    const queueDashboardSnapshot = jest.fn();
+    const device = { hasProperty: () => true, updateProperty: jest.fn() };
+    Object.assign(security as any, { emit: jest.fn(), getDevice: async () => device, queueDashboardSnapshot });
+    (security as any).onStationDatabaseQueryLatest({ isStation: () => true, getSerial: () => "station" },
+      DatabaseReturnCode.SUCCESSFUL, [{ device_sn: "camera", event_count: 1,
+        crop_local_path: "/event", capturedAt: "2026-11-30T13:14:00.000Z" }]);
+    await Promise.resolve();
+    expect(queueDashboardSnapshot).toHaveBeenCalledWith(device, "/event", "2026-11-30T13:14:00.000Z", "homebase_event");
+  });
+
   afterEach(() => {
     rmSync(cacheRoot, { recursive: true, force: true });
   });

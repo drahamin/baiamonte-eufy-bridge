@@ -110,7 +110,7 @@ def snapshot_source_has_capture_time(source: object) -> bool:
 
 def dated_picture_evidence(value: object, now: datetime) -> tuple[bytes, datetime, str] | None:
     """Read provider-dated picture metadata, never a local download/receipt time."""
-    if not isinstance(value, dict) or value.get("source") not in {"homebase_pro_aic", "cloud_cover", "push_motion"}:
+    if not isinstance(value, dict) or value.get("source") not in {"homebase_pro_aic", "homebase_event", "cloud_cover", "push_motion"}:
         return None
     stamped = value.get("capturedAt")
     if not isinstance(stamped, str):

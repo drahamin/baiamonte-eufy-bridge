@@ -313,6 +313,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         max_results: int = 100,
         station_serial: str = "",
         device_serial: str = "",
+        homebase_only: bool = False,
     ) -> dict:
         """Search cloud-indexed and, where proven, local HomeBase records."""
         end = datetime.now(timezone.utc)
@@ -354,6 +355,10 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             pro_semaphore = self._pro_evidence_lock
 
             async def query_station(station):
+                # The HomeBase table view must not fan out to every standalone
+                # camera merely because a legacy command list advertises a DB.
+                if homebase_only and str(station.model).upper() not in {"T8030", "T9000"}:
+                    return [], None, None
                 if station_serial and station.serial_no != station_serial:
                     return [], None, None
                 commands = set(station.commands or [])
@@ -559,7 +564,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
 
     async def homebase_tables(self, *, days: int = 1, station_serial: str = "") -> dict:
         """Read bounded supported tables through the existing authenticated evidence route."""
-        result = await self.search_evidence(source="local", days=days, max_results=200, station_serial=station_serial)
+        result = await self.search_evidence(source="local", days=days, max_results=200, station_serial=station_serial, homebase_only=True)
         stations = []
         for station in self.stations.values():
             if station_serial and station.serial_no != station_serial:

@@ -1225,19 +1225,24 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
     const now = Date.now();
     for (let offset = 0; offset < Math.min(2, stations.length); offset++) {
       const station = stations[(start + offset) % stations.length];
-      const serial = station.getSerial();
-      if (now - (this.latestSnapshotQueryAt.get(serial) ?? 0) < 10 * 60_000) continue;
-      this.latestSnapshotQueryAt.set(serial, now);
-      try {
-        station.databaseQueryLatestInfo();
-      } catch (error) {
-        rootMainLogger.debug("Stored-cover query deferred", {
-          model: station.getModel(),
-          error: getError(ensureError(error)),
-        });
-      }
+      this.queryStoredSnapshotLatest(station, now);
     }
     this.latestSnapshotStationCursor = (start + 2) % stations.length;
+  }
+
+  /** Share the poll/fallback budget; successful empty history is not a missing reply. */
+  private queryStoredSnapshotLatest(station: Station, now = Date.now()): void {
+    if (station.isStationHomeBasePro() || !station.isConnected() ||
+        !station.hasCommand(CommandName.StationDatabaseQueryLatestInfo)) return;
+    const serial = station.getSerial();
+    const previous = this.latestSnapshotQueryAt.get(serial);
+    if (previous !== undefined && now - previous < 10 * 60_000) return;
+    this.latestSnapshotQueryAt.set(serial, now);
+    try {
+      station.databaseQueryLatestInfo();
+    } catch {
+      rootMainLogger.debug("Stored-cover query deferred", { model: station.getModel() });
+    }
   }
 
   /** Seed missing camera stills from authenticated saved events without opening live video. */
@@ -4056,7 +4061,7 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
                 if (device.hasProperty(PropertyName.DevicePictureUrl)) {
                   device.updateProperty(PropertyName.DevicePictureUrl, coverPath, true);
                 }
-                this.queueDashboardSnapshot(device, coverPath);
+                this.queueDashboardSnapshot(device, coverPath, element.capturedAt, "homebase_event");
               }
             })
             .catch((err) => {
@@ -4148,6 +4153,8 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
     returnCode: DatabaseReturnCode,
     data: Array<DatabaseQueryLocal>
   ): void {
+    if (returnCode === DatabaseReturnCode.SUCCESSFUL && data.length === 0)
+      this.queryStoredSnapshotLatest(station);
     this.emit("station database query local", station, returnCode, data);
   }
 
@@ -4156,6 +4163,8 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
     returnCode: DatabaseReturnCode,
     data: Array<DatabaseQueryByDate>
   ): void {
+    if (returnCode === DatabaseReturnCode.SUCCESSFUL && data.length === 0)
+      this.queryStoredSnapshotLatest(station);
     this.emit("station database query by date", station, returnCode, data);
   }
 

@@ -203,10 +203,18 @@ export const normalizeDatabaseLatestInfo = (value: unknown): Array<DatabaseQuery
     const eventCount = findDatabaseLatestNumber(payload, ["event_count", "eventCount"]) ?? 0;
     const localPath = findDatabaseLatestString(payload, DATABASE_LATEST_LOCAL_IMAGE_KEYS);
     const cloudPath = findDatabaseLatestString(payload, DATABASE_LATEST_CLOUD_IMAGE_KEYS);
+    // Only date an image when the timestamp and chosen path share the same row.
+    // A nested crop can describe a different event from its enclosing wrapper.
+    const imagePath = localPath ?? cloudPath;
+    const ownImage = imagePath !== undefined && payload !== null && typeof payload === "object" &&
+      [...DATABASE_LATEST_LOCAL_IMAGE_KEYS, ...DATABASE_LATEST_CLOUD_IMAGE_KEYS]
+        .some((key) => (payload as Record<string, unknown>)[key] === imagePath);
+    const capturedAt = ownImage ? aicSnapshotCaptureTime(payload) : undefined;
+    const evidence = capturedAt ? { capturedAt } : {};
     if (localPath !== undefined) {
-      result.push({ device_sn: deviceSN, event_count: eventCount, crop_local_path: localPath });
+      result.push({ ...evidence, device_sn: deviceSN, event_count: eventCount, crop_local_path: localPath });
     } else if (cloudPath !== undefined) {
-      result.push({ device_sn: deviceSN, event_count: eventCount, crop_cloud_path: cloudPath });
+      result.push({ ...evidence, device_sn: deviceSN, event_count: eventCount, crop_cloud_path: cloudPath });
     }
   }
   return result;

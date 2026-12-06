@@ -69,10 +69,10 @@ Trigger motion or ring a doorbell and verify that the matching
 
 | Component | Version/contract |
 | --- | --- |
-| Home Assistant custom integration | Baiamonte Eufy Security 9.6.59 |
+| Home Assistant custom integration | Baiamonte Eufy Security 9.6.61 |
 | WebSocket schema | 21 |
 | WebSocket server | `eufy-security-ws` 3.1.0 |
-| Client build | `eufy-security-client` 4.1.1-mega.56 (upstream 4.1.1) |
+| Client build | `eufy-security-client` 4.1.1-mega.57 (upstream 4.1.1) |
 | Home Assistant architectures | amd64, aarch64 |
 | Runtime | Node.js 24 on HA base 3.23 |
 

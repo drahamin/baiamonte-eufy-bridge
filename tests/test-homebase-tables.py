@@ -38,7 +38,7 @@ def test_roster_is_returned_even_when_no_recording_matches_window():
         assert result["stations"][0]["people"][0]["ha_persons"][0]["entity_id"] == "person.alice"
         assert result["recordings"] == [] and result["warnings"] == ["table unavailable"]
         assert "ha_persons" not in coordinator._homebase_rosters["hub"]["people"][0]
-        coordinator.search_evidence.assert_awaited_once_with(source="local", days=7, max_results=200, station_serial="")
+        coordinator.search_evidence.assert_awaited_once_with(source="local", days=7, max_results=200, station_serial="", homebase_only=True)
     asyncio.run(exercise())
 
 
@@ -102,4 +102,26 @@ def test_fresh_same_camera_person_record_pulses_once_without_changing_native_sta
         assert len(events) == 1
         for handle in coordinator._person_recovery_resets:
             handle.cancel()
+    asyncio.run(exercise())
+
+
+def test_homebase_table_query_skips_standalone_database_endpoints():
+    async def exercise():
+        search = load("search_evidence", dict(datetime=datetime, timezone=timezone, timedelta=timedelta,
+            asyncio=asyncio, WebSocketConnectionException=ConnectionError))
+        hub = SimpleNamespace(serial_no="hub", name="HomeBase", model="T8030",
+            commands=["database_query_local"], database_query_local=AsyncMock(return_value=[]))
+        camera = SimpleNamespace(serial_no="standalone", name="Camera", model="T8400",
+            commands=["database_query_local"], database_query_local=AsyncMock(return_value=[]))
+        coordinator = SimpleNamespace(available=True, stations={"hub":hub,"standalone":camera},
+            devices={"one":SimpleNamespace(serial_no="one",properties={"stationSerialNumber":"hub"}),
+                     "two":SimpleNamespace(serial_no="two",properties={"stationSerialNumber":"standalone"})},
+            _pro_evidence_lock=asyncio.Lock())
+        result = await search(coordinator, source="local", homebase_only=True)
+        hub.database_query_local.assert_awaited_once()
+        camera.database_query_local.assert_not_awaited()
+        assert result["events"] == [] and result["warnings"] == []
+        # General event search still supports explicitly advertised standalone DBs.
+        await search(coordinator, source="local")
+        camera.database_query_local.assert_awaited_once()
     asyncio.run(exercise())
