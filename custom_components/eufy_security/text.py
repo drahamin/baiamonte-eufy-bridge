@@ -1,3 +1,4 @@
+from .discovery import setup_inventory_platform
 """Writable text controls exposed by Baiamonte Eufy Security."""
 
 from homeassistant.components.text import TextEntity
@@ -20,11 +21,14 @@ async def async_setup_entry(
 ) -> None:
     """Set up writable string properties."""
     coordinator: EufySecurityDataUpdateCoordinator = hass.data[DOMAIN][COORDINATOR]
-    properties = get_product_properties_by_filter(
-        [coordinator.devices.values(), coordinator.stations.values()],
-        PlatformToPropertyType[Platform.TEXT.name].value,
-    )
-    async_add_entities(EufyTextEntity(coordinator, item) for item in properties)
+    def build(devices, stations):
+        properties = get_product_properties_by_filter(
+            [devices.values(), stations.values()],
+            PlatformToPropertyType[Platform.TEXT.name].value,
+        )
+        return (EufyTextEntity(coordinator, item) for item in properties)
+
+    setup_inventory_platform(config_entry, coordinator, async_add_entities, build)
 
 
 class EufyTextEntity(TextEntity, EufySecurityEntity):

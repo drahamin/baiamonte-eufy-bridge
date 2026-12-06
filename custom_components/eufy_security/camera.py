@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .discovery import setup_inventory_platform
+
 import asyncio
 import base64
 import contextlib
@@ -39,20 +41,23 @@ async def async_setup_entry(
 ) -> None:
     """Setup camera entities."""
     coordinator: EufySecurityDataUpdateCoordinator = hass.data[DOMAIN][COORDINATOR]
-    product_properties = []
-    for product in coordinator.devices.values():
-        if product.is_camera is True:
-            product_properties.append(
-                Metadata.parse(product, {"name": "camera", "label": "Camera"})
-            )
+    def build(devices, stations):
+        product_properties = []
+        for product in devices.values():
+            if product.is_camera is True:
+                product_properties.append(
+                    Metadata.parse(product, {"name": "camera", "label": "Camera"})
+                )
 
-    entities = [
-        EufySecurityCamera(coordinator, metadata) for metadata in product_properties
-    ]
-    coordinator.camera_snapshot_refreshers = [
-        entity.async_refresh_stale_snapshot for entity in entities
-    ]
-    async_add_entities(entities)
+        entities = [
+            EufySecurityCamera(coordinator, metadata) for metadata in product_properties
+        ]
+        coordinator.camera_snapshot_refreshers.extend([
+            entity.async_refresh_stale_snapshot for entity in entities
+        ])
+        return entities
+
+    setup_inventory_platform(config_entry, coordinator, async_add_entities, build)
 
     # register entity level services
     platform = entity_platform.async_get_current_platform()
@@ -368,6 +373,8 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
 
     async def async_refresh_stale_snapshot(self, *, force: bool = False) -> bool:
         """Capture one bounded frame when requested or every source is stale."""
+        if getattr(self.product, "retired", False):
+            return False
         if not force and self.product.properties.get("enabled") is False:
             return False
         updated_at = self.product.image_last_updated

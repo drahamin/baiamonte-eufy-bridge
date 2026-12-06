@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .discovery import setup_inventory_platform
+
 import logging
 from enum import Enum
 
@@ -66,16 +68,19 @@ async def async_setup_entry(
 ) -> None:
     """Setup alarm control panel entities."""
     coordinator: EufySecurityDataUpdateCoordinator = hass.data[DOMAIN][COORDINATOR]
-    product_properties = []
-    for product in coordinator.stations.values():
-        if product.has(MessageField.GUARD_MODE.value) is True:
-            product_properties.append(product.metadata[MessageField.CURRENT_MODE.value])
+    def build(devices, stations):
+        product_properties = []
+        for product in stations.values():
+            if product.has(MessageField.GUARD_MODE.value) is True:
+                product_properties.append(product.metadata[MessageField.CURRENT_MODE.value])
 
-    entities = [
-        EufySecurityAlarmControlPanel(coordinator, metadata)
-        for metadata in product_properties
-    ]
-    async_add_entities(entities)
+        entities = [
+            EufySecurityAlarmControlPanel(coordinator, metadata)
+            for metadata in product_properties
+        ]
+        return entities
+
+    setup_inventory_platform(config_entry, coordinator, async_add_entities, build)
     # register entity level services
     platform = entity_platform.async_get_current_platform()
     platform.async_register_entity_service(

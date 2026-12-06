@@ -1,3 +1,4 @@
+from .discovery import setup_inventory_platform
 import logging
 from typing import Any
 
@@ -25,13 +26,16 @@ async def async_setup_entry(
 ) -> None:
     """Setup lock entities."""
     coordinator: EufySecurityDataUpdateCoordinator = hass.data[DOMAIN][COORDINATOR]
-    properties = []
-    for product in coordinator.devices.values():
-        if product.has(MessageField.LOCKED.value) is True:
-            properties.append(product.metadata[MessageField.LOCKED.value])
+    def build(devices, stations):
+        properties = []
+        for product in devices.values():
+            if product.has(MessageField.LOCKED.value) is True:
+                properties.append(product.metadata[MessageField.LOCKED.value])
 
-    entities = [EufySecurityLock(coordinator, metadata) for metadata in properties]
-    async_add_entities(entities)
+        entities = [EufySecurityLock(coordinator, metadata) for metadata in properties]
+        return (entities)
+
+    setup_inventory_platform(config_entry, coordinator, async_add_entities, build)
 
 
 class EufySecurityLock(LockEntity, EufySecurityEntity):

@@ -56,6 +56,11 @@ async def async_get_config_entry_diagnostics(
             "device_models": _model_counts(coordinator.devices),
             "station_models": _model_counts(coordinator.stations),
         },
+        "connection_diagnostics": dict(Counter(
+            product.connection_reason or "not-observed"
+            for product in coordinator.stations.values()
+        )),
+        "discovery_recovery": dict(coordinator._api.inventory_diagnostics),
         "mega_catalog": {
             "authenticated": bool(mega.get("megaAuthenticated")),
             "models": observed.get("products", 0),

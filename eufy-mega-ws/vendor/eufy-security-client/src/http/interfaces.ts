@@ -208,7 +208,7 @@ export interface HTTPApiEvents {
 
 export interface StationEvents {
   connect: (station: Station) => void;
-  close: (station: Station) => void;
+  close: (station: Station, reason?: import("../p2p/interfaces").P2PCloseReason) => void;
   "connection error": (station: Station, error: Error) => void;
   "raw device property changed": (deviceSN: string, params: RawValues) => void;
   "property changed": (station: Station, name: string, value: PropertyValue, ready: boolean) => void;

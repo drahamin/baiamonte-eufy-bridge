@@ -15,6 +15,10 @@ export interface IncomingCommandSetCaptcha extends IncomingCommandBase {
   captcha: string;
 }
 
+export interface IncomingCommandInventory extends IncomingCommandBase {
+  command: DriverCommand.getInventory;
+}
+
 export interface IncomingCommandPollRefresh extends IncomingCommandBase {
   command: DriverCommand.pollRefresh;
 }
@@ -85,6 +89,7 @@ export interface IncomingCommandIsMqttConnected extends IncomingCommandBase {
 }
 
 export type IncomingMessageDriver =
+  | IncomingCommandInventory
   | IncomingCommandSetVerifyCode
   | IncomingCommandSetCaptcha
   | IncomingCommandPollRefresh

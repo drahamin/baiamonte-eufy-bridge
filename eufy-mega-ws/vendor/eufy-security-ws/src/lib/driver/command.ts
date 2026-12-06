@@ -1,4 +1,5 @@
 export enum DriverCommand {
+  getInventory = "driver.get_inventory",
   setVerifyCode = "driver.set_verify_code",
   setCaptcha = "driver.set_captcha",
   pollRefresh = "driver.poll_refresh",

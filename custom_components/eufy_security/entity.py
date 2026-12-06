@@ -69,7 +69,7 @@ class EufySecurityEntity(Entity):
 
     @property
     def available(self) -> bool:
-        return self.coordinator.available
+        return self.coordinator.available and not self.product.retired
 
     @property
     def baiamonte_device_key(self) -> str:
@@ -88,4 +88,6 @@ class EufySecurityEntity(Entity):
             "baiamonte_eufy": True,
             "baiamonte_device_key": self.baiamonte_device_key,
             "baiamonte_property": self.metadata.name,
+            "connection_reason": self.product.connection_reason,
+            "connection_updated_at": self.product.connection_updated_at,
         }

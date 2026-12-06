@@ -38,6 +38,7 @@ export enum StationEvent {
 export interface OutgoingEventStationBase extends OutgoingBaseEvent {
   source: "station";
   event: StationEvent;
+  reason?: string;
   serialNumber: string;
 }
 

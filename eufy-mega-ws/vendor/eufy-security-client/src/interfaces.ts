@@ -147,7 +147,7 @@ export interface EufySecurityEvents {
   "station alarm arm delay event": (station: Station, armDelay: number) => void;
   "station connect": (station: Station) => void;
   "station connection error": (station: Station, error: Error) => void;
-  "station close": (station: Station) => void;
+  "station close": (station: Station, reason?: import("./p2p/interfaces").P2PCloseReason) => void;
   "station talkback start": (station: Station, device: Device, talkbackStream: TalkbackStream) => void;
   "station talkback stop": (station: Station, device: Device) => void;
   "station image download": (station: Station, file: string, image: Picture) => void;

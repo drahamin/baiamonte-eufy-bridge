@@ -1,3 +1,4 @@
+from .discovery import setup_inventory_platform
 import logging
 
 from homeassistant.components.button import ButtonEntity
@@ -21,38 +22,41 @@ async def async_setup_entry(
 ) -> None:
     """Setup binary sensor entities."""
     coordinator: EufySecurityDataUpdateCoordinator = hass.data[DOMAIN][COORDINATOR]
-    product_properties = []
-    for product in list(coordinator.devices.values()) + list(
-        coordinator.stations.values()
-    ):
-        for command in ProductCommand:
-            handler_func = getattr(product, f"{command.name}", None)
-            if handler_func is None:
-                continue
-            if command.value.command is not None:
-                if command.value.command == "is_rtsp_enabled":
-                    if product.is_rtsp_enabled is False:
-                        continue
-                else:
-                    if command.value.command not in product.commands:
-                        continue
+    def build(devices, stations):
+        product_properties = []
+        for product in list(devices.values()) + list(
+            stations.values()
+        ):
+            for command in ProductCommand:
+                handler_func = getattr(product, f"{command.name}", None)
+                if handler_func is None:
+                    continue
+                if command.value.command is not None:
+                    if command.value.command == "is_rtsp_enabled":
+                        if product.is_rtsp_enabled is False:
+                            continue
+                    else:
+                        if command.value.command not in product.commands:
+                            continue
 
-            product_properties.append(
-                Metadata.parse(
-                    product,
-                    {
-                        "name": command.name,
-                        "label": command.value.description,
-                        "command": command.value,
-                    },
+                product_properties.append(
+                    Metadata.parse(
+                        product,
+                        {
+                            "name": command.name,
+                            "label": command.value.description,
+                            "command": command.value,
+                        },
+                    )
                 )
-            )
 
-    entities = [
-        EufySecurityButtonEntity(coordinator, metadata)
-        for metadata in product_properties
-    ]
-    async_add_entities(entities)
+        entities = [
+            EufySecurityButtonEntity(coordinator, metadata)
+            for metadata in product_properties
+        ]
+        return (entities)
+
+    setup_inventory_platform(config_entry, coordinator, async_add_entities, build)
 
 
 class EufySecurityButtonEntity(ButtonEntity, EufySecurityEntity):

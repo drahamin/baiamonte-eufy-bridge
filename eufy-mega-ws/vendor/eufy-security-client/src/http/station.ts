@@ -1,3 +1,4 @@
+import { controlWriteSupported } from "./controlSupport";
 import { DatabaseReadWatchdog } from "../p2p/databaseWatchdog";
 import { TypedEmitter } from "tiny-typed-emitter";
 import { Readable } from "stream";
@@ -229,6 +230,11 @@ export class Station extends TypedEmitter<StationEvents> {
   private properties: PropertyValues = {};
   private rawProperties: RawValues = {};
   private ready = false;
+  private connectionDiagnostic: { reason: string; updatedAt: string } | undefined;
+
+  public getConnectionDiagnostics(): { reason: string; updatedAt: string } | undefined {
+    return this.connectionDiagnostic ? { ...this.connectionDiagnostic } : undefined;
+  }
   private lockPublicKey: string;
 
   private currentDelay = 0;
@@ -283,7 +289,7 @@ export class Station extends TypedEmitter<StationEvents> {
         void this.connect().catch(() => rootHTTPLogger.warn("Station history reconnect was deferred"));
       }
     );
-    this.p2pSession.on("close", () => this.onDisconnect());
+    this.p2pSession.on("close", (reason) => this.onDisconnect(reason));
     this.p2pSession.on("timeout", () => this.onTimeout());
     this.p2pSession.on("command", (result: CommandResult) => this.onCommandResponse(result));
     this.p2pSession.on("alarm mode", (mode: AlarmMode) => this.onAlarmMode(mode));
@@ -1647,6 +1653,7 @@ export class Station extends TypedEmitter<StationEvents> {
   }
 
   private onConnect(address: Address): void {
+    this.connectionDiagnostic = { reason: "connected", updatedAt: new Date().toISOString() };
     this.terminating = false;
     this.resetCurrentDelay();
     rootHTTPLogger.info(`Connected to station ${this.getSerial()} on host ${address.host} and port ${address.port}`);
@@ -1656,15 +1663,17 @@ export class Station extends TypedEmitter<StationEvents> {
     this.emit("connect", this);
   }
 
-  private onDisconnect(): void {
+  private onDisconnect(reason: import("../p2p/interfaces").P2PCloseReason = "socket-closed"): void {
+    this.connectionDiagnostic = { reason, updatedAt: new Date().toISOString() };
     this.databaseReadWatchdog?.reset();
     rootHTTPLogger.info(`Disconnected from station ${this.getSerial()}`);
-    this.emit("close", this);
+    this.emit("close", this, reason);
     this.pinVerified = false;
     if (!this.mediaOnly && !this.isEnergySavingDevice() && !this.terminating) this.scheduleReconnect();
   }
 
   private onTimeout(): void {
+    this.connectionDiagnostic = { reason: "timed-out", updatedAt: new Date().toISOString() };
     rootHTTPLogger.info(`Timeout connecting to station ${this.getSerial()}`);
     this.emit(
       "connection error",
@@ -4043,6 +4052,7 @@ export class Station extends TypedEmitter<StationEvents> {
   }
 
   public setSpeakerVolume(device: Device, value: number): void {
+    if (!controlWriteSupported(device.getModel(), "speakerVolume")) throw new NotSupportedError("The app does not provide a working write for this control");
     const propertyData: PropertyData = {
       name: PropertyName.DeviceSpeakerVolume,
       value: value,
@@ -6069,6 +6079,7 @@ export class Station extends TypedEmitter<StationEvents> {
   }
 
   public setFloodlightLightSettingsBrightnessManual(device: Device, value: number): void {
+    if (!controlWriteSupported(device.getModel(), "lightSettingsBrightnessManual")) throw new NotSupportedError("The app does not provide a working write for this control");
     const propertyData: PropertyData = {
       name: PropertyName.DeviceLightSettingsBrightnessManual,
       value: value,

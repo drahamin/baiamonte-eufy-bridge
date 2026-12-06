@@ -168,6 +168,11 @@ class EventWorkerDiagnosticsView(HomeAssistantView):
             "worker_active": worker is not None and not worker.done(),
             "skipped_invalid_events": getattr(client, "_event_errors", 0),
             "pending_events": len(getattr(client, "_pending_events", {})),
+            "discovery_recovery": dict(getattr(getattr(coordinator, "_api", None), "inventory_diagnostics", {})),
+            "connection_reasons": {
+                reason: sum(getattr(product, "connection_reason", None) == reason for product in getattr(coordinator, "stations", {}).values())
+                for reason in ("connected", "peer-closed", "timed-out", "local", "idle-sleep", "socket-closed")
+            },
         }, headers={"Cache-Control": "no-store"})
 
 

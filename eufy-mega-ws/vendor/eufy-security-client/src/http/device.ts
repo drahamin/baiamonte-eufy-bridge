@@ -1,3 +1,4 @@
+import { controlWriteSupported } from "./controlSupport";
 import { TypedEmitter } from "tiny-typed-emitter";
 
 import { HTTPApi } from "./api";
@@ -1825,6 +1826,9 @@ export class Device extends TypedEmitter<DeviceEvents> {
       for (const property of Object.keys(metadata)) {
         if (property.startsWith("hidden-")) delete metadata[property];
       }
+    }
+    for (const [name, property] of Object.entries(metadata)) {
+      if (!controlWriteSupported(this.getModel(), name)) metadata[name] = { ...property, writeable: false };
     }
     return metadata;
   }

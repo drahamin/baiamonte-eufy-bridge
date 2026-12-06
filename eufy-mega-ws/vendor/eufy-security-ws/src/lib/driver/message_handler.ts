@@ -36,6 +36,16 @@ export class DriverMessageHandler {
   ): Promise<DriverResultTypes[DriverCommand]> {
     const { command } = message;
     switch (command) {
+      case DriverCommand.getInventory: {
+        // Read in-memory SDK discovery only: no account poll, P2P opens or media starts.
+        const [devices, stations] = await Promise.all([driver.getDevices(), driver.getStations()]);
+        return {
+          connected: driver.isConnected(),
+          devices: devices.map((device) => device.getSerial()),
+          stations: stations.map((station) => station.getSerial()),
+          connections: Object.fromEntries(stations.map((station) => [station.getSerial(), station.getConnectionDiagnostics?.() ?? null])),
+        };
+      }
       case DriverCommand.setVerifyCode: {
         let result = true;
         try {
