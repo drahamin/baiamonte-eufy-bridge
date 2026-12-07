@@ -23,6 +23,11 @@
 
 # Changelog
 
+## 9.6.64
+
+- Retain bounded startup video bursts long enough for direct still decoding. The fragment queue accepts up to 256 packets while keeping the existing 4 MiB lifetime input, 2 MiB packet, pixel, decoder-thread and capture-time limits. No camera settings or viewing policy changes.
+
+
 ## 9.6.63
 
 - Recover up to two late or deferred products per 30-second discovery sweep, with bounded requests and failure backoff; keep existing product objects, snapshots and active sessions.
