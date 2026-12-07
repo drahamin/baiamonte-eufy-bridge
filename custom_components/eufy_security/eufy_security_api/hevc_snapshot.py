@@ -10,6 +10,9 @@ import asyncio
 from io import BytesIO
 
 MAX_INPUT_BYTES = 4 * 1024 * 1024
+# A floodlight can deliver more than 32 small fragments before startup returns.
+# The lifetime byte budget still bounds all retained and parsed input to 4 MiB.
+MAX_QUEUE_PACKETS = 256
 MAX_DECODE_PIXELS = 4096 * 2160
 
 
@@ -18,7 +21,7 @@ class VideoSnapshot:
 
     def __init__(self, codec: str | None = None) -> None:
         self.codec = codec if codec in {"h264", "hevc"} else None
-        self._queue = asyncio.Queue(maxsize=32)
+        self._queue = asyncio.Queue(maxsize=MAX_QUEUE_PACKETS)
         self._queued_bytes = 0
         self._input_bytes = 0
         self._decoder = None

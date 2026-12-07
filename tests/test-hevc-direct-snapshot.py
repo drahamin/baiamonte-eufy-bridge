@@ -54,7 +54,7 @@ def test_overflow_releases_queued_bytes_and_returns_immediately():
         assert capture._queued_bytes == 0
         assert await capture.image(timeout=.1) is None
         other = HevcSnapshot()
-        for _ in range(33):
+        for _ in range(module.MAX_QUEUE_PACKETS + 1):
             other.feed(b'x' * 100)
         assert other._queued_bytes == 0
         assert await other.image(timeout=.1) is None
@@ -148,4 +148,35 @@ def test_hevc_metadata_and_codec_switches_are_bounded():
         assert await capture.image(timeout=2)
         capture.feed(raw, 'H264')
         assert capture._closed and capture._queued_bytes == 0
+    asyncio.run(exercise())
+
+
+def test_real_h264_startup_burst_survives_more_than_32_fragments():
+    """Initial frames can arrive before the snapshot consumer starts draining."""
+    import av
+    from fractions import Fraction
+    encoder = av.CodecContext.create('libx264', 'w')
+    encoder.width, encoder.height = 1280, 720
+    encoder.pix_fmt = 'yuv420p'
+    encoder.time_base = Fraction(1, 1)
+    encoder.options = {'preset': 'ultrafast', 'tune': 'zerolatency', 'crf': '20'}
+    frame = av.VideoFrame.from_image(Image.effect_noise((1280,720), 100).convert('RGB'))
+    frame.pts = 0
+    raw = b''.join(bytes(packet) for packet in [*encoder.encode(frame), *encoder.encode(None)])
+    stream = raw + raw
+    step = (len(stream) + 127) // 128
+    chunks = [stream[i:i+step] for i in range(0, len(stream), step)]
+    assert 32 < len(chunks) <= 128 and len(stream) < module.MAX_INPUT_BYTES
+    async def exercise():
+        capture = module.VideoSnapshot()
+        for chunk in chunks:
+            capture.feed(chunk, 'H264')
+        assert not capture._closed
+        assert capture._queued_bytes == len(stream)
+        image = await capture.image(timeout=3)
+        assert image and image.startswith(b'\xff\xd8\xff')
+        with Image.open(BytesIO(image)) as decoded:
+            assert decoded.size == (1280,720)
+        capture.close()
+        assert capture._queued_bytes == 0
     asyncio.run(exercise())
