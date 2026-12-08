@@ -1,11 +1,15 @@
+import { zstdDecompressSync } from "node:zlib";
 import { isIP } from "node:net";
-import { createHash } from "node:crypto";
-export function nativeInputs(c, user) {
+export function nativeInputs(c, user, appId) {
   const n = c.nativeRtc;
   if (
     !n ||
     !/^T9000[A-Za-z0-9]+$/.test(c.stationSn) ||
     !user ||
+    typeof appId !== "string" ||
+    !appId ||
+    appId.length > 128 ||
+    /[\s\0]/.test(appId) ||
     typeof n.p2p_did !== "string" ||
     typeof n.p2p_license !== "string" ||
     !n.p2p_did ||
@@ -32,10 +36,7 @@ export function nativeInputs(c, user) {
     host,
     domain,
     userId: user,
-    appId: createHash("sha256")
-      .update(`baiamonte-native:${user}`)
-      .digest("hex")
-      .slice(0, 32),
+    appId,
   };
 }
 export function readOnlyQuery(cmd, body) {
@@ -71,7 +72,42 @@ export function readOnlyQuery(cmd, body) {
   );
 }
 
-export function nativeCommandBody(cmd,body,channel){
- if(!readOnlyQuery(cmd,body))throw Error("Unsupported native query");
- return Buffer.from(JSON.stringify({...JSON.parse(body.toString().replace(/\0+$/,"")),mChannel:channel,mValue3:0}));
+export function nativeCommandBody(cmd, body, channel) {
+  if (!readOnlyQuery(cmd, body)) throw Error("Unsupported native query");
+  return Buffer.from(
+    JSON.stringify({
+      ...JSON.parse(body.toString().replace(/\0+$/, "")),
+      mChannel: channel,
+      mValue3: 0,
+    }),
+  );
+}
+
+export function nativeReply(head, body) {
+  const max = 16 * 1024 * 1024;
+  if (
+    head.length !== 16 ||
+    head.toString("ascii", 0, 4) !== "XZYH" ||
+    body.length > max - 16
+  )
+    return undefined;
+  let value = body;
+  try {
+    if (value.length >= 4 && value.readUInt32LE(0) === 0xfd2fb528)
+      value = zstdDecompressSync(value, { maxOutputLength: max - 16 });
+  } catch {
+    return undefined;
+  }
+  if (!value.length) return undefined;
+  if (value.length >= 16 && value.toString("ascii", 0, 4) === "XZYH") {
+    if (
+      value.readUInt16LE(4) !== head.readUInt16LE(4) ||
+      value.length !== 16 + value.readUInt32LE(6)
+    )
+      return undefined;
+    return value;
+  }
+  const h = Buffer.from(head);
+  h.writeUInt32LE(value.length, 6);
+  return Buffer.concat([h, value]);
 }

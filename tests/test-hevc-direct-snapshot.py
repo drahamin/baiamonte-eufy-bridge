@@ -180,3 +180,29 @@ def test_real_h264_startup_burst_survives_more_than_32_fragments():
         capture.close()
         assert capture._queued_bytes == 0
     asyncio.run(exercise())
+
+def test_one_complete_access_unit_flushes_without_a_following_frame():
+    async def exercise():
+        capture=HevcSnapshot()
+        capture.feed((ROOT/'eufy-mega-ws/pro-events/fixtures/pro-still.hevc').read_bytes())
+        image=await capture.image(timeout=.05)
+        assert image and image.startswith(b"\xff\xd8")
+        capture.close()
+    asyncio.run(exercise())
+
+
+def test_more_than_120_small_fragments_can_finish_one_frame():
+    async def exercise():
+        capture=HevcSnapshot()
+        raw=(ROOT/'eufy-mega-ws/pro-events/fixtures/pro-still.hevc').read_bytes()*2
+        chunks=[raw[i:i+8] for i in range(0,len(raw),8)]
+        async def producer():
+            for chunk in chunks:
+                capture.feed(chunk)
+                await asyncio.sleep(.0001)
+        task=asyncio.create_task(producer())
+        image=await capture.image(timeout=2)
+        await task
+        assert image and capture._input_bytes<=module.MAX_INPUT_BYTES
+        capture.close()
+    asyncio.run(exercise())

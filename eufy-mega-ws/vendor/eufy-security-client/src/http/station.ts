@@ -15728,6 +15728,7 @@ export class Station extends TypedEmitter<StationEvents> {
             error: getError(ensureError(err)),
             stationSN: this.getSerial(),
           });
+          this.onDatabaseQueryAicEvents(DatabaseReturnCode.ERROR_DB_NOT_READY, normalizeAicEventData({}));
           failureCallback?.();
         })
         .finally(() => {

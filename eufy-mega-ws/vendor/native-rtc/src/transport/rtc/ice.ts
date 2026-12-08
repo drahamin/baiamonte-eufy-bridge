@@ -61,6 +61,7 @@ export interface IceEvents {
   connected: [];
   data: [datagram: Buffer];
   close: [];
+  diagnostic: [kind: string];
 }
 
 const PRFLX_PRIORITY = ((110 << 24) | (0xffff << 8) | 255) >>> 0;
@@ -99,6 +100,7 @@ export class IceAgent extends EventEmitter<IceEvents> {
   async start(remoteUfrag: string, remotePwd: string): Promise<void> {
     this.remote = { ufrag: remoteUfrag, pwd: remotePwd };
     await new Promise<void>((resolve) => this.socket.bind(0, resolve));
+    if (this.closed) { try { this.socket.close(); } catch {} return; }
     const { port } = this.socket.address();
     for (const i of Object.values(networkInterfaces()).flat())
       if (i?.family === "IPv4" && !i.internal) this.offer("host", { address: i.address, port });
@@ -129,7 +131,9 @@ export class IceAgent extends EventEmitter<IceEvents> {
     if (this.closed) return;
     this.closed = true;
     for (const t of this.timers) clearInterval(t);
-    this.socket.close();
+    try { this.socket.close(); } catch (error) {
+      if ((error as {code?:string}).code!=="ERR_SOCKET_DGRAM_NOT_RUNNING") throw error;
+    }
     this.emit("close");
   }
 
@@ -177,7 +181,12 @@ export class IceAgent extends EventEmitter<IceEvents> {
 
   private onPeer(msg: Buffer, via: Pair): void {
     const m = decodeStun(msg);
-    if (!m) return void this.emit("data", msg);
+    if (!m) {
+      if (!this.selected || this.selected.relay!==via.relay || !same(this.selected.remote,via.remote)) {
+        this.emit("diagnostic","ice_peer_rejected"); return;
+      }
+      return void this.emit("data", msg);
+    }
     if (m.type === Stun.BINDING) {
       const user = m.attrs.get(Attr.USERNAME)?.toString() ?? "";
       if (!user.startsWith(`${this.ufrag}:`) || !stunIntegrity(m, Buffer.from(this.pwd))) return;

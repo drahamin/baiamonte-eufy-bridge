@@ -44,3 +44,13 @@ describe("bounded video access units", () => {
     expect(a.push(first().subarray(0, 20), 0, 2000, true)?.data.length).toBe(20);
   });
 });
+
+it("assembles bounded high-resolution floodlight keyframes past the doorbell limit",()=>{
+ const a=new VideoUnitAssembler(2*1024*1024,500),chunks=[first()];
+ expect(a.push(chunks[0],7,1000,true)).toBeUndefined();
+ for(let n=1;n<24;n++){const chunk=Buffer.alloc(64000,0x11);chunks.push(chunk);expect(a.push(chunk,7,1000+n*15,false)).toBeUndefined();}
+ const tail=Buffer.alloc(20,0x22);chunks.push(tail);
+ expect(a.push(tail,7,1400,false)).toEqual({data:Buffer.concat(chunks),keyframe:true});
+ a.push(first(),8,2000,true);for(let n=1;n<34;n++)expect(a.push(Buffer.alloc(64000,0x11),8,2000+n*10,false)).toBeUndefined();
+ expect(a.push(tail,8,2400,false)).toBeUndefined();
+});

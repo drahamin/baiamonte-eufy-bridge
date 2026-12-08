@@ -1,3 +1,11 @@
+## 1.6.95
+
+- Preserve separate AVC/HEVC decoder configuration before the first keyframe, including T8423 streams whose keyframe flag is missing. Confirm real IDR NALs without changing device controls.
+- Reuse the existing authenticated cloud app identifier for native RTC and isolate its signalling cache from earlier generated identifiers.
+- Reassemble complete compressed native Pro replies before decoding; bound compressed input, output, window size and frame count. Accept compressed JSON/image notifications without losing their command identity.
+- Add private-payload-free RTC handshake/KCP/acknowledgement counters, and allow a native-only connection test its actual relay setup window. Auto retains its short shared-budget fallback.
+- Failed Pro evidence workers now emit an unavailable result promptly instead of leaving the caller waiting for another timeout.
+
 ## 1.6.94
 
 - Load the native Python adapter from its exact shipped path, including isolated/safe-path interpreters. Missing native modules now fall back to Web in auto mode.

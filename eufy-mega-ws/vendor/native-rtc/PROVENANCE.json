@@ -24,6 +24,10 @@
   ],
   "adaptation": "Isolated, bounded, read-only control worker. Web RTC remains fallback; no whole SDK/account migration.",
   "local_modifications": [
-    "data-channel.ts: 16 MiB reassembly and declared-length bounds"
+    "data-channel.ts: bounded compressed reply reassembly and credential-free counters",
+    "ice.ts: accept application data only from the selected authenticated peer; safe pre-bind cleanup"
+  ],
+  "local_files": [
+    "src/transport/rtc/zstd-frame.ts (bounded RFC 8878 frame boundary parser)"
   ]
 }

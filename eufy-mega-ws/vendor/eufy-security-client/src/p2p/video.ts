@@ -2,6 +2,8 @@
 export class VideoUnitAssembler {
   private open?: { sequence: number; timestamp: number; chunks: Buffer[]; bytes: number; keyframe: boolean };
 
+  constructor(private readonly maxBytes = 655360, private readonly maxSkewMs = 100) {}
+
   public reset(): void {
     this.open = undefined;
   }
@@ -16,13 +18,13 @@ export class VideoUnitAssembler {
       data.length >= 4 && data[0] === 0 && data[1] === 0 && (data[2] === 1 || (data[2] === 0 && data[3] === 1));
     if (startsUnit) {
       this.open = { sequence, timestamp, chunks: [], bytes: 0, keyframe };
-    } else if (!this.open || this.open.sequence !== sequence || (timestamp - this.open.timestamp) >>> 0 > 100) {
+    } else if (!this.open || this.open.sequence !== sequence || (timestamp - this.open.timestamp) >>> 0 > this.maxSkewMs) {
       this.reset();
       return undefined;
     }
     const unit = this.open!;
     unit.bytes += data.length;
-    if (unit.bytes > 655360 || !data.length) {
+    if (unit.bytes > this.maxBytes || !data.length) {
       this.reset();
       return undefined;
     }

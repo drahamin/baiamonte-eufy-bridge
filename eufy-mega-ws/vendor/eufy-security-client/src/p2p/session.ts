@@ -1,3 +1,4 @@
+import { videoBootstrap } from "./videoBootstrap";
 import { PpcsRelay } from "./relay";
 import { aicSnapshotCaptureTime } from "../http/snapshotMetadata";
 import { hasAppOwnLiveCatalog, appOwnLiveStart } from "./appLiveCatalog";
@@ -440,7 +441,7 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
   private terminating = false;
   private disposed = false;
   private relay?: PpcsRelay;
-  private readonly videoUnits = new VideoUnitAssembler();
+  private readonly videoUnits: VideoUnitAssembler;
 
   private seqNumber = 0;
   private offsetDataSeqNumber = 0;
@@ -532,6 +533,10 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
     enableEmbeddedPKCS1Support = false
   ) {
     super();
+    // High-resolution T8423 keyframes can exceed the old 640 KiB/100 ms
+    // doorbell assembly window. Keep a per-model, bounded full-frame budget.
+    this.videoUnits = rawStation.station_sn.startsWith("T8423")
+      ? new VideoUnitAssembler(2 * 1024 * 1024, 500) : new VideoUnitAssembler();
     this.api = api;
     this.lockPublicKey = publicKey;
     this.preferredIPAddress = ipAddress;
@@ -2884,7 +2889,13 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
             );
             if (unit) {
               const state = this.currentMessageState[message.dataType];
-              if (!state.receivedFirstIFrame) state.receivedFirstIFrame = this.isIFrame(unit.data, unit.keyframe);
+              if (!state.receivedFirstIFrame) {
+                const bootstrap = videoBootstrap(unit.data, state.p2pStreamMetadata.videoCodec);
+                state.receivedFirstIFrame = bootstrap.keyframe || this.isIFrame(unit.data, unit.keyframe);
+                // T8423 can send SPS/PPS separately, before a keyframe flag. They
+                // configure the decoder and must survive the initial-IDR gate.
+                if (!state.receivedFirstIFrame && bootstrap.config.length) state.videoStream?.push(bootstrap.config);
+              }
               if (state.receivedFirstIFrame) state.videoStream?.push(unit.data);
             }
           } else if (message.dataType === P2PDataType.BINARY) {

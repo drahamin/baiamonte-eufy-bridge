@@ -21,10 +21,11 @@
  * MTU 1200, minimum RTO 1.
  */
 import { EventEmitter } from "node:events";
-import { crc32 } from "node:zlib";
+import { crc32, zstdDecompressSync } from "node:zlib";
 import { MAGIC_WORD, buildRawCommandPayload, gcmOpen, gcmSeal } from "../p2p/codec.js";
 import { RtcCallType } from "./call.js";
 import { IceAgent, turnServer } from "./ice.js";
+import { zstdFrameLength } from "./zstd-frame.js";
 import { Kcp } from "./kcp.js";
 import type { RtcSignalClient } from "./signal-client.js";
 
@@ -109,7 +110,7 @@ export function readLinkMessage(msg: Buffer, multi: boolean): { type: number; da
   if (p.length < (multi ? 24 : 20) || p.readUInt16LE(0) !== 9) return undefined;
   const hdr = p.readUInt16LE(2);
   const len = multi ? p.readUInt32LE(4) : p.readUInt16LE(4);
-  if (hdr + len < p.length) return undefined;
+  if (hdr < (multi ? 24 : 20) || hdr > 64 || hdr + len !== p.length) return undefined;
   return { type: p[multi ? 16 : 12]!, data: p.subarray(hdr, hdr + len) };
 }
 
@@ -169,6 +170,7 @@ export interface RtcDataChannelEvents {
   /** A message of another element type (2 file, 4 playback, 7 stream, 0x62, 0x63). */
   link: [type: number, data: Buffer];
   close: [];
+  diagnostic: [kind: string];
 }
 
 export class RtcDataChannel extends EventEmitter<RtcDataChannelEvents> {
@@ -216,10 +218,12 @@ export class RtcDataChannel extends EventEmitter<RtcDataChannelEvents> {
   /** One datagram from the ICE pair. */
   input(d: Buffer): void {
     if (d.length === 4 && d.readUInt16LE(0) === 0xbeef) return;
+    this.emit("diagnostic", "datagram");
     const multi = this.opts.multi && d.length > 32;
     const k = this.kcps[multi && d.readUInt32LE(0) === 3 && this.kcps[1] ? 1 : 0]!;
     const una = k.sndUna;
-    k.input(multi ? d.subarray(32) : d);
+    if (k.input(multi ? d.subarray(32) : d)) this.emit("diagnostic", "kcp_input");
+    else this.emit("diagnostic", "kcp_rejected");
     this.rxAt = seconds();
     if (k.sndUna !== una) this.ackAt = this.rxAt;
   }
@@ -298,7 +302,13 @@ export class RtcDataChannel extends EventEmitter<RtcDataChannelEvents> {
 
   private onMessage(m: Buffer): void {
     const msg = readLinkMessage(m, this.opts.multi);
-    if (!msg) return;
+    if (!msg) {
+      this.emit("diagnostic", "link_rejected");
+      if (m.length >= 4 && m.readUInt16LE(0) === 9) this.emit("diagnostic", "bare_wrtc");
+      if (m.length >= 24 && m.readUInt16LE(20) === 9) this.emit("diagnostic", "wrapped_wrtc");
+      return;
+    }
+    this.emit("diagnostic", "link_message");
     this.connected = true;
     clearTimeout(this.detecting);
     this.watching ??= setInterval(() => this.watch(), 200);
@@ -307,8 +317,21 @@ export class RtcDataChannel extends EventEmitter<RtcDataChannelEvents> {
     // Baiamonte: bound a corrupt/incomplete peer frame before concatenating it.
     if (stream.length + msg.data.length > 16 * 1024 * 1024) return this.close();
     let buf = Buffer.concat([stream, msg.data]);
-    while (buf.length >= 16) {
-      if (buf.toString("latin1", 0, 4) !== MAGIC_WORD) buf = Buffer.alloc(0);
+    let compressedFrames = 0;
+    while (buf.length >= 4) {
+      if (buf.readUInt32LE(0) === 0xfd2fb528) {
+        const n = zstdFrameLength(buf);
+        if (!n) { this.streams.set(msg.type, buf); return; }
+        if (n < 0 || ++compressedFrames > 16) { this.emit("diagnostic", "compressed_rejected"); return this.close(); }
+        try {
+          const decoded = zstdDecompressSync(buf.subarray(0,n), {maxOutputLength:16*1024*1024});
+          if (decoded.length+buf.length-n>16*1024*1024) return this.close();
+          buf = Buffer.concat([decoded,buf.subarray(n)]);
+          this.emit("diagnostic", "zstd_frame");
+        } catch { this.emit("diagnostic", "compressed_rejected"); return this.close(); }
+      }
+      if (buf.length<16) break;
+      if (buf.toString("latin1", 0, 4) !== MAGIC_WORD) { this.emit("diagnostic", "frame_magic_rejected"); buf = Buffer.alloc(0); }
       else if (buf.readUInt32LE(6) > 16 * 1024 * 1024 - 16) return this.close();
       else if (buf.length >= 16 + buf.readUInt32LE(6)) {
         const end = 16 + buf.readUInt32LE(6);
@@ -320,14 +343,16 @@ export class RtcDataChannel extends EventEmitter<RtcDataChannelEvents> {
   }
 
   private onFrame(type: number, head: Buffer, body: Buffer): void {
+    this.emit("diagnostic", "frame");
     const cmd = head.readUInt16LE(4);
     if (type === CMD) {
       const p = this.pending.find((q) => q.cmd === cmd);
-      if (p) this.settle(p, Buffer.from(body));
+      if (p) { this.emit("diagnostic", "ack"); this.settle(p, Buffer.from(body)); }
       return;
     }
     const plain = head[10] === GCM_VERSION ? (body.length > 28 ? gcmOpen(this.key, body) : undefined) : body;
-    if (plain) this.emit("notify", cmd, Buffer.from(plain), Buffer.from(head));
+    if (plain) { this.emit("diagnostic", "notify"); this.emit("notify", cmd, Buffer.from(plain), Buffer.from(head)); }
+    else this.emit("diagnostic", "auth_rejected");
   }
 }
 
@@ -421,6 +446,7 @@ export function priv1(
     };
     send();
   });
+  agent.on("diagnostic", (kind) => channel.emit("diagnostic",kind));
   agent.on("data", (d) => channel.input(d));
   agent.once("connected", () => {
     channel.connected = true;

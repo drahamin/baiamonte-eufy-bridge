@@ -7,6 +7,7 @@ relay a second time. This collector never opens or closes a camera session.
 from __future__ import annotations
 
 import asyncio
+import threading
 from io import BytesIO
 
 MAX_INPUT_BYTES = 4 * 1024 * 1024
@@ -25,7 +26,10 @@ class VideoSnapshot:
         self._queued_bytes = 0
         self._input_bytes = 0
         self._decoder = None
+        self._decode_lock = threading.Lock()
         self._closed = False
+        self._decode_errors = 0
+        self._packets_seen = 0
 
     def feed(self, data: bytes, codec: str | None = None) -> None:
         selected = {"H264": "h264", "H265": "hevc"}.get(codec) if isinstance(codec, str) else None
@@ -53,29 +57,46 @@ class VideoSnapshot:
         self._queue.put_nowait(None)
 
     def _decode(self, data: bytes) -> bytes | None:
+        if not self._decode_lock.acquire(blocking=False):
+            return None
+        try:
+            return self._decode_locked(data)
+        finally:
+            self._decode_lock.release()
+
+    def _decode_locked(self, data: bytes) -> bytes | None:
         import av
         if self._decoder is None:
             self._decoder = av.CodecContext.create(self.codec, "r")
             self._decoder.thread_count = 1
             self._decoder.options = {"max_pixels": str(MAX_DECODE_PIXELS)}
         try:
-            for packet in self._decoder.parse(data):
-                for frame in self._decoder.decode(packet):
-                    if not 0 < frame.width <= 4096 or not 0 < frame.height <= 2160:
-                        return None
-                    output = BytesIO()
-                    frame.to_image().save(output, format="JPEG", quality=92)
-                    image = output.getvalue()
-                    if 0 < len(image) <= 2 * 1024 * 1024:
-                        return image
+            packets = self._decoder.parse(data)
         except av.FFmpegError:
+            self._decode_errors += 1
             return None
+        for packet in packets:
+            self._packets_seen += 1
+            try:
+                frames = self._decoder.decode(packet)
+            except av.FFmpegError:
+                # Joining mid-GOP must not discard a later IDR in this chunk.
+                self._decode_errors += 1
+                continue
+            for frame in frames:
+                if not 0 < frame.width <= 4096 or not 0 < frame.height <= 2160:
+                    return None
+                output = BytesIO()
+                frame.to_image().save(output, format="JPEG", quality=92)
+                image = output.getvalue()
+                if 0 < len(image) <= 2 * 1024 * 1024:
+                    return image
         return None
 
     async def image(self, timeout: float = 4) -> bytes | None:
         try:
             async with asyncio.timeout(timeout):
-                for _ in range(120):
+                while not self._closed:
                     data = await self._queue.get()
                     if data is None:
                         return None
@@ -83,7 +104,16 @@ class VideoSnapshot:
                     image = await asyncio.to_thread(self._decode, data)
                     if image and not self._closed:
                         return image
-        except (TimeoutError, ImportError, OSError, ValueError):
+        except TimeoutError:
+            # Some event-driven feeds provide one access unit without a following
+            # delimiter. Flush this capture's parser only after its bounded wait.
+            if self._decoder is not None and not self._closed:
+                try:
+                    return await asyncio.to_thread(self._decode, b"")
+                except (ImportError, OSError, ValueError):
+                    pass
+            return None
+        except (ImportError, OSError, ValueError):
             return None
         return None
 
