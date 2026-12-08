@@ -154,6 +154,19 @@ describe("RtcSignalClient call", () => {
     expect(ack.p.body).toEqual(head);
   });
 
+  it("surfaces a final relay offer before answering when 100 had no TURN", () => {
+    const {uuid}=client.call(5);
+    const socket=sent[0]!.socket;
+    const order:string[]=[];
+    const relay={turn_addr:"192.0.2.1",turn_port:3478,turn_user:"synthetic",turn_password:"synthetic"};
+    client.on("trying",()=>order.push("trying"));
+    client.on("turn",(_uuid,turn)=>{expect(turn).toEqual(relay);order.push("turn");});
+    client.on("answer",()=>order.push("answer"));
+    station(socket,2,100,uuid,{});
+    station(socket,2,200,uuid,{turn:relay});
+    expect(order).toEqual(["trying","turn","answer"]);
+  });
+
   it("answers a station INFO 200 and reads the PM sdp and one candidate per type", async () => {
     const { uuid } = client.call(6);
     const socket = sent[0]!.socket;

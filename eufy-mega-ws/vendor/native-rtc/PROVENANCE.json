@@ -25,7 +25,10 @@
   "adaptation": "Isolated, bounded, read-only control worker. Web RTC remains fallback; no whole SDK/account migration.",
   "local_modifications": [
     "data-channel.ts: bounded compressed reply reassembly and credential-free counters",
-    "ice.ts: accept application data only from the selected authenticated peer; safe pre-bind cleanup"
+    "ice.ts: accept application data only from the selected authenticated peer; safe pre-bind cleanup",
+    "signal-client.ts: preserve final-answer TURN offer before PRIV1 ICE starts",
+    "data-channel.ts: consume final-answer relay offer",
+    "ice.ts: bounded credential-free candidate, STUN and relay counters"
   ],
   "local_files": [
     "src/transport/rtc/zstd-frame.ts (bounded RFC 8878 frame boundary parser)"

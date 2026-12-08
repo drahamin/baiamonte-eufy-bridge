@@ -30,6 +30,22 @@ const diagnosticKinds = new Set([
   "zstd_frame",
   "ice_peer_rejected",
   "compressed_rejected",
+  "candidate_rejected",
+  "remote_candidate",
+  "ice_datagram",
+  "ice_auth_rejected",
+  "ice_request",
+  "ice_response",
+  "turn_dns_failed",
+  "turn_failed",
+  "turn_allocated",
+  "local_host",
+  "local_srflx",
+  "local_relay",
+  "trying",
+  "turn_offered",
+  "candidate_signalled",
+
 ]);
 function report() {
   output({ event: "diagnostics", phase, counts });
@@ -137,6 +153,12 @@ async function initialize(c) {
       fs.renameSync(temp, cacheFile);
     } catch {}
   });
+  signal.on("trying", (_uuid, turn) => {
+    counts.trying = (counts.trying || 0) + 1;
+    if (turn && typeof turn === "object") counts.turn_offered = 1;
+  });
+  signal.on("turn", () => { counts.turn_offered = 1; });
+  signal.on("fileCandidate", () => { counts.candidate_signalled = (counts.candidate_signalled || 0) + 1; });
   signal.once("login", () => {
     phase = "ice";
     report();
@@ -169,6 +191,9 @@ async function initialize(c) {
       if (body.length > MAX - 16) return finish(1);
       const frame = nativeReply(head, body);
       const decoded = frame && decodePortalFrame(frame);
+      if (decoded && cmd === 1306) {
+        counts.table_forwarded = (counts.table_forwarded || 0) + 1;
+      }
       if (decoded)
         output({ event: "frame", link: 1, data: decoded.toString("base64") });
     });

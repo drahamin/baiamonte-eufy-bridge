@@ -197,6 +197,8 @@ export interface RtcSignalEvents {
   token: [token: RtcToken];
   /** The station's first 100 (or a 200 without one): its `turn` object. */
   trying: [uuid: string, turn: unknown];
+  /** A relay offer can arrive on the final 200 after a relay-free 100. */
+  turn: [uuid: string, turn: unknown];
   /** The station's 200, once per session. */
   answer: [uuid: string, answer: { ftv?: number; transportCaps?: number }];
   busy: [uuid: string];
@@ -679,6 +681,7 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
       return;
     }
     const a = this.attach(header, body);
+    if (a.turn && typeof a.turn === "object") this.emit("turn", uuid, a.turn);
     if (!c.trying) {
       c.trying = true;
       this.emit("trying", uuid, a.turn);

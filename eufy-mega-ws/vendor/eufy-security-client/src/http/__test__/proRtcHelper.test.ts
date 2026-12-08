@@ -73,4 +73,23 @@ describe("bounded Pro worker lifetime", () => {
     await expect(result).rejects.toThrow("stdin closed");
     expect(jest.getTimerCount()).toBe(0);
   });
+  it("retains only known numeric RTC diagnostics from worker failures", async () => {
+    const p = child();
+    const result = runProRtcHelper("python", "helper", {});
+    const failure = expect(result).rejects.toThrow('"remote_candidate":2');
+    p.stderr.emit("data", Buffer.from('[pro-events] Native RTC diagnostics: {"phase":"ice","counts":{"remote_candidate":2,"turn_allocated":1,"secret":"PRIVATE"}}\nsecret PRIVATE'));
+    p.emit("close", 1);
+    await failure;
+    await expect(result).rejects.not.toThrow("PRIVATE");
+  });
+  it("does not surface arbitrary stderr or forged diagnostic keys", async () => {
+    const p = child();
+    const result = runProRtcHelper("python", "helper", {});
+    const failure = expect(result).rejects.toThrow("exited 1");
+    p.stderr.emit("data", Buffer.from('PRIVATE Native RTC diagnostics: {"phase":"PRIVATE","counts":{"secret":123}}\n'));
+    p.emit("close", 1);
+    await failure;
+    await expect(result).rejects.not.toThrow("PRIVATE");
+  });
+
 });

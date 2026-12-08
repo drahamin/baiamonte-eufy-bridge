@@ -121,7 +121,8 @@ export class IceAgent extends EventEmitter<IceEvents> {
   /** A station candidate line (`candidate:` or `a=candidate:`): component 1, UDP, IPv4. */
   addRemoteCandidate(line: string): void {
     const m = /candidate:\S+ 1 udp \d+ ([\d.]+) (\d+) typ /i.exec(line);
-    if (!m) return;
+    if (!m) { this.emit("diagnostic", "candidate_rejected"); return; }
+    this.emit("diagnostic", "remote_candidate");
     const remote = { address: m[1]!, port: Number(m[2]) };
     this.pairs.push({ remote, relay: false });
     if (this.relay) this.relayPair(remote);
@@ -171,6 +172,7 @@ export class IceAgent extends EventEmitter<IceEvents> {
     const m = decodeStun(msg);
     const done = m && this.pending.get(m.id.toString("hex"));
     if (done) return done(m);
+    this.emit("diagnostic", "ice_datagram");
     if (this.turn && from.address === this.turnIp && from.port === this.turn.port) {
       if (m?.type !== Stun.DATA) return;
       const peer = readXorAddress(m.attrs.get(Attr.PEER));
@@ -189,7 +191,8 @@ export class IceAgent extends EventEmitter<IceEvents> {
     }
     if (m.type === Stun.BINDING) {
       const user = m.attrs.get(Attr.USERNAME)?.toString() ?? "";
-      if (!user.startsWith(`${this.ufrag}:`) || !stunIntegrity(m, Buffer.from(this.pwd))) return;
+      if (!user.startsWith(`${this.ufrag}:`) || !stunIntegrity(m, Buffer.from(this.pwd))) { this.emit("diagnostic", "ice_auth_rejected"); return; }
+      this.emit("diagnostic", "ice_request");
       const ok = encodeStun(
         Stun.BINDING_OK,
         m.id,
@@ -205,7 +208,8 @@ export class IceAgent extends EventEmitter<IceEvents> {
       const key = m.id.toString("hex");
       const pair = this.checks.get(key);
       if (!pair || pair.relay !== via.relay || !same(pair.remote, via.remote)) return;
-      if (!stunIntegrity(m, Buffer.from(this.remote.pwd))) return;
+      if (!stunIntegrity(m, Buffer.from(this.remote.pwd))) { this.emit("diagnostic", "ice_auth_rejected"); return; }
+      this.emit("diagnostic", "ice_response");
       this.checks.delete(key);
       if (this.selected) return;
       this.selected = pair;
@@ -231,10 +235,11 @@ export class IceAgent extends EventEmitter<IceEvents> {
       (r) => r.address,
       () => "",
     );
-    if (!this.turnIp) return;
+    if (!this.turnIp) { this.emit("diagnostic", "turn_dns_failed"); return; }
     const r = await this.turnRequest(Stun.ALLOCATE, [[Attr.TRANSPORT, Buffer.from([17, 0, 0, 0])]]);
     const relay = r && readXorAddress(r.attrs.get(Attr.RELAYED));
-    if (!r || !relay || this.closed) return;
+    if (!r || !relay || this.closed) { this.emit("diagnostic", "turn_failed"); return; }
+    this.emit("diagnostic", "turn_allocated");
     this.relay = relay;
     const lifetime = r.attrs.get(Attr.LIFETIME)?.readUInt32BE() ?? 600;
     const mapped = readXorAddress(r.attrs.get(Attr.MAPPED));
@@ -281,6 +286,7 @@ export class IceAgent extends EventEmitter<IceEvents> {
   }
 
   private offer(type: "host" | "srflx" | "relay", a: Address, raddr?: Address): void {
+    this.emit("diagnostic", `local_${type}`);
     if (!this.juice) return void this.emit("candidate", candidate(type as "host" | "relay", a, raddr));
     const key = `${a.address}:${a.port}`;
     if (this.offered.has(key)) return;

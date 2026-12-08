@@ -1,3 +1,9 @@
+## 1.6.96
+
+- Preserve a native PRIV1 relay offer arriving in the final call answer after a relay-free initial response.
+- Report bounded ICE candidate/relay and table-correlation counters without private payloads. Worker errors retain only validated diagnostic enums and numeric counters.
+- Companion 9.6.67 reports unsuccessful AIC reads as unavailable, preserving the last successful face roster instead of replacing it with an empty result.
+
 ## 1.6.95
 
 - Preserve separate AVC/HEVC decoder configuration before the first keyframe, including T8423 streams whose keyframe flag is missing. Confirm real IDR NALs without changing device controls.
