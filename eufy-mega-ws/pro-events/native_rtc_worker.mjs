@@ -9,6 +9,7 @@ import {
   readOnlyQuery,
   nativeCommandBody,
   nativeReply,
+  writeWorkerMessage,
 } from "./native_rtc_protocol.mjs";
 import { RtcSignalClient } from "./native-rtc/transport/rtc/signal-client.js";
 import { priv1, kcpMulti } from "./native-rtc/transport/rtc/data-channel.js";
@@ -30,6 +31,22 @@ const diagnosticKinds = new Set([
   "zstd_frame",
   "ice_peer_rejected",
   "compressed_rejected",
+  "candidate_rejected",
+  "remote_candidate",
+  "ice_datagram",
+  "ice_auth_rejected",
+  "ice_request",
+  "ice_response",
+  "turn_dns_failed",
+  "turn_failed",
+  "turn_allocated",
+  "local_host",
+  "local_srflx",
+  "local_relay",
+  "trying",
+  "turn_offered",
+  "candidate_signalled",
+
 ]);
 function report() {
   output({ event: "diagnostics", phase, counts });
@@ -43,7 +60,7 @@ let signal,
   cacheFile,
   phase = "inputs";
 const output = (m) => {
-  if (!process.stdout.write(JSON.stringify(m) + "\n")) finish(1);
+  if (!writeWorkerMessage(process.stdout, m)) finish(1);
 };
 let closing = false;
 function finish(code = 0) {
@@ -137,6 +154,12 @@ async function initialize(c) {
       fs.renameSync(temp, cacheFile);
     } catch {}
   });
+  signal.on("trying", (_uuid, turn) => {
+    counts.trying = (counts.trying || 0) + 1;
+    if (turn && typeof turn === "object") counts.turn_offered = 1;
+  });
+  signal.on("turn", () => { counts.turn_offered = 1; });
+  signal.on("fileCandidate", () => { counts.candidate_signalled = (counts.candidate_signalled || 0) + 1; });
   signal.once("login", () => {
     phase = "ice";
     report();
@@ -169,6 +192,9 @@ async function initialize(c) {
       if (body.length > MAX - 16) return finish(1);
       const frame = nativeReply(head, body);
       const decoded = frame && decodePortalFrame(frame);
+      if (decoded && cmd === 1306) {
+        counts.table_forwarded = (counts.table_forwarded || 0) + 1;
+      }
       if (decoded)
         output({ event: "frame", link: 1, data: decoded.toString("base64") });
     });

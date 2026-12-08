@@ -111,3 +111,15 @@ export function nativeReply(head, body) {
   h.writeUInt32LE(value.length, 6);
   return Buffer.concat([h, value]);
 }
+
+/** A healthy pipe may queue a large table: write(false) requests backpressure,
+ * not termination. Bound queued IPC bytes independently of that signal. */
+export function writeWorkerMessage(stream, message, maxBytes = 24 * 1024 * 1024) {
+  try {
+    const line = JSON.stringify(message) + "\n";
+    if (stream.destroyed || stream.writableEnded ||
+        Buffer.byteLength(line) + (stream.writableLength || 0) > maxBytes) return false;
+    stream.write(line);
+    return true;
+  } catch { return false; }
+}

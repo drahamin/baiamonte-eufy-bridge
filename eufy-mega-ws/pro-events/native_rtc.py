@@ -34,7 +34,7 @@ class NativeOracle:
                 m=json.loads(line)
                 if m.get("event")=="diagnostics":
                     phase=m.get("phase")
-                    allowed={"datagram","kcp_input","kcp_rejected","link_message","link_rejected","bare_wrtc","wrapped_wrtc","frame","ack","notify","auth_rejected","frame_magic_rejected","zstd_frame","ice_peer_rejected","compressed_rejected","call_answered","ice_connected","ack_success","query_ack_rejected","roster_ack_rejected","image_ack_rejected","table_reply","image_reply","wrapped_notify","other_notify"}
+                    allowed={"datagram","kcp_input","kcp_rejected","link_message","link_rejected","bare_wrtc","wrapped_wrtc","frame","ack","notify","auth_rejected","frame_magic_rejected","zstd_frame","ice_peer_rejected","compressed_rejected","call_answered","ice_connected","ack_success","query_ack_rejected","roster_ack_rejected","image_ack_rejected","table_reply","image_reply","wrapped_notify","other_notify","candidate_rejected","remote_candidate","ice_datagram","ice_auth_rejected","ice_request","ice_response","turn_dns_failed","turn_failed","turn_allocated","local_host","local_srflx","local_relay","trying","turn_offered","candidate_signalled","table_forwarded"}
                     self.diagnostics={"phase":phase if phase in {"inputs","login","ice","connected"} else "unknown", "counts":{k:v for k,v in (m.get("counts") or {}).items() if k in allowed and type(v) is int and 0<=v<=1000000}}
                 elif m.get("event")=="ready": self.ready.set()
                 elif m.get("event")=="failure":
@@ -70,6 +70,8 @@ async def run_native(config, helper):
     oracle=NativeOracle(config)
     collector=(helper.ImageCollector(config,oracle) if config.get("mode")=="image" else helper.EventCollector(config,oracle))
     tasks=[]
+    local_counts={}
+    def count(name): local_counts[name]=min(1000000,local_counts.get(name,0)+1)
     try:
         await oracle.start()
         helper.log("Native RTC control connected")
@@ -82,6 +84,7 @@ async def run_native(config, helper):
             while not collector.done.is_set():
                 _,frame=await oracle.frames.get()
                 if len(frame)<16 or frame[:4]!=b"XZYH": continue
+                count("frames_consumed")
                 cmd=struct.unpack_from("<H",frame,4)[0]
                 payload=frame[16:]
                 if cmd==1350 and len(payload)>=4 and struct.unpack_from("<i",payload)[0]<0:
@@ -90,7 +93,12 @@ async def run_native(config, helper):
                 elif cmd==1306:
                     try:
                         value=json.loads(payload.split(b"\0",1)[0])
-                        if isinstance(value,dict): collector.add_response(value)
+                        if isinstance(value,dict):
+                            count("table_json")
+                            transaction=str(value.get("transaction", ""))
+                            count("transaction_matched" if transaction and transaction in {collector.pending_transaction,collector.roster_transaction} else "transaction_missing" if not transaction else "transaction_unmatched")
+                            if value.get("cmd") in {10000,10011,10066}: count("reply_"+str(value["cmd"]))
+                            collector.add_response(value)
                     except (ValueError,TypeError):
                         collector.error=RuntimeError("Native RTC evidence invalid")
                         collector.done.set()
@@ -111,4 +119,5 @@ async def run_native(config, helper):
             if handle: handle.cancel()
         for handle in collector.thumbnail_timeouts.values(): handle.cancel()
         await oracle.close()
+        oracle.diagnostics["counts"].update(local_counts)
         helper.log("Native RTC diagnostics: "+json.dumps(oracle.diagnostics, separators=(",",":")))

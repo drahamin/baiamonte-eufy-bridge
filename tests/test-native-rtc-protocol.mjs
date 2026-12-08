@@ -18,3 +18,20 @@ test("native replies unwrap bounded compressed JSON or complete portal frames",(
 });
 
 test("native calls never invent a trusted app identity",()=>{assert.throws(()=>nativeInputs(c,"account"));assert.throws(()=>nativeInputs(c,"account",""));assert.equal(nativeInputs(c,"account","existing-cloud-app").appId,"existing-cloud-app");});
+
+import { Writable } from "node:stream";
+import { writeWorkerMessage } from "../eufy-mega-ws/pro-events/native_rtc_protocol.mjs";
+test("large native table output survives normal pipe backpressure", async () => {
+  const chunks=[];
+  const stream=new Writable({highWaterMark:1,write(chunk,_encoding,done){chunks.push(Buffer.from(chunk));setTimeout(done,5);}});
+  const data="x".repeat(128*1024);
+  assert.equal(writeWorkerMessage(stream,{event:"frame",data}),true);
+  await new Promise(resolve=>stream.end(resolve));
+  assert.equal(JSON.parse(Buffer.concat(chunks).toString()).data,data);
+});
+test("native IPC output still rejects a full or closed pipe",()=>{
+  let writes=0;
+  assert.equal(writeWorkerMessage({writableLength:100,write(){writes++;}},{data:"x"},100),false);
+  assert.equal(writeWorkerMessage({destroyed:true,write(){writes++;}},{data:"x"}),false);
+  assert.equal(writes,0);
+});

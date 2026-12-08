@@ -411,6 +411,9 @@ export function priv1(
   const onTrying = (uuid: string, turn: unknown) => {
     if (mine(uuid)) agent.turn = turnServer(turn, 3478);
   };
+  const onTurn = (uuid: string, turn: unknown) => {
+    if (mine(uuid)) agent.turn = turnServer(turn, 3478) ?? agent.turn;
+  };
   const onAnswer = (uuid: string) => {
     if (!mine(uuid)) return;
     opts.answered?.();
@@ -428,6 +431,7 @@ export function priv1(
   const onHangup = (uuid: string) => mine(uuid) && channel.close();
   signal
     .on("trying", onTrying)
+    .on("turn", onTurn)
     .on("answer", onAnswer)
     .on("fileCandidate", onCandidate)
     .on("fileCandidateAck", onAck)
@@ -462,6 +466,7 @@ export function priv1(
     timers.forEach(clearTimeout);
     signal
       .off("trying", onTrying)
+      .off("turn", onTurn)
       .off("answer", onAnswer)
       .off("fileCandidate", onCandidate)
       .off("fileCandidateAck", onAck)
