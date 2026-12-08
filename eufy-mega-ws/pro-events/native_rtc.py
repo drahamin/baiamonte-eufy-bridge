@@ -15,13 +15,14 @@ class NativeOracle:
         self.failure = asyncio.Event()
         self.failure_phase = "connection"
         self.tasks = []
+        self.diagnostics = {"phase":"inputs", "counts":{}}
     async def start(self):
         self.process = await asyncio.create_subprocess_exec(os.environ.get("NODE", "node"), str(Path(__file__).with_name("native_rtc_worker.mjs")), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=24*1024*1024)
         self.tasks.append(asyncio.create_task(self.read()))
         self.write({"operation":"initialize", "config":self.config})
         waiting = [asyncio.create_task(self.ready.wait()), asyncio.create_task(self.failure.wait())]
         try:
-            await asyncio.wait(waiting, timeout=12, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait(waiting, timeout=30 if os.environ.get("BAIAMONTE_PRO_RTC_TRANSPORT")=="native" else 10, return_when=asyncio.FIRST_COMPLETED)
             if not self.ready.is_set() or self.failure.is_set():
                 raise RuntimeError(f"Native RTC control connection unavailable ({self.failure_phase})")
         finally:
@@ -31,7 +32,11 @@ class NativeOracle:
         try:
             async for line in self.process.stdout:
                 m=json.loads(line)
-                if m.get("event")=="ready": self.ready.set()
+                if m.get("event")=="diagnostics":
+                    phase=m.get("phase")
+                    allowed={"datagram","kcp_input","kcp_rejected","link_message","link_rejected","bare_wrtc","wrapped_wrtc","frame","ack","notify","auth_rejected","frame_magic_rejected","zstd_frame","ice_peer_rejected","compressed_rejected","call_answered","ice_connected","ack_success","query_ack_rejected","roster_ack_rejected","image_ack_rejected","table_reply","image_reply","wrapped_notify","other_notify"}
+                    self.diagnostics={"phase":phase if phase in {"inputs","login","ice","connected"} else "unknown", "counts":{k:v for k,v in (m.get("counts") or {}).items() if k in allowed and type(v) is int and 0<=v<=1000000}}
+                elif m.get("event")=="ready": self.ready.set()
                 elif m.get("event")=="failure":
                     phase=m.get("phase")
                     self.failure_phase=phase if phase in {"inputs","login","ice","closed","command"} else "connection"
@@ -93,7 +98,9 @@ async def run_native(config, helper):
         tasks.append(asyncio.create_task(consume()))
         done=asyncio.create_task(collector.done.wait()); failure=asyncio.create_task(oracle.failure.wait()); tasks.extend([done,failure])
         await asyncio.wait([done,failure],timeout=32,return_when=asyncio.FIRST_COMPLETED)
-        if collector.error: raise collector.error
+        if collector.error:
+            helper.log("Native RTC query outcome: "+("rejected" if str(collector.error)=="Native RTC query rejected" else "invalid_json"))
+            raise collector.error
         if not collector.done.is_set(): raise RuntimeError("Native RTC evidence unavailable")
         return {"data":collector.result(),"liveStreamsStarted":0,"transport":"native", "thumbnailResponses":collector.thumbnail_responses,"thumbnailMatches":collector.thumbnail_matches,"thumbnailDecoded":collector.thumbnail_decoded,"thumbnailImages":collector.thumbnail_images,"databaseReadMode":collector.event_read_mode,"combinedAiStatus":collector.combined_ai_status,"eventPersonStatus":collector.ai_table_status,"eventPersonRows":collector.ai_table_rows}
     finally:
@@ -104,3 +111,4 @@ async def run_native(config, helper):
             if handle: handle.cancel()
         for handle in collector.thumbnail_timeouts.values(): handle.cancel()
         await oracle.close()
+        helper.log("Native RTC diagnostics: "+json.dumps(oracle.diagnostics, separators=(",",":")))

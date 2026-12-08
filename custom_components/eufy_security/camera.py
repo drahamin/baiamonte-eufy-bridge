@@ -488,7 +488,7 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
                 if not is_valid_snapshot(frame):
                     codec = getattr(raw_capture, "codec", None) or "unknown"
                     count = getattr(raw_capture, "_input_bytes", 0)
-                    self.product.stream_debug = f"error - no decodable snapshot (codec={codec}, input_bytes={count})"
+                    self.product.stream_debug = f"error - no decodable snapshot (codec={codec}, input_bytes={count}, packets={getattr(raw_capture, '_packets_seen', 0)}, decode_errors={getattr(raw_capture, '_decode_errors', 0)})"
                     return False
                 captured_at = datetime.now(timezone.utc)
             except (

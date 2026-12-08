@@ -4,10 +4,36 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { isIP } from "node:net";
-import { nativeInputs, readOnlyQuery, nativeCommandBody } from "./native_rtc_protocol.mjs";
+import {
+  nativeInputs,
+  readOnlyQuery,
+  nativeCommandBody,
+  nativeReply,
+} from "./native_rtc_protocol.mjs";
 import { RtcSignalClient } from "./native-rtc/transport/rtc/signal-client.js";
 import { priv1, kcpMulti } from "./native-rtc/transport/rtc/data-channel.js";
 import { decodePortalFrame } from "./portal_frame.cjs";
+const counts = {};
+const diagnosticKinds = new Set([
+  "datagram",
+  "kcp_input",
+  "kcp_rejected",
+  "link_message",
+  "link_rejected",
+  "bare_wrtc",
+  "wrapped_wrtc",
+  "frame",
+  "ack",
+  "notify",
+  "auth_rejected",
+  "frame_magic_rejected",
+  "zstd_frame",
+  "ice_peer_rejected",
+  "compressed_rejected",
+]);
+function report() {
+  output({ event: "diagnostics", phase, counts });
+}
 const MAX = 16 * 1024 * 1024;
 let signal,
   channel,
@@ -23,6 +49,8 @@ let closing = false;
 function finish(code = 0) {
   if (closing) return;
   closing = true;
+  clearInterval(diagnosticTimer);
+  report();
   process.exitCode = code;
   try {
     channel?.close();
@@ -43,12 +71,21 @@ process.on("unhandledRejection", () => {
   output({ event: "failure", phase });
   finish(1);
 });
+const diagnosticTimer = setInterval(report, 1000);
+diagnosticTimer.unref();
 const watchdog = setTimeout(() => finish(1), 52000);
 watchdog.unref();
 function cacheScope(c, host, domain, user) {
   return createHash("sha256")
     .update(
-      JSON.stringify([c.stationSn, user, c.nativeRtc.p2p_did, host, domain]),
+      JSON.stringify([
+        c.stationSn,
+        user,
+        c.nativeRtc.p2p_did,
+        host,
+        domain,
+        c.nativeAppId,
+      ]),
     )
     .digest("hex");
 }
@@ -58,8 +95,12 @@ async function initialize(c) {
   initialized = true;
   // Existing authenticated account only. No new login, push registration, or face matching.
   const state = JSON.parse(fs.readFileSync(c.persistentPath, "utf8"));
-  const user = state.megaApi?.user_id || state.httpApi?.user_id;
-  const opts = nativeInputs(c, user);
+  const auth = state.megaApi?.user_id ? state.megaApi : state.httpApi;
+  const user = auth?.user_id;
+  const opts = nativeInputs(c, user, auth?.openudid);
+  // Reuse the same authenticated app identity as the cloud SDK. No new device
+  // registration or login is performed by the RTC worker.
+  c = { ...c, nativeAppId: opts.appId };
   const scope = cacheScope(c, opts.host, opts.domain, user);
   const dir = path.join(path.dirname(c.persistentPath), "native-rtc-cache");
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -70,7 +111,7 @@ async function initialize(c) {
     const t = v.token,
       now = Date.now() / 1000;
     if (
-      v.schema === 1 &&
+      v.schema === 2 &&
       v.scope === scope &&
       t &&
       typeof t.aes === "string" &&
@@ -86,10 +127,11 @@ async function initialize(c) {
   } catch {}
   signal = new RtcSignalClient(opts);
   phase = "login";
+  report();
   signal.on("token", (token) => {
     try {
       const temp = cacheFile + `.${process.pid}.tmp`;
-      fs.writeFileSync(temp, JSON.stringify({ schema: 1, scope, token }), {
+      fs.writeFileSync(temp, JSON.stringify({ schema: 2, scope, token }), {
         mode: 0o600,
       });
       fs.renameSync(temp, cacheFile);
@@ -97,6 +139,7 @@ async function initialize(c) {
   });
   signal.once("login", () => {
     phase = "ice";
+    report();
     const version =
       Number(String(c.nativeRtc.main_sw_version || "").replace(/\./g, "")) || 0;
     channel = priv1(signal, {
@@ -104,13 +147,28 @@ async function initialize(c) {
       version,
       flag: kcpMulti(c.stationSn, c.nativeRtc.webrtc_sdk_version) ? 3 : 0,
       counter: { word: 0x01020304 },
+      answered: () => {
+        counts.call_answered = 1;
+        report();
+      },
+    });
+    channel.on("diagnostic", (kind) => {
+      if (diagnosticKinds.has(kind))
+        counts[kind] = Math.min(1000000, (counts[kind] || 0) + 1);
     });
     channel.on("notify", (cmd, body, head) => {
+      const tag =
+        cmd === 1306
+          ? "table_reply"
+          : cmd === 1308
+            ? "image_reply"
+            : cmd === 1351
+              ? "wrapped_notify"
+              : "other_notify";
+      counts[tag] = (counts[tag] || 0) + 1;
       if (body.length > MAX - 16) return finish(1);
-      const header = Buffer.from(head);
-      header.writeUInt32LE(body.length, 6);
-      const frame = Buffer.concat([header, body]);
-      const decoded = decodePortalFrame(frame);
+      const frame = nativeReply(head, body);
+      const decoded = frame && decodePortalFrame(frame);
       if (decoded)
         output({ event: "frame", link: 1, data: decoded.toString("base64") });
     });
@@ -124,8 +182,10 @@ async function initialize(c) {
       if (closing) return clearInterval(poll);
       if (channel.connected) {
         clearInterval(poll);
+        counts.ice_connected = 1;
         ready = true;
         phase = "connected";
+        report();
         output({ event: "ready" });
       }
     }, 20);
@@ -153,6 +213,20 @@ function command(m) {
     .command(cmd, nativeCommandBody(cmd, body, frame[12]), frame[12], frame[14])
     .then((reply) => {
       if (closing) return;
+      if (reply.length >= 4) {
+        const result = reply.readInt32LE(0);
+        if (result < 0) {
+          let name = "query_ack_rejected";
+          try {
+            const q = JSON.parse(body.toString());
+            if (q.payload?.table === "person_basic_info")
+              name = "roster_ack_rejected";
+            else if (q.cmd === 1308) name = "image_ack_rejected";
+          } catch {}
+          counts[name] = (counts[name] || 0) + 1;
+        } else if (result === 0)
+          counts.ack_success = (counts.ack_success || 0) + 1;
+      }
       const h = Buffer.from(frame.subarray(0, 16));
       h.writeUInt32LE(reply.length, 6);
       output({

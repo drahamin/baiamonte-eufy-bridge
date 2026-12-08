@@ -99,6 +99,7 @@ describe("IceAgent TURN", () => {
     agent.on("candidate", (c) => candidates.push(c));
     await agent.start("peer", "p".repeat(22));
     expect(candidates.at(-1)).toMatch(/ 192\.0\.2\.50 49152 typ relay raddr 192\.0\.2\.60 rport 40000$/);
+    (agent as unknown as {selected:unknown}).selected={remote:{address:"192.0.2.70",port:5000},relay:true};
     const data = once(agent, "data");
     agent.addRemoteCandidate("candidate:1 1 udp 2122260223 192.0.2.70 5000 typ host");
     expect((await data)[0]).toEqual(Buffer.from([0x80, 0x61, 0, 1]));
@@ -298,4 +299,15 @@ describe("priv1", () => {
     await vi.waitFor(() => expect([...roles].sort()).toEqual(["check", "nominate"]));
     expect(infos().filter((i) => "file_candidate" in i)).toHaveLength(acked - 1);
   });
+});
+
+it("rejects application packets from an unselected ICE endpoint",()=>{
+ const agent=new IceAgent("self","s".repeat(22));
+ const data=vi.fn(),rejected=vi.fn();agent.on("data",data).on("diagnostic",rejected);
+ const inside=agent as unknown as {selected:unknown;onPeer:(b:Buffer,p:unknown)=>void};
+ const pair={remote:{address:"192.0.2.7",port:5000},relay:false};
+ inside.onPeer(Buffer.from("not-stun"),pair);expect(data).not.toHaveBeenCalled();
+ inside.selected=pair;inside.onPeer(Buffer.from("not-stun"),{remote:{address:"192.0.2.8",port:5000},relay:false});expect(data).not.toHaveBeenCalled();
+ inside.onPeer(Buffer.from("valid-peer"),pair);expect(data).toHaveBeenCalledOnce();expect(rejected).toHaveBeenCalledTimes(2);
+ agent.close();
 });

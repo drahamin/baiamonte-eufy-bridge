@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv } from "node:crypto";
-import { crc32 } from "node:zlib";
+import { crc32, zstdCompressSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RtcDataChannel, cmdGcm, kcpMulti, readLinkMessage, wrtcLink } from "../data-channel.js";
 import { mediaGcm } from "../pm-live.js";
@@ -238,4 +238,28 @@ it("Baiamonte bounds a peer's declared reassembly length",()=>{
  const header=Buffer.alloc(16);header.write("XZYH");header.writeUInt32LE(32*1024*1024,6);
  (c as unknown as {onMessage:(m:Buffer)=>void}).onMessage(stationMessage(3,header,true));
  expect(closed).toHaveBeenCalledOnce();
+});
+
+it("reassembles a Pro's compressed complete notify frame without losing its table",()=>{
+ const c=new RtcDataChannel(()=>undefined,{multi:true,key:KEY,gcm:false});open.push(c);
+ const got=vi.fn();c.on("notify",got);
+ const payload=Buffer.from('{"cmd":10000,"data":[]}');
+ const zipped=zstdCompressSync(frame(1306,payload));
+ (c as unknown as {onMessage:(m:Buffer)=>void}).onMessage(stationMessage(3,zipped,true));
+ expect(got).toHaveBeenCalledOnce();expect(got.mock.calls[0][0]).toBe(1306);expect(got.mock.calls[0][1]).toEqual(payload);
+});
+it("waits for a fragmented compressed notify within the same reassembly budget",()=>{
+ const c=new RtcDataChannel(()=>undefined,{multi:true,key:KEY,gcm:false});open.push(c);
+ const got=vi.fn();c.on("notify",got);
+ const payload=Buffer.from('{"cmd":10000,"data":[]}');const z=zstdCompressSync(frame(1306,payload));
+ const channel=c as unknown as {onMessage:(m:Buffer)=>void};
+ channel.onMessage(stationMessage(3,z.subarray(0,8),true));expect(got).not.toHaveBeenCalled();
+ channel.onMessage(stationMessage(3,z.subarray(8),true));expect(got).toHaveBeenCalledOnce();
+});
+
+it("rejects truncated or undersized Wrtc headers even when their CRC is valid",()=>{
+ for(const [hdr,size] of [[19,3],[24,999]]){
+  const m=stationMessage(3,Buffer.from("abc"),true);m.writeUInt16LE(hdr,22);m.writeUInt32LE(size,24);m.writeUInt32LE(crc32(m.subarray(20)),12);
+  expect(readLinkMessage(m,true)).toBeUndefined();
+ }
 });
