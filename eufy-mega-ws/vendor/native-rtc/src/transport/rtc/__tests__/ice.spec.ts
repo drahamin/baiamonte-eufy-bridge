@@ -343,3 +343,13 @@ it.each([false,true])("only an authenticated matching 487 can reverse the ICE ro
  inside.onPeer(response,pair);
  expect(inside.controlling).toBe(!valid);expect(sent).toHaveBeenCalledTimes(valid?1:0);expect(agent.connected).toBe(false);
 });
+
+
+it("keeps candidate discovery alive if the OS refuses the native receive buffer",async()=>{
+ vi.spyOn(Socket.prototype,"setRecvBufferSize").mockImplementation(()=>{throw new Error("denied");});
+ const agent=new IceAgent("self","s".repeat(22),true);closers.push(()=>agent.close());
+ const diagnostic=vi.fn(),candidate=vi.fn();agent.on("diagnostic",diagnostic).on("candidate",candidate);
+ await expect(agent.start("peer","p".repeat(22))).resolves.toBeUndefined();
+ expect(Socket.prototype.setRecvBufferSize).toHaveBeenCalledWith(4*1024*1024);
+ expect(diagnostic).toHaveBeenCalledWith("ice_buffer_short");expect(candidate).toHaveBeenCalled();
+});

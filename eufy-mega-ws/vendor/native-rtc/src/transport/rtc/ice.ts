@@ -104,6 +104,12 @@ export class IceAgent extends EventEmitter<IceEvents> {
     this.remote = { ufrag: remoteUfrag, pwd: remotePwd };
     await new Promise<void>((resolve) => this.socket.bind(0, resolve));
     if (this.closed) { try { this.socket.close(); } catch {} return; }
+    // Large Pro tables arrive in UDP bursts. Request the same bounded receive
+    // budget as the upstream P2P session; a refused/clamped request is nonfatal.
+    try {
+      this.socket.setRecvBufferSize(4 * 1024 * 1024);
+      this.emit("diagnostic", this.socket.getRecvBufferSize() >= 4 * 1024 * 1024 ? "ice_buffer_ready" : "ice_buffer_short");
+    } catch { this.emit("diagnostic", "ice_buffer_short"); }
     const { port } = this.socket.address();
     for (const i of Object.values(networkInterfaces()).flat())
       if (i?.family === "IPv4" && !i.internal) this.offer("host", { address: i.address, port });

@@ -52,6 +52,8 @@ const diagnosticKinds = new Set([
   "ice_response_mismatch",
   "peer_controlling",
   "peer_controlled",
+  "ice_buffer_ready",
+  "ice_buffer_short",
 
 
 ]);
