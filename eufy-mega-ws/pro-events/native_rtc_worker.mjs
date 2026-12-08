@@ -9,6 +9,7 @@ import {
   readOnlyQuery,
   nativeCommandBody,
   nativeReply,
+  writeWorkerMessage,
 } from "./native_rtc_protocol.mjs";
 import { RtcSignalClient } from "./native-rtc/transport/rtc/signal-client.js";
 import { priv1, kcpMulti } from "./native-rtc/transport/rtc/data-channel.js";
@@ -59,7 +60,7 @@ let signal,
   cacheFile,
   phase = "inputs";
 const output = (m) => {
-  if (!process.stdout.write(JSON.stringify(m) + "\n")) finish(1);
+  if (!writeWorkerMessage(process.stdout, m)) finish(1);
 };
 let closing = false;
 function finish(code = 0) {

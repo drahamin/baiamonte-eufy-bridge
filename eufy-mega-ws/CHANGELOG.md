@@ -1,5 +1,7 @@
 ## 1.6.96
 
+- Keep large native table replies alive through normal stdout backpressure, with a separate 24 MiB queued-output cap.
+
 - Preserve a native PRIV1 relay offer arriving in the final call answer after a relay-free initial response.
 - Report bounded ICE candidate/relay and table-correlation counters without private payloads. Worker errors retain only validated diagnostic enums and numeric counters.
 - Companion 9.6.67 reports unsuccessful AIC reads as unavailable, preserving the last successful face roster instead of replacing it with an empty result.
