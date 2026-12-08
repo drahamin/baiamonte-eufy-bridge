@@ -311,3 +311,45 @@ it("rejects application packets from an unselected ICE endpoint",()=>{
  inside.onPeer(Buffer.from("valid-peer"),pair);expect(data).toHaveBeenCalledOnce();expect(rejected).toHaveBeenCalledTimes(2);
  agent.close();
 });
+
+
+it("resolves two authenticated controlling agents without weakening peer checks", async()=>{
+ const a=new IceAgent("aaaa","a".repeat(22),true), b=new IceAgent("bbbb","b".repeat(22),true);
+ closers.push(()=>a.close(),()=>b.close());
+ const stateA=a as unknown as {tie:Buffer;controlling:boolean},stateB=b as unknown as {tie:Buffer;controlling:boolean};
+ stateA.tie.fill(0x11);stateB.tie.fill(0x22);
+ a.on("candidate",c=>b.addRemoteCandidate(c));b.on("candidate",c=>a.addRemoteCandidate(c));
+ await Promise.all([a.start("bbbb","b".repeat(22)),b.start("aaaa","a".repeat(22))]);
+ await vi.waitFor(()=>{expect(a.connected).toBe(true);expect(b.connected).toBe(true);});
+ expect(stateA.controlling).toBe(false);expect(stateB.controlling).toBe(true);
+});
+
+it("does not switch ICE roles for a forged conflict request",()=>{
+ const agent=new IceAgent("self","s".repeat(22),true);closers.push(()=>agent.close());
+ const inside=agent as unknown as {controlling:boolean;onPeer:(b:Buffer,p:unknown)=>void};
+ const request=encodeStun(Stun.BINDING,Buffer.alloc(12),[[Attr.USERNAME,Buffer.from("self:peer")],[Attr.CONTROLLING,Buffer.alloc(8,255)]],Buffer.from("wrong-password"),true);
+ inside.onPeer(request,{remote:{address:"192.0.2.7",port:5000},relay:false});
+ expect(inside.controlling).toBe(true);expect(agent.connected).toBe(false);
+});
+
+
+it.each([false,true])("only an authenticated matching 487 can reverse the ICE role (valid=%s)",valid=>{
+ const agent=new IceAgent("self","s".repeat(22),true);closers.push(()=>agent.close());
+ const inside=agent as unknown as {controlling:boolean;remote:unknown;checks:Map<string,unknown>;checkRoles:Map<string,boolean>;sendVia:(pair:unknown,b:Buffer)=>void;onPeer:(b:Buffer,p:unknown)=>void};
+ const pair={remote:{address:"127.0.0.1",port:5000},relay:false},id=Buffer.alloc(12,7);
+ inside.remote={ufrag:"peer",pwd:"p".repeat(22)};inside.checks.set(id.toString("hex"),pair);inside.checkRoles.set(id.toString("hex"),true);
+ const sent=vi.spyOn(inside,"sendVia").mockImplementation(()=>{});
+ const response=encodeStun(Stun.BINDING|Stun.CLASS,id,[[Attr.ERROR,Buffer.from([0,0,4,87])]],Buffer.from(valid?"p".repeat(22):"invalid"),true);
+ inside.onPeer(response,pair);
+ expect(inside.controlling).toBe(!valid);expect(sent).toHaveBeenCalledTimes(valid?1:0);expect(agent.connected).toBe(false);
+});
+
+
+it("keeps candidate discovery alive if the OS refuses the native receive buffer",async()=>{
+ vi.spyOn(Socket.prototype,"setRecvBufferSize").mockImplementation(()=>{throw new Error("denied");});
+ const agent=new IceAgent("self","s".repeat(22),true);closers.push(()=>agent.close());
+ const diagnostic=vi.fn(),candidate=vi.fn();agent.on("diagnostic",diagnostic).on("candidate",candidate);
+ await expect(agent.start("peer","p".repeat(22))).resolves.toBeUndefined();
+ expect(Socket.prototype.setRecvBufferSize).toHaveBeenCalledWith(4*1024*1024);
+ expect(diagnostic).toHaveBeenCalledWith("ice_buffer_short");expect(candidate).toHaveBeenCalled();
+});

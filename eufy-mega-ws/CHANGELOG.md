@@ -1,3 +1,12 @@
+## 1.6.97
+
+- Request a bounded 4 MiB native UDP receive buffer for Pro table bursts; a refused or clamped OS request remains nonfatal and observable.
+
+- Reassemble split camera video using the wire-declared frame length, retaining the existing decoded-byte cap. Add per-stream numeric T8423 framing diagnostics for missing configuration/keyframes.
+
+- Resolve native ICE role conflicts after authenticated STUN checks, including matching authenticated 487 responses. Forged, stale and unrelated replies cannot change roles or select peers.
+- Retain numeric role and response-correlation diagnostics for native Pro connections that receive checks without completing setup. No companion restart is required beyond 9.6.67.
+
 ## 1.6.96
 
 - Keep large native table replies alive through normal stdout backpressure, with a separate 24 MiB queued-output cap.

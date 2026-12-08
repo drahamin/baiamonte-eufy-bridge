@@ -522,6 +522,7 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
   private mediaEccPrivateKey?: Buffer;
   private mediaEccPublicKey?: string;
   private mediaFrameDecoder?: EufyMediaFrameDecoder;
+  private videoFramingCounts?: Record<string, number>;
   private mediaStartKeys: Map<number, { kind: "ecc" | "rsa"; answered: boolean }> = new Map();
 
   constructor(
@@ -2881,13 +2882,30 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
           }
 
           if (message.dataType === P2PDataType.VIDEO) {
+            if (this.rawStation.station_sn.startsWith("T8423")) {
+              const counts = this.videoFramingCounts ??= {};
+              const add = (name: string, value = 1): void => { counts[name] = Math.min(1000000, (counts[name] ?? 0) + value); };
+              const bootstrap = videoBootstrap(video_data, this.currentMessageState[message.dataType].p2pStreamMetadata.videoCodec);
+              add("chunks");
+              if (videoMetaData.videoDataLength === 64000) add("declared_full");
+              if (video_data.length === 64000) add("decoded_full");
+              if (video_data.length !== videoMetaData.videoDataLength) add("length_mismatch");
+              if (bootstrap.config.length) add("config_chunks");
+              if (bootstrap.keyframe) add("idr_chunks");
+              if (isKeyFrame) add("flagged_chunks");
+              if (videoBootstrap(video_data, VideoCodec.H265).config.length) add("hevc_config_chunks");
+              counts.max_declared = Math.max(counts.max_declared ?? 0, videoMetaData.videoDataLength);
+              counts.max_decoded = Math.max(counts.max_decoded ?? 0, video_data.length);
+            }
             const unit = this.videoUnits.push(
               video_data,
               videoMetaData.videoSeqNo,
               videoMetaData.videoTimestamp,
-              isKeyFrame
+              isKeyFrame,
+              videoMetaData.videoDataLength
             );
             if (unit) {
+              if (this.videoFramingCounts) this.videoFramingCounts.emitted = (this.videoFramingCounts.emitted ?? 0) + 1;
               const state = this.currentMessageState[message.dataType];
               if (!state.receivedFirstIFrame) {
                 const bootstrap = videoBootstrap(unit.data, state.p2pStreamMetadata.videoCodec);
@@ -4766,7 +4784,13 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
   }
 
   private endStream(datatype: P2PDataType, sendStopCommand = false): void {
-    if (datatype === P2PDataType.VIDEO) this.videoUnits.reset();
+    if (datatype === P2PDataType.VIDEO) {
+      this.videoUnits.reset();
+      if (this.videoFramingCounts) {
+        rootP2PLogger.info("T8423 media framing diagnostics", this.videoFramingCounts);
+        this.videoFramingCounts = undefined;
+      }
+    }
     if (this.currentMessageState[datatype].p2pStreaming) {
       if (sendStopCommand) {
         switch (datatype) {
