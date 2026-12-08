@@ -25,3 +25,16 @@ it("guards only the app-audited broken S120 writes", () => {
   expect(controlWriteSupported("T8410", "speakerVolume")).toBe(true);
   expect(controlWriteSupported("T8214", "speakerVolume")).toBe(true);
 });
+
+
+it("addresses the S380 storage read on the station channel, without format or erase commands", () => {
+  const station = Object.create(Station.prototype) as any;
+  station.rawStation = { station_sn: "SYNTHETIC", device_type: 18, member: { admin_user_id: "synthetic-account" } };
+  station.isStation = () => true;
+  station.p2pSession = { sendCommandWithStringPayload: jest.fn() };
+  station.getStorageInfoEx();
+  const request = station.p2pSession.sendCommandWithStringPayload.mock.calls[0][0];
+  expect(request.commandType).toBe(1350);
+  expect(request.channel).toBe(255);
+  expect(JSON.parse(request.value)).toEqual({ account_id: "synthetic-account", cmd: 1307, mChannel: 255, mValue3: 0, payload: { version: 0, cmd: 11001 } });
+});

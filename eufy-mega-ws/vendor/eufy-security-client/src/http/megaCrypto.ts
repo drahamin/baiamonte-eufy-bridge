@@ -1,3 +1,4 @@
+import { gunzipSync } from "node:zlib";
 import { createCipheriv, createDecipheriv, createECDH, createHmac, randomBytes, ECDH } from "crypto";
 
 /**
@@ -145,5 +146,9 @@ export const megaEncryptBody = (plaintext: string, aesKey: Buffer): string => {
 export const megaDecryptBody = (b64: string, aesKey: Buffer): string => {
   const blob = Buffer.from(b64, "base64");
   const decipher = createDecipheriv("aes-128-cbc", aesKey, blob.subarray(0, 16));
-  return Buffer.concat([decipher.update(blob.subarray(16)), decipher.final()]).toString("utf8");
+  const plain = Buffer.concat([decipher.update(blob.subarray(16)), decipher.final()]);
+  // NetworkDecryptResponseUtil inflates algorithm_ecdh_gzip after decryption.
+  if (plain.length > 8 * 1024 * 1024) throw new Error("Mega reply exceeds size limit");
+  return (plain.length >= 18 && plain[0] === 0x1f && plain[1] === 0x8b
+    ? gunzipSync(plain, { maxOutputLength: 8 * 1024 * 1024 }) : plain).toString("utf8");
 };

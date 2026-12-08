@@ -1654,7 +1654,8 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         for station in self.stations.values():
             if station_serial and station.serial_no != station_serial:
                 continue
-            if station.model not in {"T8030", "T9000"}:
+            # 1307 is verified for S380 only; Pro uses its separate RTC protocol.
+            if station.model != "T8030":
                 continue
             await self._api.get_storage_info(station.serial_no)
             refreshed.append(station.model)

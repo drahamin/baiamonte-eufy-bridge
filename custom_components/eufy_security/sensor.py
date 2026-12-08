@@ -1,3 +1,4 @@
+from .storage import storage_figures
 from .discovery import setup_inventory_platform
 import json
 import logging
@@ -84,10 +85,43 @@ async def async_setup_entry(
             EufySecurityStructuredAISensor(coordinator, metadata)
             for metadata in structured_ai_properties
         )
+        for station in stations.values():
+            if station.model == "T8030":
+                entities.extend(EufySecurityStorageSensor(coordinator, station, key, label)
+                                for key, label in STORAGE_FIELDS.items())
         entities.append(BaiamonteCatalogCoverageSensor(coordinator))
         return entities
 
     setup_inventory_platform(config_entry, coordinator, async_add_entities, build)
+
+
+STORAGE_FIELDS = {
+    "capacity": "Drive capacity", "recording_capacity": "Recording capacity",
+    "used": "Recording space used", "free": "Recording space free", "used_percent": "Recording usage",
+}
+
+
+class EufySecurityStorageSensor(EufySecurityEntity, SensorEntity):
+    """Scalar, read-only telemetry from the native S380 drive report."""
+
+    def __init__(self, coordinator, station, key, label):
+        super().__init__(coordinator, Metadata.parse(station, {"name": "storage_" + key, "label": label, "type": "number"}))
+        self.key = key
+        self._attr_native_unit_of_measurement = "%" if key == "used_percent" else "GiB"
+        self._attr_state_class = SensorStateClass.MEASUREMENT
+        self._attr_entity_category = EntityCategory.DIAGNOSTIC
+        self._attr_entity_registry_enabled_default = True
+        self._attr_icon = "mdi:harddisk"
+
+    @property
+    def native_value(self):
+        return storage_figures(self.product.properties).get(self.key)
+
+    @property
+    def extra_state_attributes(self):
+        return {**super().extra_state_attributes, "baiamonte_storage": True,
+                "storage_metric": self.key, "homebase_name": self.product.name,
+                "source": "S380 native storage report", "read_only": True}
 
 
 class BaiamonteCatalogCoverageSensor(CoordinatorEntity, SensorEntity):
@@ -141,6 +175,7 @@ class BaiamonteCatalogCoverageSensor(CoordinatorEntity, SensorEntity):
         observed = self._observed
         inventory = mega.get("inventory", {}).get("parameters", {}) or {}
         catalogs = mega.get("catalogs", {}) or {}
+        descriptions = mega.get("thingDescriptions", {}) or {}
         compatibility = mega.get("compatibility", {}) or {}
         models = status.get("models", []) or []
         ai_fields = {
@@ -165,6 +200,8 @@ class BaiamonteCatalogCoverageSensor(CoordinatorEntity, SensorEntity):
             else None
         )
         return {
+            "official_thing_products": descriptions.get("available", 0),
+            "official_thing_properties": descriptions.get("properties", 0),
             "mega_authenticated": bool(mega.get("megaAuthenticated")),
             "schema_version": status.get("bridge", {}).get("schema"),
             "models": observed.get("products", 0),

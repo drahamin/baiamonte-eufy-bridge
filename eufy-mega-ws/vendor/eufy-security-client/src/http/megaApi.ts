@@ -894,7 +894,8 @@ export class MegaHTTPApi {
     identity?: MegaIdentity,
     bootstrap?: { keyIdent: string; encryptedValue: string; presetKey?: string },
     signal?: AbortSignal,
-    expectedAuthToken?: string
+    expectedAuthToken?: string,
+    extraHeaders: Record<string, string> = {}
   ): Promise<MegaResult> {
     const ts = `${Math.floor(Date.now() / 1000)}`;
     const nonce = generateKeyIdent();
@@ -946,6 +947,7 @@ export class MegaHTTPApi {
       country: this.ab.toUpperCase(),
       language: this.ab,
       ab_code: this.ab,
+      ...extraHeaders,
     };
     if (this.gtoken) headers.gtoken = this.gtoken;
     if (this.authToken) {
@@ -982,7 +984,8 @@ export class MegaHTTPApi {
 
     if (
       parsed.code === ResponseErrorCode.CODE_NEED_NEGOTIATE_KEY ||
-      parsed.code === ResponseErrorCode.CODE_SIGNATURE_ERROR
+      parsed.code === ResponseErrorCode.CODE_SIGNATURE_ERROR ||
+      (identity !== undefined && [403, 463].includes(parsed.code))
     ) {
       rootHTTPLogger.info("MegaApi identity rejected — evicting cached identities to force re-handshake", {
         code: parsed.code,
@@ -1164,7 +1167,8 @@ export class MegaHTTPApi {
     path: string,
     payload: unknown,
     signal?: AbortSignal,
-    expectedAuthToken?: string
+    expectedAuthToken?: string,
+    extraHeaders: Record<string, string> = {}
   ): Promise<{ result: MegaResult; identity: MegaIdentity }> {
     const openapiHost = this.isSecurityAppHost(host) ? host : this.clusterHost("openapi");
 
@@ -1174,11 +1178,11 @@ export class MegaHTTPApi {
       const identity = await this.keyExchange(openapiHost, signal);
       signal?.throwIfAborted();
       if (expectedAuthToken !== undefined && expectedAuthToken !== this.authToken) throw new Error("Security request authentication changed");
-      const result = await this.signedPost(host, path, payload, identity, undefined, signal, expectedAuthToken);
+      const result = await this.signedPost(host, path, payload, identity, undefined, signal, expectedAuthToken, extraHeaders);
       if (expectedAuthToken !== undefined && expectedAuthToken !== this.authToken) throw new Error("Security request authentication changed");
       const identityRejected =
         result.code === ResponseErrorCode.CODE_NEED_NEGOTIATE_KEY ||
-        result.code === ResponseErrorCode.CODE_SIGNATURE_ERROR;
+        result.code === ResponseErrorCode.CODE_SIGNATURE_ERROR || [403, 463].includes(result.code);
 
       if (!identityRejected || attempt === 1) return { result, identity };
 
@@ -1431,23 +1435,52 @@ export class MegaHTTPApi {
     return data as MegaCaptcha;
   }
 
-  /**
-   * Fetch the Tuya/Thingclips device list (`get_things_list`) and DECRYPT it.
-   * This is the probe to see whether a given device (e.g. Kitchen sensor) has been
-   * migrated server-side onto the Tuya backend.
-   */
+  private readonly thingDescriptions = new Map<string, unknown>();
+  private thingDescriptionToken?: string;
+
+  /** Read the app's product descriptions; retain last good descriptions on transient failure. */
   public async getThingsListDecrypted(productCodes: string[] = []): Promise<unknown> {
-    const host = this.clusterHost("things");
-    const openapiHost = this.clusterHost("openapi");
-    const identity = await this.keyExchange(openapiHost);
-    const result = await this.signedPost(
-      host,
-      "/app/things/get_things_list",
-      { product_codes: productCodes },
-      identity
-    );
-    if (result.code !== 0) throw new Error(`get_things_list failed: ${result.code} ${result.msg}`);
-    return JSON.parse(this.decryptForCluster(identity, result.data as string));
+    const codes = [...new Set(productCodes)];
+    if (codes.length > 64 || codes.some(code => !/^[A-Za-z0-9_-]{1,64}$/.test(code)))
+      throw new Error("Invalid thing-description product codes");
+    const token = this.authToken;
+    if (this.thingDescriptionToken !== token) { this.thingDescriptions.clear(); this.thingDescriptionToken = token; }
+    const deadline = Date.now() + 30000;
+    const read = async (wanted: string[]): Promise<unknown[]> => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(8000, deadline - Date.now())));
+      try {
+        const { result, identity } = await this.callWithIdentity(this.clusterHost("things"),
+          "/app/things/get_things_list", { product_codes: wanted, code_time_map: {},
+            rn_bundle_version: "9.9.9.9", use_network_version: true }, controller.signal,
+          token, { "x-accept-encoding": "gzip" });
+        if (result.code !== 0) throw new Error(`Thing-description request refused: ${result.code}`);
+        const data = typeof result.data === "string" ? JSON.parse(this.decryptForCluster(identity, result.data)) : result.data;
+        const list = (data as { things_list?: unknown[] } | null)?.things_list;
+        if (!Array.isArray(list)) throw new Error("Thing-description reply has no list");
+        for (const entry of list.slice(0, 64)) {
+          const profile = (entry as { profile?: { product_code?: string } } | null)?.profile;
+          if (profile?.product_code && /^[A-Za-z0-9_-]{1,64}$/.test(profile.product_code) && (!wanted.length || wanted.includes(profile.product_code)))
+            this.thingDescriptions.set(profile.product_code, entry);
+        }
+        return list;
+      } finally { clearTimeout(timer); }
+    };
+    try { await read(codes); }
+    catch (error) {
+      // Only a timed-out batch is split. Authentication/permission failures never fan out.
+      if (codes.length <= 1 || !(error instanceof Error) || !/abort|timeout/i.test(error.name + error.message)) {
+        if (!codes.some(code => this.thingDescriptions.has(code)) || token !== this.authToken) throw error;
+      } else {
+        for (const code of codes) {
+          if (Date.now() >= deadline || token !== this.authToken) break;
+          try { await read([code]); } catch { /* Other products retain their last good description. */ }
+        }
+      }
+    }
+    if (token !== this.authToken) throw new Error("Thing-description authentication changed");
+    while (this.thingDescriptions.size > 64) this.thingDescriptions.delete(this.thingDescriptions.keys().next().value!);
+    return { things_list: codes.length ? codes.map(code => this.thingDescriptions.get(code)).filter(Boolean) : [...this.thingDescriptions.values()] };
   }
 
   /**

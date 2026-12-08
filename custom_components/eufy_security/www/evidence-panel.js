@@ -25,6 +25,10 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
   set hass(value) {
     this._hass = value;
     if (!this._rendered) this.render();
+    else {
+      const storage = this.shadowRoot.querySelector("#storage-view");
+      if (storage) { storage.innerHTML = this.storageMarkup(); storage.querySelector("#refresh-storage")?.addEventListener("click", event => this.refreshStorage(event.currentTarget)); }
+    }
     if (!this._cameraRegistryLoading && !this._cameraIds) this.loadCameraRegistry();
   }
 
@@ -39,6 +43,29 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
     void this.stopAllLive();
     this._objectUrls.forEach((url) => URL.revokeObjectURL(url));
     this._objectUrls = [];
+  }
+
+  storageMarkup() {
+    const states = Object.values(this._hass?.states || {}).filter(state => state.attributes?.baiamonte_storage);
+    if (!states.length) return "";
+    const groups = new Map();
+    for (const state of states) {
+      const a = state.attributes, key = a.baiamonte_device_key;
+      if (!groups.has(key)) groups.set(key, { name: a.homebase_name, values: {} });
+      const raw = state.state;
+      groups.get(key).values[a.storage_metric] = raw !== "unknown" && raw !== "unavailable" && Number.isFinite(Number(raw)) ? `${esc(raw)} ${esc(a.unit_of_measurement || "")}` : "Not reported";
+    }
+    return `<section class="section"><h2>S380 storage</h2><p class="sub">Read-only drive information. Unreported values remain unknown.</p><button id="refresh-storage" class="load">Refresh storage</button><span id="storage-message" role="status"></span><div class="table-scroll"><table><thead><tr><th>HomeBase</th><th>Drive</th><th>Recording area</th><th>Used</th><th>Free</th><th>Usage</th></tr></thead><tbody>${[...groups.values()].map(group => `<tr><td>${esc(group.name)}</td>${["capacity", "recording_capacity", "used", "free", "used_percent"].map(key => `<td>${group.values[key] || "Not reported"}</td>`).join("")}</tr>`).join("")}</tbody></table></div></section>`;
+  }
+
+  async refreshStorage(button) {
+    button.disabled = true;
+    const status = this.shadowRoot.querySelector("#storage-message");
+    try {
+      await this._hass.callService("eufy_security", "refresh_homebase_storage", {});
+      if (status) status.textContent = " Report requested; values update when the HomeBase replies.";
+    } catch { if (status) status.textContent = " Storage request failed; retry when the HomeBase is reachable."; }
+    finally { button.disabled = false; }
   }
 
   liveLimit() {
@@ -455,10 +482,12 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
       <div class="toolbar"><label class="field">History<select id="days"><option value="1" ${this._days === 1 ? "selected" : ""}>24 hours</option><option value="3" ${this._days === 3 ? "selected" : ""}>3 days</option><option value="7" ${this._days === 7 ? "selected" : ""}>7 days</option><option value="14" ${this._days === 14 ? "selected" : ""}>14 days</option><option value="31" ${this._days === 31 ? "selected" : ""}>31 days</option></select></label><label class="field">Index<select id="source"><option value="hybrid" ${this._source === "hybrid" ? "selected" : ""}>Cloud + HomeBase</option><option value="cloud" ${this._source === "cloud" ? "selected" : ""}>Account cloud</option><option value="local" ${this._source === "local" ? "selected" : ""}>HomeBase local</option></select></label><button class="load" id="refresh-snapshots">Refresh snapshots</button><button class="load" id="load">${this._loading ? "Loading…" : "Load events"}</button>${this._hass.user?.is_admin ? '<button class="load" id="jump-tables">HomeBase records</button>' : ""}</div></div>
       <section class="section"><h2>Live DVR view</h2><p class="sub">${cameras.length} Eufy cameras. Phone view runs one live camera; wide displays support up to four. Feeds stop after five minutes or when this tab is hidden. Controls opens native streaming, PTZ, presets and device actions.</p></section>
       <div class="live">${live || '<div class="status">Waiting for Eufy camera entities.</div>'}</div>
+      <div id="storage-view">${this.storageMarkup()}</div>
       ${this.homebaseTablesMarkup()}
       <section class="section"><h2>Evidence timeline</h2><p class="sub">${this._summary ? `${this._summary.count || 0} indexed events · ${esc((this._summary.local_homebase_models || []).join(", ") || "account index")}${(this._summary.warnings || []).length ? ` · fallback: ${(this._summary.warnings || []).map(esc).join(", ")}` : ""}` : "Choose a window and load prior events."}</p></section>
       <div class="events">${this._error ? `<div class="status error">${esc(this._error)}</div>` : this._loading ? '<div class="status">Querying the authenticated account and HomeBase indexes…</div>' : events || '<div class="status">No events loaded.</div>'}</div>
     </main>`;
+    this.shadowRoot.querySelector("#refresh-storage")?.addEventListener("click", event => this.refreshStorage(event.currentTarget));
     this.shadowRoot.querySelector("#load")?.addEventListener("click", () => this.loadEvents());
     this.shadowRoot.querySelector("#jump-tables")?.addEventListener("click", () => this.shadowRoot.querySelector(".homebase-tables")?.scrollIntoView({ behavior: "smooth", block: "start" }));
     this.shadowRoot.querySelector("#load-tables")?.addEventListener("click", () => this.loadHomebaseTables());

@@ -1,3 +1,10 @@
+## 9.6.65 — 2026-12-08
+
+- Read official product descriptions using app-aligned request fields, bounded gzip decoding, timeout fallback and account-isolated last-good data. Report these separately from numeric parameter catalogs; retain compatibility coverage.
+- Re-exchange rejected signed-request keys once for 403/463 responses, with fresh signatures and existing authentication-change guards.
+- Correct S380 storage reads to the station channel, ignore refused reports, and expose validated read-only drive/recording capacity, used/free GiB and percentage in HA and Security. Unsupported Pro storage requests are excluded.
+- Preserve snapshots, named recognition, camera power/privacy settings and manual live viewing. Full successor relay/native RTC migration is not included.
+
 ## 9.6.61 — 2026-12-06
 
 - Restrict the HomeBase table page to T8030/T9000 queries; standalone camera databases remain available through general event search. Avoid unrelated camera wakes and serial timeout queues.

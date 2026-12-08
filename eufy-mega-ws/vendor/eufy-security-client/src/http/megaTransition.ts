@@ -658,6 +658,16 @@ export class MegaTransition {
             // OTA discovery is optional and must never affect normal controls.
           }
         }
+        // This is a separate official catalog, not a fabricated numeric parameter mapping.
+        try {
+          const descriptions = await mega.getThingsListDecrypted(productTargets.map(([code]) => code));
+          const rows = findMegaArray(descriptions, "things_list");
+          discovery.thingDescriptions = {
+            requested: productTargets.length, available: rows.length,
+            properties: rows.reduce<number>((n, row) => n + (Array.isArray(recordOf(row).properties) ? (recordOf(row).properties as unknown[]).length : 0), 0),
+            actions: rows.reduce<number>((n, row) => n + (Array.isArray(recordOf(row).actions) ? (recordOf(row).actions as unknown[]).length : 0), 0),
+          };
+        } catch { discovery.thingDescriptions = { requested: productTargets.length, available: 0, unavailable: true }; }
         for (const [productCode, aliases] of productTargets) {
           summary.attempted++;
           try {
