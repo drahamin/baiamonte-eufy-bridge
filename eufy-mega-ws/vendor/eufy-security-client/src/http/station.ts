@@ -15851,6 +15851,8 @@ export class Station extends TypedEmitter<StationEvents> {
       .filter((serial): serial is string => typeof serial === "string" && serial.length > 0);
     const request = {
       persistentPath,
+      nativeRtc: (process.env.BAIAMONTE_PRO_RTC_TRANSPORT || "web") !== "web" && extra.mode !== "snapshot"
+        ? await this.api.getNativeRtcRecord(this.getSerial()) : undefined,
       stationSn: this.getSerial(),
       accountId: this.rawStation.member.admin_user_id,
       region: this.api.getCountry(),

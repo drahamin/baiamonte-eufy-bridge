@@ -44,6 +44,9 @@ configuration:
   pro_session_compatibility:
     name: Compatibiliteit voor Pro-sessies
     description: Gebruik het eerdere berichtformaat alleen voor Pro-firmware die dit nodig heeft. Mega-authenticatie blijft actief.
+  pro_rtc_transport:
+    name: Pro RTC transport
+    description: Web keeps the established path. Auto tries native read-only control with a bounded web fallback. Native is for connection testing; explicit live stills continue through Web.
   pro_signalling_mode:
     name: Pro-verbindingsformaat
     description: Gebruik het volledige oproepformaat voor Pro-firmware die niet op compacte oproepen reageert. Compact blijft de standaard.

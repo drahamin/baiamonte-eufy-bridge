@@ -84,8 +84,23 @@ jobs:
       - name: Compile distributable
         run: npm run build
 
+      - name: Compile native RTC subset
+        run: node ../native-rtc/build.cjs
+
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=moderate
+
+  native-rtc:
+    name: Pinned native RTC transport
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci --prefix eufy-mega-ws/vendor/native-rtc
+      - run: npm test --prefix eufy-mega-ws/vendor/native-rtc
+      - run: node --test tests/test-native-rtc-protocol.mjs
 
   server:
     name: Schema-21 WebSocket server
@@ -113,7 +128,7 @@ jobs:
       - name: Install exact dependencies
         run: |
           npm ci
-          npm install --no-save /tmp/eufy-security-client-4.1.1-mega.62.tgz
+          npm install --no-save /tmp/eufy-security-client-4.1.1-mega.63.tgz
 
       - name: Run unit tests
         run: npm test -- --runInBand
@@ -131,7 +146,7 @@ jobs:
 
   addon:
     name: Home Assistant add-on
-    needs: [client, server]
+    needs: [client, server, native-rtc]
     runs-on: ubuntu-24.04
     steps:
       - name: Check out source
@@ -186,7 +201,11 @@ jobs:
             --tag eufy-mega-ws:test \
             eufy-mega-ws
 
+      - name: Verify native RTC runtime imports
+        run: |
+          docker run --rm --entrypoint node eufy-mega-ws:test --input-type=module -e "await import('/opt/baiamonte-pro-events/native-rtc/transport/rtc/signal-client.js'); await import('/opt/baiamonte-pro-events/native-rtc/transport/rtc/data-channel.js'); const {rawDpCodec}=await import('/opt/baiamonte-pro-events/native-rtc/transport/raw-dp.js'); if(rawDpCodec.nested(Buffer.from([8,1]))?.[0]?.value!==1n) process.exit(1)"
+
       - name: Verify runtime client
         run: |
           docker run --rm --entrypoint node eufy-mega-ws:test --input-type=module -e \
-            "import client from '/usr/src/app/node_modules/eufy-security-ws/node_modules/eufy-security-client/package.json' with { type: 'json' }; const contract = await import('/usr/src/app/node_modules/eufy-security-ws/dist/lib/const.js'); if (client.version !== '4.1.1-mega.62' || contract.maxSchemaVersion !== 21) process.exit(1); await import('/usr/src/app/node_modules/eufy-security-ws/dist/lib/index.js')"
+            "import client from '/usr/src/app/node_modules/eufy-security-ws/node_modules/eufy-security-client/package.json' with { type: 'json' }; const contract = await import('/usr/src/app/node_modules/eufy-security-ws/dist/lib/const.js'); if (client.version !== '4.1.1-mega.63' || contract.maxSchemaVersion !== 21) process.exit(1); await import('/usr/src/app/node_modules/eufy-security-ws/dist/lib/index.js')"

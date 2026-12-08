@@ -337,7 +337,7 @@ describe("native cipher compatibility boundary", () => {
 });
 
 it("registers native reads without replaying login when the Mega session is expired", async () => {
-  const transport = { setNativeCipherProvider: jest.fn() },
+  const transport = { setNativeCipherProvider: jest.fn(), setNativeRtcProvider: jest.fn() },
     initialize = jest.spyOn(HTTPApi, "initialize").mockResolvedValue(transport as any);
   const transition = Object.create(MegaTransition.prototype) as any;
   transition.host = { config: { country: "US", username: "test", password: "test" } };
@@ -359,4 +359,20 @@ it("registers native reads without replaying login when the Mega session is expi
   } finally {
     initialize.mockRestore();
   }
+});
+
+it("scopes native RTC inputs to an exact station without replaying login", async () => {
+ const transport={setNativeCipherProvider:jest.fn(),setNativeRtcProvider:jest.fn()};
+ const initialize=jest.spyOn(HTTPApi,"initialize").mockResolvedValue(transport as any);
+ const transition=Object.create(MegaTransition.prototype) as any;
+ transition.host={config:{country:"IT",username:"synthetic",password:"synthetic"}};
+ transition.megaLoggedIn=true;
+ transition.loadNativeInventory=jest.fn().mockResolvedValue({devices:[{device_sn:"T9000SYNTHETIC",p2p_did:"SYNTH-000001-TEST",p2p_license:"SYNTH",signaling_servers:["https://192.0.2.7"],main_sw_version:"4.1.0.0",webrtc_sdk_version:"7.1.2",unrelated_secret:"must not pass"}]});
+ try{
+  await transition.createTransport(undefined);
+  const provider=transport.setNativeRtcProvider.mock.calls[0][0];
+  expect(await provider("different-station")).toBeUndefined();
+  const found=await provider("T9000SYNTHETIC");expect(found.p2p_license).toBe("SYNTH");expect(found.unrelated_secret).toBeUndefined();
+  transition.megaLoggedIn=false;expect(await provider("T9000SYNTHETIC")).toBeUndefined();
+ }finally{initialize.mockRestore();}
 });

@@ -1,3 +1,4 @@
+import { PpcsRelay } from "./relay";
 import { aicSnapshotCaptureTime } from "../http/snapshotMetadata";
 import { hasAppOwnLiveCatalog, appOwnLiveStart } from "./appLiveCatalog";
 import { createSocket, Socket, RemoteInfo } from "dgram";
@@ -51,8 +52,6 @@ import {
   getLockVectorBytes,
   decryptLockAESData,
   buildLookupWithKeyPayload2,
-  buildCheckCamPayload2,
-  buildLookupWithKeyPayload3,
   decodeBase64,
   getVideoCodec,
   checkT8420,
@@ -390,9 +389,9 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
   private readonly MAX_RETRIES = 10;
   private readonly MAX_COMMAND_RESULT_WAIT = 30 * 1000;
   private readonly MAX_GATEWAY_COMMAND_RESULT_WAIT = 5 * 1000;
-  private readonly MAX_CONNECTION_TIMEOUT = 25 * 1000;
+  private readonly MAX_CONNECTION_TIMEOUT = 45 * 1000;
   private readonly MAX_AKNOWLEDGE_TIMEOUT = 5 * 1000;
-  private readonly MAX_LOOKUP_TIMEOUT = 20 * 1000;
+  private readonly MAX_LOOKUP_TIMEOUT = 45 * 1000;
   private readonly LOCAL_LOOKUP_RETRY_TIMEOUT = 1 * 1000;
   private readonly LOOKUP_RETRY_TIMEOUT = 1 * 1000;
   private readonly LOOKUP2_TIMEOUT = 3 * 1000;
@@ -440,11 +439,8 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
   private connecting = false;
   private terminating = false;
   private disposed = false;
+  private relay?: PpcsRelay;
   private readonly videoUnits = new VideoUnitAssembler();
-  private p2pTurnHandshaking: {
-    [host: string]: boolean;
-  } = {};
-  private p2pTurnConfirmed = false;
 
   private seqNumber = 0;
   private offsetDataSeqNumber = 0;
@@ -605,8 +601,6 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
     let rsaKey: NodeRSA | null;
 
     this.connected = false;
-    this.p2pTurnHandshaking = {};
-    this.p2pTurnConfirmed = false;
     this.connecting = false;
     this.lastPong = null;
     this.lastPongData = undefined;
@@ -777,11 +771,14 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
   }
 
   private _disconnected(reason: import("./interfaces").P2PCloseReason = "timed-out"): void {
+    this.relay?.stop();
+    this.relay = undefined;
     this._clearHeartbeatTimeout();
     this._clearKeepaliveTimeout();
     this._clearLocalLookupRetryTimeout();
     this._clearLookupRetryTimeout();
     this._clearLookup2Timeout();
+    this._clearLookup2RetryTimeout();
     this._clearLookupTimeout();
     this._clearConnectTimeout();
     this._clearESDDisconnectTimeout();
@@ -882,10 +879,6 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
     }, this.LOOKUP2_RETRY_TIMEOUT);
   }
 
-  private cloudLookupWithTurnServer(origAddress: Address, data: Buffer): void {
-    this.cloudAddresses.map((address) => this.cloudLookupByAddressWithTurnServer(address, origAddress, data));
-  }
-
   private async localLookupByAddress(address: Address): Promise<void> {
     // Send lookup message
     const msgId = RequestMessageType.LOCAL_LOOKUP;
@@ -905,17 +898,6 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
     const msgId = RequestMessageType.LOOKUP_WITH_KEY2;
     const payload = buildLookupWithKeyPayload2(this.rawStation.p2p_did, this.dskKey);
     await this.sendMessage(`Cloud lookup addresses (2)`, address, msgId, payload);
-  }
-
-  private async cloudLookupByAddressWithTurnServer(
-    address: Address,
-    origAddress: Address,
-    data: Buffer
-  ): Promise<void> {
-    // Send lookup message3
-    const msgId = RequestMessageType.TURN_LOOKUP_WITH_KEY;
-    const payload = buildLookupWithKeyPayload3(this.rawStation.p2p_did, origAddress, data);
-    await this.sendMessage(`Cloud lookup addresses with turn server`, address, msgId, payload);
   }
 
   public isConnected(): boolean {
@@ -948,6 +930,15 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
   }
 
   private lookup(host?: string): void {
+    this.relay?.stop();
+    this.relay = undefined;
+    this._startConnectTimeout(); // One overall deadline; candidates do not extend it.
+    if (this.connectionType !== P2PConnectionType.ONLY_LOCAL) {
+      try {
+        this.relay = new PpcsRelay(this.cloudAddresses, this.rawStation.p2p_did, this.dskKey,
+          (address, type, payload) => { void this.sendMessage("Relay handshake", address, Buffer.from([0xf1, type]), payload).catch(() => undefined); });
+      } catch { /* Invalid/missing relay inputs leave direct discovery available. */ }
+    }
     if (host === undefined) {
       if (this.preferredIPAddress !== undefined) {
         host = this.preferredIPAddress;
@@ -1013,11 +1004,6 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
   private async sendCamCheck(address: Address, p2p_did: string): Promise<void> {
     const payload = buildCheckCamPayload(p2p_did);
     await this.sendMessage(`Send cam check`, address, RequestMessageType.CHECK_CAM, payload);
-  }
-
-  private async sendCamCheck2(address: Address, data: Buffer): Promise<void> {
-    const payload = buildCheckCamPayload2(this.rawStation.p2p_did, data);
-    await this.sendMessage(`Send cam check (2)`, address, RequestMessageType.CHECK_CAM2, payload);
   }
 
   public async sendPing(address: Address): Promise<void> {
@@ -1625,6 +1611,10 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
     if (hasHeader(msg, ResponseMessageType.LOOKUP_ADDR) && msg.length < 12) return;
     if (hasHeader(msg, ResponseMessageType.DATA) && msg.length < 8) return;
     if (hasHeader(msg, ResponseMessageType.ACK) && (msg.length < 8 || msg.length < 8 + msg.readUInt16BE(6) * 2)) return;
+    const relayResult = this.relay?.handle(msg, {host: rinfo.address, port: rinfo.port});
+    if (relayResult === "handled") return;
+    // Obsolete TURN handlers must never consume unsolicited/late relay messages.
+    if ([0x69,0x71,0x73,0x81,0x82,0x83,0x84].includes(msg[1]) && relayResult !== "ready") return;
     if (hasHeader(msg, ResponseMessageType.LOCAL_LOOKUP_RESP)) {
       if (!this.connected) {
         this._clearLookupTimeout();
@@ -1707,7 +1697,7 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
           this._connect({ host: ip, port: port }, this.rawStation.p2p_did);
         }
       }
-    } else if (hasHeader(msg, ResponseMessageType.CAM_ID) || hasHeader(msg, ResponseMessageType.TURN_SERVER_CAM_ID)) {
+    } else if (hasHeader(msg, ResponseMessageType.CAM_ID) || relayResult === "ready") {
       // Answer from the device to a CAM_CHECK message
       if (!this.connected) {
         rootP2PLogger.debug(
@@ -1719,6 +1709,8 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
         this._clearLookupTimeout();
         this._clearConnectTimeout();
         this._clearLookup2Timeout();
+        this.relay?.stop();
+        this.relay = undefined;
         this.connected = true;
         this.connectTime = new Date().getTime();
         this.lastPong = null;
@@ -2083,80 +2075,6 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
           }
         }
       }
-    } else if (hasHeader(msg, ResponseMessageType.LOOKUP_ADDR2)) {
-      if (!this.connected) {
-        const port = msg.subarray(6, 8).readUInt16LE();
-        const ip = `${msg[11]}.${msg[10]}.${msg[9]}.${msg[8]}`;
-        const data = msg.subarray(20, 24);
-
-        this._clearLookupTimeout();
-        this._clearLookupRetryTimeout();
-        this._clearLookup2RetryTimeout();
-
-        rootP2PLogger.trace(`Received message - LOOKUP_ADDR2 - Got response`, {
-          stationSN: this.rawStation.station_sn,
-          remoteAddress: rinfo.address,
-          remotePort: rinfo.port,
-          response: { ip: ip, port: port, data: data.toString("hex") },
-        });
-        rootP2PLogger.debug(`Connecting to host ${ip} on port ${port} (CHECK_CAM2)...`, {
-          stationSN: this.rawStation.station_sn,
-          ip: ip,
-          port: port,
-          data: data.toString("hex"),
-        });
-
-        for (let i = 0; i < 4; i++) this.sendCamCheck2({ host: ip, port: port }, data);
-
-        this._startConnectTimeout();
-        if (this.p2pTurnHandshaking[ip] === undefined) {
-          this.p2pTurnHandshaking[ip] = true;
-          this.sendMessage(`Send TURN_SERVER_INIT`, { host: ip, port: port }, RequestMessageType.TURN_SERVER_INIT);
-        }
-      }
-    } else if (hasHeader(msg, ResponseMessageType.TURN_SERVER_OK)) {
-      if (!this.connected && !this.p2pTurnConfirmed) {
-        rootP2PLogger.trace(`Received message - TURN_SERVER_OK - Got response`, {
-          stationSN: this.rawStation.station_sn,
-          remoteAddress: rinfo.address,
-          remotePort: rinfo.port,
-          response: { message: msg.toString("hex"), length: msg.length },
-        });
-        this.sendMessage(
-          `Send TURN_CLIENT_OK`,
-          { host: rinfo.address, port: rinfo.port },
-          RequestMessageType.TURN_CLIENT_OK
-        );
-        this.p2pTurnConfirmed = true;
-      }
-    } else if (hasHeader(msg, ResponseMessageType.TURN_SERVER_TOKEN)) {
-      if (!this.connected) {
-        const ip = `${msg[7]}.${msg[6]}.${msg[5]}.${msg[4]}`;
-        const port = msg.subarray(8, 10).readUInt16BE();
-        const binaryIP = msg.subarray(4, 8);
-
-        rootP2PLogger.debug(`Connecting to host ${ip} on port ${port} (CHECK_CAM2)...`, {
-          stationSN: this.rawStation.station_sn,
-          ip: ip,
-          port: port,
-          binaryIP: binaryIP.toString("hex"),
-        });
-        for (let i = 0; i < 4; i++) this.sendCamCheck2({ host: rinfo.address, port: port }, binaryIP);
-
-        rootP2PLogger.trace(`Received message - TURN_SERVER_TOKEN - Got response`, {
-          stationSN: this.rawStation.station_sn,
-          remoteAddress: rinfo.address,
-          remotePort: rinfo.port,
-          response: { port: port, binaryIP: binaryIP.toString("hex") },
-        });
-        this.cloudLookupWithTurnServer({ host: rinfo.address, port: port }, binaryIP);
-      }
-    } else if (
-      hasHeader(msg, ResponseMessageType.TURN_SERVER_LOOKUP_OK) ||
-      hasHeader(msg, ResponseMessageType.UNKNOWN_83) ||
-      hasHeader(msg, ResponseMessageType.TURN_SERVER_LIST)
-    ) {
-      // Do nothing / ignore
     } else if (hasHeader(msg, ResponseMessageType.LOOKUP_RESP)) {
       if (!this.connected) {
         const responseCode = msg.subarray(4, 6).readUInt16LE();
@@ -4658,6 +4576,10 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
   }
 
   public async close(): Promise<void> {
+    this.relay?.stop();
+    this.relay = undefined;
+    this._clearLookup2RetryTimeout();
+    this._clearLookup2Timeout();
     this.terminating = true;
     this._clearLookupTimeout();
     this._clearLocalLookupRetryTimeout();

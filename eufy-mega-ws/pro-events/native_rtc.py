@@ -1,0 +1,106 @@
+"""App-native control evidence path; own worker, shared deadline, web fallback."""
+import asyncio
+import base64
+import json
+import os
+import struct
+from pathlib import Path
+
+class NativeOracle:
+    def __init__(self, config):
+        self.config = config
+        self.process = None
+        self.frames = asyncio.Queue(maxsize=8)
+        self.ready = asyncio.Event()
+        self.failure = asyncio.Event()
+        self.failure_phase = "connection"
+        self.tasks = []
+    async def start(self):
+        self.process = await asyncio.create_subprocess_exec(os.environ.get("NODE", "node"), str(Path(__file__).with_name("native_rtc_worker.mjs")), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=24*1024*1024)
+        self.tasks.append(asyncio.create_task(self.read()))
+        self.write({"operation":"initialize", "config":self.config})
+        waiting = [asyncio.create_task(self.ready.wait()), asyncio.create_task(self.failure.wait())]
+        try:
+            await asyncio.wait(waiting, timeout=12, return_when=asyncio.FIRST_COMPLETED)
+            if not self.ready.is_set() or self.failure.is_set():
+                raise RuntimeError(f"Native RTC control connection unavailable ({self.failure_phase})")
+        finally:
+            for task in waiting: task.cancel()
+            await asyncio.gather(*waiting, return_exceptions=True)
+    async def read(self):
+        try:
+            async for line in self.process.stdout:
+                m=json.loads(line)
+                if m.get("event")=="ready": self.ready.set()
+                elif m.get("event")=="failure":
+                    phase=m.get("phase")
+                    self.failure_phase=phase if phase in {"inputs","login","ice","closed","command"} else "connection"
+                    self.failure.set()
+                elif m.get("event")=="frame":
+                    frame=base64.b64decode(m["data"], validate=True)
+                    if len(frame)>16*1024*1024: raise ValueError("Native frame too large")
+                    await self.frames.put((int(m.get("link",0)),frame))
+        except (ValueError,KeyError):
+            pass
+        finally: self.failure.set()
+    def write(self, message):
+        if not self.process or self.process.returncode is not None: raise RuntimeError("Native worker unavailable")
+        self.process.stdin.write((json.dumps(message)+"\n").encode())
+    def send(self, frame): self.write({"operation":"send", "data":base64.b64encode(frame).decode()})
+    async def close(self):
+        if self.process and self.process.returncode is None:
+            try:
+                self.write({"operation":"close"})
+                await asyncio.wait_for(self.process.wait(), 1)
+            except (asyncio.TimeoutError, BrokenPipeError, ConnectionError):
+                self.process.terminate()
+                try: await asyncio.wait_for(self.process.wait(),2)
+                except asyncio.TimeoutError:
+                    self.process.kill()
+                    await self.process.wait()
+        for task in self.tasks: task.cancel()
+        await asyncio.gather(*self.tasks, return_exceptions=True)
+
+async def run_native(config, helper):
+    oracle=NativeOracle(config)
+    collector=(helper.ImageCollector(config,oracle) if config.get("mode")=="image" else helper.EventCollector(config,oracle))
+    tasks=[]
+    try:
+        await oracle.start()
+        helper.log("Native RTC control connected")
+        collector.send_initial()
+        async def skip_roster():
+            await asyncio.sleep(helper.ROSTER_RESPONSE_SECONDS)
+            collector.skip_optional_roster()
+        tasks.append(asyncio.create_task(skip_roster()))
+        async def consume():
+            while not collector.done.is_set():
+                _,frame=await oracle.frames.get()
+                if len(frame)<16 or frame[:4]!=b"XZYH": continue
+                cmd=struct.unpack_from("<H",frame,4)[0]
+                payload=frame[16:]
+                if cmd==1350 and len(payload)>=4 and struct.unpack_from("<i",payload)[0]<0:
+                    collector.error=RuntimeError("Native RTC query rejected")
+                    collector.done.set()
+                elif cmd==1306:
+                    try:
+                        value=json.loads(payload.split(b"\0",1)[0])
+                        if isinstance(value,dict): collector.add_response(value)
+                    except (ValueError,TypeError):
+                        collector.error=RuntimeError("Native RTC evidence invalid")
+                        collector.done.set()
+                elif cmd==1308: collector.add_thumbnail(payload)
+        tasks.append(asyncio.create_task(consume()))
+        done=asyncio.create_task(collector.done.wait()); failure=asyncio.create_task(oracle.failure.wait()); tasks.extend([done,failure])
+        await asyncio.wait([done,failure],timeout=32,return_when=asyncio.FIRST_COMPLETED)
+        if collector.error: raise collector.error
+        if not collector.done.is_set(): raise RuntimeError("Native RTC evidence unavailable")
+        return {"data":collector.result(),"liveStreamsStarted":0,"transport":"native", "thumbnailResponses":collector.thumbnail_responses,"thumbnailMatches":collector.thumbnail_matches,"thumbnailDecoded":collector.thumbnail_decoded,"thumbnailImages":collector.thumbnail_images,"databaseReadMode":collector.event_read_mode,"combinedAiStatus":collector.combined_ai_status,"eventPersonStatus":collector.ai_table_status,"eventPersonRows":collector.ai_table_rows}
+    finally:
+        for task in tasks: task.cancel()
+        await asyncio.gather(*tasks,return_exceptions=True)
+        for name in ("event_reply_timer","ai_table_timer","thumbnail_budget_timer"):
+            handle=getattr(collector,name,None)
+            if handle: handle.cancel()
+        for handle in collector.thumbnail_timeouts.values(): handle.cancel()
+        await oracle.close()

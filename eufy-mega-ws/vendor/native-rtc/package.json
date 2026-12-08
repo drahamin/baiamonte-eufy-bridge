@@ -1,0 +1,17 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "Pinned native RTC transport subset; no cloud login or push ownership.",
+  "name": "baiamonte-native-rtc",
+  "version": "1.0.0",
+  "engines": {
+    "node": ">=24.5.0"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "vitest": "5.1.1",
+    "protobufjs": "8.8.1"
+  }
+}

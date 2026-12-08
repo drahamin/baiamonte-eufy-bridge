@@ -1,3 +1,10 @@
+## 1.6.93
+
+- Complete the PPCS relay list, hello, port, request and ready handshake; start after an accepted lookup instead of waiting through direct retries. Validate the selected relay and device identity, cancel losing timers, and keep one overall connection deadline.
+- Add pinned app-native UDP RTC/ICE/KCP control for Pro face-roster, named-event and stored-image reads. The isolated worker uses the existing account, bounds requests and reassembly, and releases only its own sessions. The existing Web media path remains in use for explicit stills.
+- Add `pro_rtc_transport` (`web`, `auto`, `native`). Web remains the compatibility default; auto has a bounded native-control attempt and Web fallback within the existing overall request deadline. Native enables explicit connection testing.
+- Preserve all camera/privacy controls, snapshot caches, account boundaries and S380 storage entities; no automatic live views or hardware restarts.
+
 ## 1.6.92 — 2026-12-08
 
 - Read official product descriptions using app-aligned request fields, bounded gzip decoding, timeout fallback and account-isolated last-good data. Report these separately from numeric parameter catalogs; retain compatibility coverage.
