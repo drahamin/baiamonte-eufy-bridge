@@ -75,7 +75,7 @@ search_events:
 
 refresh_homebase_storage:
   name: Refresh HomeBase storage
-  description: Request fresh read-only eMMC and disk telemetry from the S380 or HomeBase Professional. This never formats, erases, or changes storage.
+  description: Request fresh read-only eMMC and disk telemetry from the S380. The Pro uses a separate storage protocol. This never formats, erases, or changes storage.
   fields:
     station_serial:
       name: HomeBase serial filter

@@ -4125,7 +4125,7 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
                   `Handle DATA ${P2PDataType[message.dataType]} - CMD_NOTIFY_PAYLOAD StorageInfo HB3 update`,
                   { stationSN: this.rawStation.station_sn, body: payload?.body }
                 );
-                if (payload) {
+                if (payload?.mIntRet === 0 && payload.body && typeof payload.body === "object") {
                   this.emit("storage info hb3", message.channel, payload.body);
                 }
               } else if (json.cmd === 6246) {

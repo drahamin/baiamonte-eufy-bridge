@@ -1,3 +1,10 @@
+## 1.6.92 — 2026-12-08
+
+- Read official product descriptions using app-aligned request fields, bounded gzip decoding, timeout fallback and account-isolated last-good data. Report these separately from numeric parameter catalogs; retain compatibility coverage.
+- Re-exchange rejected signed-request keys once for 403/463 responses, with fresh signatures and existing authentication-change guards.
+- Correct S380 storage reads to the station channel, ignore refused reports, and expose validated read-only drive/recording capacity, used/free GiB and percentage in HA and Security. Unsupported Pro storage requests are excluded.
+- Preserve snapshots, named recognition, camera power/privacy settings and manual live viewing. Full successor relay/native RTC migration is not included.
+
 ## 1.6.91
 
 - Report P2P session endings as peer-closed, timed-out, local, idle-sleep or socket-closed; retain existing session and battery policies. Adapted from mega-yfue/eufy-sdk#736.

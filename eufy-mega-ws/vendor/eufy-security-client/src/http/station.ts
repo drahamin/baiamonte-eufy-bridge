@@ -1382,13 +1382,14 @@ export class Station extends TypedEmitter<StationEvents> {
         value: JSON.stringify({
           account_id: this.rawStation.member.admin_user_id,
           cmd: CommandType.CMD_STORAGE_INFO_HB3,
-          mChannel: 0,
+          mChannel: Station.CHANNEL,
           mValue3: 0,
           payload: {
             version: 0.0,
             cmd: 11001.0,
           },
         }),
+        channel: Station.CHANNEL,
       });
     } else {
       this.p2pSession.sendCommandWithIntString({

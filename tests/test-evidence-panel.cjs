@@ -73,3 +73,18 @@ for (const wrapped of [true, false]) {
     assert.equal(socket.readyState,3);
   });
 }
+
+
+test("S380 storage escapes station names and leaves unknown capacity unreported", () => {
+  const panel = new Panel();
+  panel._hass = { states: {
+    one: { state: "50", attributes: { baiamonte_storage: true, baiamonte_device_key: "synthetic", homebase_name: "<b>Hub</b>", storage_metric: "used_percent", unit_of_measurement: "%" } },
+    two: { state: "unknown", attributes: { baiamonte_storage: true, baiamonte_device_key: "synthetic", homebase_name: "<b>Hub</b>", storage_metric: "capacity", unit_of_measurement: "GiB" } }
+  } };
+  const html = panel.storageMarkup();
+  assert.match(html, /50 %/);
+  assert.match(html, /Not reported/);
+  assert.match(html, /&lt;b&gt;Hub/);
+  assert.doesNotMatch(html, /<b>Hub/);
+  assert.doesNotMatch(html, /disk_path|serial_number/);
+});

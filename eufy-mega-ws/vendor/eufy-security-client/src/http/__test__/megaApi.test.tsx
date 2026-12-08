@@ -1,3 +1,6 @@
+import { createCipheriv } from "node:crypto";
+import { gzipSync } from "node:zlib";
+import { megaDecryptBody } from "../megaCrypto";
 import {
   buildObservedMegaProductCatalogs,
   MegaHTTPApi,
@@ -907,3 +910,62 @@ import { megaDecryptBody } from "../megaCrypto";
 function megaDecrypt(b64: string, sharedKeyHex: string): string {
   return megaDecryptBody(b64, sharedKeyToAesKey(sharedKeyHex));
 }
+
+
+describe("app-aligned product descriptions", () => {
+  beforeEach(() => jest.spyOn(MegaHTTPApi.prototype, "keyExchange").mockResolvedValue(fakeIdentity()));
+  afterEach(() => jest.restoreAllMocks());
+
+  it("sends the app fields and retains only descriptions for the requested products", async () => {
+    const value = { things_list: [{ profile: { product_code: "T8400" }, properties: [{ identifier: "nightvision_type" }] }, { profile: { product_code: "unrequested" } }] };
+    const { api, requests } = await makeApi([{ statusCode: 200, body: JSON.stringify({ code: 0, data: megaEncryptBody(JSON.stringify(value), sharedKeyToAesKey(fakeIdentity().sharedKey)) }) }]);
+    expect(await api.getThingsListDecrypted(["T8400"])).toEqual({ things_list: [value.things_list[0]] });
+    expect(requests[0].headers["x-accept-encoding"]).toBe("gzip");
+    expect(JSON.parse(megaDecrypt(requests[0].body!, fakeIdentity().sharedKey))).toEqual({ product_codes: ["T8400"], code_time_map: {}, rn_bundle_version: "9.9.9.9", use_network_version: true });
+    await expect(api.getThingsListDecrypted(["../unsafe"])).rejects.toThrow("Invalid");
+    expect(requests).toHaveLength(1);
+  });
+
+  it.each([403, 463])("rekeys a signed %s refusal once and recomputes its signature", async code => {
+    const { api, requests } = await makeApi([{ statusCode: 200, body: JSON.stringify({ code }) }, { statusCode: 200, body: JSON.stringify({ code: 0, data: { things_list: [] } }) }]);
+    await expect(api.getThingsListDecrypted(["T8400"])).resolves.toEqual({ things_list: [] });
+    expect(requests).toHaveLength(2);
+    expect(requests[0].headers["x-request-once"]).not.toEqual(requests[1].headers["x-request-once"]);
+  });
+
+  it("splits a timed-out batch, keeps valid replies and retains them on a later outage", async () => {
+    const { api } = await makeApi([]);
+    const request = jest.spyOn(api as any, "callWithIdentity").mockImplementation(async (...args: unknown[]) => {
+      const codes = (args[2] as { product_codes: string[] }).product_codes;
+      if (codes.length > 1) { const e = new Error("timeout"); e.name = "TimeoutError"; throw e; }
+      if (codes[0] === "T8410") throw new Error("offline");
+      return { identity: fakeIdentity(), result: { code: 0, data: { things_list: [{ profile: { product_code: codes[0] } }] } } };
+    });
+    expect(await api.getThingsListDecrypted(["T8400", "T8410"])).toEqual({ things_list: [{ profile: { product_code: "T8400" } }] });
+    expect(request).toHaveBeenCalledTimes(3);
+    request.mockRejectedValue(new Error("offline"));
+    expect(await api.getThingsListDecrypted(["T8400"])).toEqual({ things_list: [{ profile: { product_code: "T8400" } }] });
+    api.setAuth("new-account-session", "another-user");
+    await expect(api.getThingsListDecrypted(["T8400"])).rejects.toThrow("offline");
+  });
+
+  it("does not split permission refusals or loop on repeated key refusals", async () => {
+    const { api, requests } = await makeApi([{ statusCode: 200, body: JSON.stringify({ code: 20004 }) }]);
+    await expect(api.getThingsListDecrypted(["T8400", "T8410"])).rejects.toThrow("20004");
+    expect(requests).toHaveLength(1);
+    const other = await makeApi([{ statusCode: 200, body: JSON.stringify({ code: 463 }) }, { statusCode: 200, body: JSON.stringify({ code: 463 }) }]);
+    await expect(other.api.getThingsListDecrypted(["T8400"])).rejects.toThrow("463");
+    expect(other.requests).toHaveLength(2);
+  });
+});
+
+
+it("decrypts gzipped app replies and rejects decompression bombs", () => {
+  const key = sharedKeyToAesKey(fakeIdentity().sharedKey);
+  const encrypt = (plain: Buffer) => {
+    const iv = Buffer.alloc(16, 1), cipher = createCipheriv("aes-128-cbc", key, iv);
+    return Buffer.concat([iv, cipher.update(plain), cipher.final()]).toString("base64");
+  };
+  expect(megaDecryptBody(encrypt(gzipSync(Buffer.from('{"things_list":[]}'))), key)).toBe('{"things_list":[]}');
+  expect(() => megaDecryptBody(encrypt(gzipSync(Buffer.alloc(9 * 1024 * 1024))), key)).toThrow();
+});
