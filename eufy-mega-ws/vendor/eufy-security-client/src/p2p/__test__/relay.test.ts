@@ -1,3 +1,4 @@
+import { createSocket, Socket } from "dgram";
 import { PpcsRelay, relayAddress } from "../relay";
 const cloud = { host: "192.0.2.1", port: 32100 },
   relay = { host: "192.0.2.2", port: 32100 },
@@ -131,3 +132,58 @@ describe("owned PPCS relay handshake", () => {
     r.stop();
   });
 });
+
+it("exchanges the complete relay handshake over real loopback UDP sockets", async () => {
+  jest.useRealTimers();
+  const sockets: Socket[] = [];
+  async function peer() {
+    const s = createSocket("udp4");
+    sockets.push(s);
+    await new Promise<void>((resolve) => s.bind(0, "127.0.0.1", resolve));
+    return s;
+  }
+  const cloudSocket = await peer(),
+    relaySocket = await peer(),
+    client = await peer();
+  const address = (s: Socket) => ({ host: "127.0.0.1", port: (s.address() as { port: number }).port });
+  const cloudAddress = address(cloudSocket),
+    relayAddress = address(relaySocket);
+  const send = (a: { host: string; port: number }, t: number, p: Buffer) => client.send(packet(t, p), a.port, a.host);
+  const owned = new PpcsRelay([cloudAddress], "SYNTH-000001-TEST", "0".repeat(20), send);
+  let resolveReady: () => void;
+  const ready = new Promise<void>((resolve) => {
+    resolveReady = resolve;
+  });
+  client.on("message", (m, a) => {
+    if (owned.handle(m, { host: a.address, port: a.port }) === "ready") resolveReady();
+  });
+  const reply = (s: Socket, t: number, p: Buffer, a: { port: number; address: string }) =>
+    s.send(packet(t, p), a.port, a.address);
+  cloudSocket.on("message", (m, a) => {
+    if (m[1] === 0x6a) reply(cloudSocket, 0x69, Buffer.concat([Buffer.from([1, 0, 0, 0]), record(relayAddress)]), a);
+    if (m[1] === 0x80) {
+      expect(m.subarray(4, 24)).toEqual(did());
+      expect(m.subarray(24, 40)).toEqual(record(relayAddress));
+      reply(relaySocket, 0x84, did(), a);
+    }
+  });
+  relaySocket.on("message", (m, a) => {
+    if (m[1] === 0x70) reply(relaySocket, 0x71, Buffer.alloc(0), a);
+    if (m[1] === 0x72) {
+      const b = Buffer.alloc(8);
+      b.writeUInt32BE(0x01020304);
+      b.writeUInt16BE(relayAddress.port, 4);
+      reply(relaySocket, 0x73, b, a);
+    }
+  });
+  const timeout = setTimeout(() => resolveReady(), 6000);
+  try {
+    owned.handle(packet(0x21, Buffer.alloc(4)), cloudAddress);
+    await ready;
+    expect((owned as any).active).toBe(false);
+  } finally {
+    clearTimeout(timeout);
+    owned.stop();
+    for (const s of sockets) await new Promise<void>((resolve) => s.close(() => resolve()));
+  }
+}, 10000);

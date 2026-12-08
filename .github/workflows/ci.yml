@@ -205,6 +205,15 @@ jobs:
         run: |
           docker run --rm --entrypoint node eufy-mega-ws:test --input-type=module -e "await import('/opt/baiamonte-pro-events/native-rtc/transport/rtc/signal-client.js'); await import('/opt/baiamonte-pro-events/native-rtc/transport/rtc/data-channel.js'); const {rawDpCodec}=await import('/opt/baiamonte-pro-events/native-rtc/transport/raw-dp.js'); if(rawDpCodec.nested(Buffer.from([8,1]))?.[0]?.value!==1n) process.exit(1)"
 
+      - name: Verify native worker input rejection
+        run: |
+          set +e
+          printf '%s\n' '{"operation":"initialize","config":{"persistentPath":"/nonexistent-native-test"}}' | docker run --rm -i --entrypoint node eufy-mega-ws:test /opt/baiamonte-pro-events/native_rtc_worker.mjs > /tmp/native-worker-test.out
+          result=$?
+          set -e
+          test "$result" = 1
+          grep -q '"event":"failure","phase":"inputs"' /tmp/native-worker-test.out
+
       - name: Verify runtime client
         run: |
           docker run --rm --entrypoint node eufy-mega-ws:test --input-type=module -e \

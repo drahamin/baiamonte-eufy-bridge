@@ -23,6 +23,7 @@ let closing = false;
 function finish(code = 0) {
   if (closing) return;
   closing = true;
+  process.exitCode = code;
   try {
     channel?.close();
   } catch {}
