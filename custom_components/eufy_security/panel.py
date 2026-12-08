@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 
 from homeassistant.components import frontend, panel_custom
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant
 
 PANEL_PATH = "baiamonte-eufy-security"
+
+
+def panel_version():
+    return str(json.loads((Path(__file__).parent / "manifest.json").read_text())["version"])
 
 
 async def register_panel_assets(hass: HomeAssistant) -> None:
@@ -25,11 +30,12 @@ async def register_panel(
     """Register the authenticated application and optionally its sidebar item."""
     if frontend.async_panel_exists(hass, PANEL_PATH):
         return
+    version = await hass.async_add_executor_job(panel_version)
     await panel_custom.async_register_panel(
         hass,
         frontend_url_path=PANEL_PATH,
         webcomponent_name="baiamonte-eufy-security-panel",
-        module_url="/baiamonte_eufy_assets/evidence-panel.js?v=9.6.65",
+        module_url=f"/baiamonte_eufy_assets/evidence-panel.js?v={version}",
         sidebar_title="Baiamonte Eufy Security" if show_in_sidebar else None,
         sidebar_icon="mdi:cctv",
         require_admin=False,

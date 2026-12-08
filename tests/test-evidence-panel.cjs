@@ -88,3 +88,41 @@ test("S380 storage escapes station names and leaves unknown capacity unreported"
   assert.doesNotMatch(html, /<b>Hub/);
   assert.doesNotMatch(html, /disk_path|serial_number/);
 });
+
+
+test("connector reports verified route, recovery and retained-roster warnings", () => {
+ const panel=new Panel();
+ const html=panel.connectorMarkup({connector:{transport:"web",fallback_used:true,read_ms:1234,roster_status:"not_returned"},last_attempt_status:"unavailable"});
+ assert.match(html,/Web recovery connection/);assert.match(html,/automatic recovery used/);assert.match(html,/1.2 s/);assert.match(html,/latest read failed/);assert.match(html,/original read time/);
+ assert.match(panel.connectorMarkup({connector:{transport:"<script>"}}),/Connection not reported/);
+ assert.doesNotMatch(panel.connectorMarkup({connector:{transport:"native",fallback_used:true}}),/recovery used/);
+});
+
+test("recording controls offer best image and bounded crops without auto media", () => {
+ const panel=new Panel();
+ const html=panel.recordMediaMarkup({recognition_image_url:"/best",thumbnail_url:"/old",video_url:"/video",ai:{crops:[{image_url:"/crop",recognition:"<script>"}]}});
+ assert.match(html,/data-image="\/best"/);assert.doesNotMatch(html,/data-image="\/old"/);
+ assert.match(html,/AI crop/);assert.match(html,/&lt;script&gt;/);assert.doesNotMatch(html,/<img|<video|autoplay/);
+ assert.equal((panel.recordMediaMarkup({ai:{crops:Array(20).fill({image_url:"/crop"})}}).match(/AI crop/g)||[]).length,8);
+});
+
+test("protected media refuses external, encoded traversal and unexpected routes", async () => {
+ const panel=new Panel();let fetched=0;
+ panel._hass={fetchWithAuth(){fetched++;throw new Error("unexpected fetch");}};
+ for(const route of ["https://example.org/private","//example.org/api","/api/baiamonte_eufy/evidence/../video","/api/baiamonte_eufy/evidence/%2e%2e/video","/api/baiamonte_eufy/evidence/opaque/video?token=private"]){
+   assert.throws(()=>panel.protectedEvidencePath(route));
+   await panel.loadProtectedImage({dataset:{image:route}});
+   await panel.loadVideo({dataset:{video:route},closest(){return {};}});
+ }
+ assert.equal(fetched,0);
+ assert.equal(panel.protectedEvidencePath("/api/baiamonte_eufy/evidence/opaque_12-3/ai/127"),"/api/baiamonte_eufy/evidence/opaque_12-3/ai/127");
+});
+
+test("storage refresh remains single-flight across HA renders", async () => {
+ const panel=new Panel();let release,calls=0;
+ panel.shadowRoot={querySelector(){return null;}};
+ panel._hass={callService(){calls++;return new Promise(r=>{release=r;});}};
+ const button={disabled:false};const pending=panel.refreshStorage(button);
+ await panel.refreshStorage({disabled:false});assert.equal(calls,1);assert.equal(panel._storageRefreshing,true);
+ release();await pending;assert.equal(panel._storageRefreshing,false);assert.equal(button.disabled,false);
+});

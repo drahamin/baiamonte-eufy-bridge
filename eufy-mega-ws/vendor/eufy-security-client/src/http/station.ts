@@ -15768,9 +15768,23 @@ export class Station extends TypedEmitter<StationEvents> {
     endDate: Date,
     count: number
   ): Promise<void> {
+    const started = Date.now();
     const response = await this.runProRequest(helper, startDate, endDate, count);
     const envelope = response as { data?: unknown; [key: string]: unknown };
     const data = normalizeAicEventData(envelope?.data);
+    if (envelope?.transport === "native" || envelope?.transport === "web") {
+      const status = (value: unknown): string => ["success", "rejected", "timed_out", "not_queried"].includes(String(value)) ? String(value) : "unknown";
+      data.connector = {
+        transport: envelope.transport,
+        mode: envelope.transportMode === "auto" || envelope.transportMode === "native" || envelope.transportMode === "web" ? envelope.transportMode : "unknown",
+        fallback_used: envelope.transport === "web" && envelope.webFallbackUsed === true,
+        read_ms: Math.max(0, Math.min(60000, Date.now() - started)),
+        history_read: ["aic", "combined_ai", "history_table"].includes(String(envelope.databaseReadMode)) ? String(envelope.databaseReadMode) : "unknown",
+        combined_ai: status(envelope.combinedAiStatus),
+        event_people: status(envelope.eventPersonStatus),
+        roster_status: envelope.rosterReturned === true ? (data.personBasicInfoList.length ? "loaded" : "empty") : "not_returned",
+      };
+    }
     const coverageCount = (key: string): number => {
       const value = envelope?.[key];
       return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;

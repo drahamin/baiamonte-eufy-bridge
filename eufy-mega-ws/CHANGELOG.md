@@ -1,3 +1,10 @@
+## 1.6.99
+
+- Propagate validated native/Web read outcomes, recovery usage, timing and AI-query status into the Home Assistant recording/roster interface. Pro diagnostic entities expose the last evidence route and successful read time without names, face IDs, credentials or network endpoints.
+- Add best stored-image and protected AI-crop actions to recording rows, with connection/read status and retained-roster warnings after failures. Prevent duplicate storage refreshes while the interface receives state updates.
+- Version panel assets from the installed manifest, so a new build cannot remain pinned to an old script URL.
+- Preserve original crop positions past malformed source rows, and restrict authenticated stored-media requests to local evidence endpoints.
+
 ## 1.6.98
 
 - Companion 9.6.68 preserves ordered video, stream lifecycle and evidence events instead of coalescing away keyframes. Replaceable property updates still coalesce; pending media is capped at 4 MiB and the total queue at 512 events.

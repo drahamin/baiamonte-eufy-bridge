@@ -1,10 +1,11 @@
 from .storage import storage_figures
+from .native_connector import successful_read_time
 from .discovery import setup_inventory_platform
 import json
 import logging
 from enum import Enum
 
-from homeassistant.components.sensor import SensorEntity, SensorStateClass
+from homeassistant.components.sensor import SensorEntity, SensorStateClass, SensorDeviceClass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
@@ -86,6 +87,9 @@ async def async_setup_entry(
             for metadata in structured_ai_properties
         )
         for station in stations.values():
+            if station.model == "T9000":
+                entities.extend(EufySecurityEvidenceReadSensor(coordinator, station, key, label)
+                                for key,label in {"route":"Evidence read route","updated_at":"Last evidence read"}.items())
             if station.model == "T8030":
                 entities.extend(EufySecurityStorageSensor(coordinator, station, key, label)
                                 for key, label in STORAGE_FIELDS.items())
@@ -122,6 +126,32 @@ class EufySecurityStorageSensor(EufySecurityEntity, SensorEntity):
         return {**super().extra_state_attributes, "baiamonte_storage": True,
                 "storage_metric": self.key, "homebase_name": self.product.name,
                 "source": "S380 native storage report", "read_only": True}
+
+
+class EufySecurityEvidenceReadSensor(EufySecurityEntity, SensorEntity):
+    """Last verified Pro evidence read; does not open a connection or claim reachability."""
+    def __init__(self, coordinator, station, key, label):
+        super().__init__(coordinator, Metadata.parse(station, {"name":"evidence_read_"+key,"label":label,"type":"string"}))
+        self.key=key
+        self._attr_entity_category=EntityCategory.DIAGNOSTIC
+        self._attr_entity_registry_enabled_default=True
+        self._attr_icon="mdi:database-check" if key=="route" else "mdi:clock-check-outline"
+        self._attr_device_class=SensorDeviceClass.TIMESTAMP if key=="updated_at" else None
+
+    @property
+    def _read(self):
+        return self.coordinator._homebase_rosters.get(self.product.serial_no,{})
+
+    @property
+    def native_value(self):
+        if self.key=="updated_at": return successful_read_time(self._read.get("updated_at"))
+        route=self._read.get("connector",{}).get("transport")
+        return route if route in {"native","web"} else None
+
+    @property
+    def extra_state_attributes(self):
+        return {**super().extra_state_attributes,"read_only":True,"last_attempt_status":self._read.get("last_attempt_status","not_read"),
+                "last_successful_read":self._read.get("updated_at"),**self._read.get("connector",{})}
 
 
 class BaiamonteCatalogCoverageSensor(CoordinatorEntity, SensorEntity):
