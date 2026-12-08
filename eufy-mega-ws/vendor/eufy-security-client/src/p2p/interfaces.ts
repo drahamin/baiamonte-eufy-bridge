@@ -360,7 +360,20 @@ export interface AicLatestUpdate {
   event?: Record<string, unknown>;
 }
 
+export interface ProEvidenceConnector {
+  transport: "native" | "web";
+  mode: "native" | "web" | "auto" | "unknown";
+  fallback_used: boolean;
+  read_ms: number;
+  history_read: string;
+  combined_ai: string;
+  event_people: string;
+  roster_status: "loaded" | "empty" | "not_returned";
+}
+
 export interface AicEventData {
+  /** Verified read outcome only: never credentials, paths or peer addresses. */
+  connector?: ProEvidenceConnector;
   record_list: Array<Record<string, unknown>>;
   eventRecordList: Array<Record<string, unknown>>;
   recordPictureList: Array<Record<string, unknown>>;

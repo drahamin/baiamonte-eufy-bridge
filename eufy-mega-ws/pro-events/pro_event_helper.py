@@ -1519,6 +1519,7 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
         "combinedAiStatus": collector.combined_ai_status,
         "eventPersonStatus": collector.ai_table_status,
         "eventPersonRows": collector.ai_table_rows,
+        "rosterReturned": collector.roster_received,
     }
 
 
@@ -1552,15 +1553,18 @@ async def run_with_native(config: dict[str, Any]) -> dict[str, Any]:
             if mode == "auto":
                 # Reserve most of the shared 50-second budget for working Web
                 # fallback, including native worker cleanup before trying it.
-                return await asyncio.wait_for(native, timeout=18)
-            return await native
+                result = await asyncio.wait_for(native, timeout=18)
+            else:
+                result = await native
+            return {**result, "transport": "native", "transportMode": mode, "webFallbackUsed": False}
         except (ImportError, RuntimeError, OSError, ValueError, asyncio.TimeoutError):
             log("Native RTC unavailable; using web control fallback" if mode == "auto" else "Native RTC unavailable")
             if mode == "native":
                 raise
     elif mode == "native":
         raise RuntimeError("Native RTC route unavailable for this request")
-    return await run(config)
+    result = await run(config)
+    return {**result, "transport": "web", "transportMode": mode, "webFallbackUsed": mode == "auto"}
 
 
 async def main() -> None:

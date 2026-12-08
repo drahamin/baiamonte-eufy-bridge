@@ -111,7 +111,7 @@ async def run_native(config, helper):
             helper.log("Native RTC query outcome: "+("rejected" if str(collector.error)=="Native RTC query rejected" else "invalid_json"))
             raise collector.error
         if not collector.done.is_set(): raise RuntimeError("Native RTC evidence unavailable")
-        return {"data":collector.result(),"liveStreamsStarted":0,"transport":"native", "thumbnailResponses":collector.thumbnail_responses,"thumbnailMatches":collector.thumbnail_matches,"thumbnailDecoded":collector.thumbnail_decoded,"thumbnailImages":collector.thumbnail_images,"databaseReadMode":collector.event_read_mode,"combinedAiStatus":collector.combined_ai_status,"eventPersonStatus":collector.ai_table_status,"eventPersonRows":collector.ai_table_rows}
+        return {"data":collector.result(),"liveStreamsStarted":0,"transport":"native", "thumbnailResponses":collector.thumbnail_responses,"thumbnailMatches":collector.thumbnail_matches,"thumbnailDecoded":collector.thumbnail_decoded,"thumbnailImages":collector.thumbnail_images,"databaseReadMode":("combined_ai" if collector.event_read_mode=="aic" else collector.event_read_mode),"combinedAiStatus":collector.combined_ai_status,"eventPersonStatus":collector.ai_table_status,"eventPersonRows":collector.ai_table_rows,"rosterReturned":collector.roster_received}
     finally:
         for task in tasks: task.cancel()
         await asyncio.gather(*tasks,return_exceptions=True)

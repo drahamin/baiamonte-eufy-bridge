@@ -244,7 +244,7 @@ def local_ai_details(record: dict[str, Any], *, s380_person_from_record: bool = 
     pictures = record.get("picture") if isinstance(record.get("picture"), list) else []
     crops = []
     categories: set[str] = set()
-    for picture in pictures[:128]:
+    for image_index, picture in enumerate(pictures[:128]):
         if not isinstance(picture, dict):
             continue
         detection = int(picture.get("detection_type") or 0)
@@ -254,6 +254,7 @@ def local_ai_details(record: dict[str, Any], *, s380_person_from_record: bool = 
         categories.update(detected)
         crops.append(
             {
+                "image_index": image_index,
                 "categories": detected,
                 "recognized": bool(picture.get("person_recog_flag")),
                 "quality": picture.get("crop_pic_quality"),
@@ -440,13 +441,14 @@ def aic_ai_details(record: dict[str, Any]) -> dict[str, Any]:
         "analysis": _safe_ai_value(combined) or {},
         "crops": [
             {
+                "image_index": image_index,
                 "categories": sorted(_truthy_ai_keys(item)),
                 "recognized": bool(item.get("person_recog_flag")),
                 "quality": item.get("crop_pic_quality"),
                 "event_time": _iso(item.get("event_time")),
                 "has_image": bool(_field(item, "crop_path", "cropPath", "thumb_path", "thumbPath")),
             }
-            for item in pictures[:128]
+            for image_index, item in enumerate(pictures[:128])
             if isinstance(item, dict)
         ],
         "evidence_items": len(evidence_rows),

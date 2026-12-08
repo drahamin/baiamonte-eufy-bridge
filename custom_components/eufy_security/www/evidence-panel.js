@@ -55,17 +55,24 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
       const raw = state.state;
       groups.get(key).values[a.storage_metric] = raw !== "unknown" && raw !== "unavailable" && Number.isFinite(Number(raw)) ? `${esc(raw)} ${esc(a.unit_of_measurement || "")}` : "Not reported";
     }
-    return `<section class="section"><h2>S380 storage</h2><p class="sub">Read-only drive information. Unreported values remain unknown.</p><button id="refresh-storage" class="load">Refresh storage</button><span id="storage-message" role="status"></span><div class="table-scroll"><table><thead><tr><th>HomeBase</th><th>Drive</th><th>Recording area</th><th>Used</th><th>Free</th><th>Usage</th></tr></thead><tbody>${[...groups.values()].map(group => `<tr><td>${esc(group.name)}</td>${["capacity", "recording_capacity", "used", "free", "used_percent"].map(key => `<td>${group.values[key] || "Not reported"}</td>`).join("")}</tr>`).join("")}</tbody></table></div></section>`;
+    return `<section class="section"><h2>S380 storage</h2><p class="sub">Read-only drive information. Unreported values remain unknown.</p><button id="refresh-storage" class="load" ${this._storageRefreshing ? "disabled" : ""}>${this._storageRefreshing ? "Reading storage…" : "Refresh storage"}</button><span id="storage-message" role="status"></span><div class="table-scroll"><table><thead><tr><th>HomeBase</th><th>Drive</th><th>Recording area</th><th>Used</th><th>Free</th><th>Usage</th></tr></thead><tbody>${[...groups.values()].map(group => `<tr><td>${esc(group.name)}</td>${["capacity", "recording_capacity", "used", "free", "used_percent"].map(key => `<td>${group.values[key] || "Not reported"}</td>`).join("")}</tr>`).join("")}</tbody></table></div></section>`;
   }
 
   async refreshStorage(button) {
+    if (this._storageRefreshing) return;
+    this._storageRefreshing = true;
     button.disabled = true;
     const status = this.shadowRoot.querySelector("#storage-message");
     try {
       await this._hass.callService("eufy_security", "refresh_homebase_storage", {});
       if (status) status.textContent = " Report requested; values update when the HomeBase replies.";
     } catch { if (status) status.textContent = " Storage request failed; retry when the HomeBase is reachable."; }
-    finally { button.disabled = false; }
+    finally {
+      this._storageRefreshing = false;
+      button.disabled = false;
+      const current = this.shadowRoot.querySelector("#refresh-storage");
+      if (current) { current.disabled = false; current.textContent = "Refresh storage"; }
+    }
   }
 
   liveLimit() {
@@ -152,6 +159,27 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
     }
   }
 
+  connectorMarkup(station) {
+    const connector = station.connector || {};
+    const route = connector.transport === "native" ? "Native connection" : connector.transport === "web" ? "Web recovery connection" : "Connection not reported";
+    const recovery = connector.transport === "web" && connector.fallback_used === true ? " · automatic recovery used" : "";
+    const duration = Number.isFinite(connector.read_ms) && connector.read_ms >= 0 && connector.read_ms <= 60000 ? ` · ${(connector.read_ms / 1000).toFixed(1)} s` : "";
+    const lastRead = Date.parse(station.last_read_at || station.roster_updated_at || "");
+    const when = Number.isFinite(lastRead) ? ` · last successful read ${esc(new Date(lastRead).toLocaleString())}` : "";
+    const warning = station.last_attempt_status === "unavailable" ? '<p class="error" role="status">The latest read failed. Previously loaded people and the last successful read are retained.</p>' : "";
+    const roster = connector.roster_status === "not_returned" ? '<p class="sub">The latest read did not return a face roster. Any retained roster keeps its original read time.</p>' : "";
+    return `<p class="sub connector-read">${route}${recovery}${duration}${when}</p>${warning}${roster}`;
+  }
+
+  recordMediaMarkup(record) {
+    const best = record.recognition_image_url || record.thumbnail_url;
+    const ai = record.ai || {};
+    const crops = [...(Array.isArray(ai.faces) ? ai.faces : []), ...(Array.isArray(ai.crops) ? ai.crops : [])]
+      .filter(item => item?.image_url).slice(0, 8)
+      .map(item => `<figure><button class="protected-image-load" data-image="${esc(item.image_url)}">AI crop</button><figcaption>${esc(item.recognition || (item.recognized ? "Recognized person" : "Unidentified person"))}</figcaption></figure>`).join("");
+    return `<div class="record-media-actions">${best ? `<button class="protected-image-load" data-image="${esc(best)}">Best image</button>` : "No stored image"}${record.video_url ? `<button class="video-load" data-video="${esc(record.video_url)}">Saved video</button>` : " · video unavailable"}</div>${crops ? `<div class="ai-images">${crops}</div>` : ""}`;
+  }
+
   homebaseTablesMarkup() {
     if (!this._hass?.user?.is_admin) return "";
     const data = this._tables;
@@ -160,10 +188,10 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
         const link = person.ha_persons?.[0];
         return `<tr><td data-label="Name">${esc(person.name)}</td><td data-label="Profile">${person.recognized ? "Named profile" : "Unknown profile"}</td><td data-label="HA person">${link ? `<button class="linked-person" data-person="${esc(link.entity_id)}">${esc(link.entity_id)}${link.user_linked ? " · user linked" : ""}</button>` : "No unique HA person match"}</td></tr>`;
       }).join("");
-      return `<h3>${esc(station.name)} · ${esc(station.model)}</h3><p class="sub">${station.roster_status === "loaded" ? `Roster last read ${esc(new Date(station.roster_updated_at).toLocaleString())}` : "This HomeBase has not returned a face roster."}</p>${rows ? `<div class="table-scroll"><table><thead><tr><th>Name</th><th>Profile</th><th>Home Assistant person</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="sub">No roster entries returned.</p>'}`;
+      return `<h3>${esc(station.name)} · ${esc(station.model)}</h3>${this.connectorMarkup(station)}<p class="sub">${station.roster_status === "loaded" ? `Roster last read ${esc(new Date(station.roster_updated_at).toLocaleString())}` : "This HomeBase has not returned a face roster."}</p>${rows ? `<div class="table-scroll"><table><thead><tr><th>Name</th><th>Profile</th><th>Home Assistant person</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="sub">No roster entries returned.</p>'}`;
     }).join("");
-    const recordings = (data?.recordings || []).map((record) => `<tr data-recording-row><td data-label="Recorded">${esc(record.start ? new Date(record.start).toLocaleString() : "Time unknown")}</td><td data-label="Camera">${esc(record.device_name)}</td><td data-label="HomeBase">${esc(record.station_name)}</td><td data-label="Detection">${esc((record.ai?.categories || record.ai_categories || []).join(", ") || "Not classified")}</td><td data-label="People">${esc((record.ai?.recognized_people || record.recognized_people || []).join(", ") || "—")}</td><td data-label="Media" class="media">${record.thumbnail_url ? `<button class="protected-image-load" data-image="${esc(record.thumbnail_url)}">Image</button>` : "No image"}${record.video_url ? `<button class="video-load" data-video="${esc(record.video_url)}">Saved video</button>` : " · video unavailable"}</td></tr>`).join("");
-    return `<section class="section homebase-tables"><h2>HomeBase records & face roster</h2><p class="sub">Read stored tables for the selected time window. Up to 200 recording results. No live video starts.</p><button id="load-tables" class="load" ${this._tablesLoading || this._loading ? "disabled" : ""}>${this._tablesLoading ? "Reading HomeBase…" : "Read HomeBase tables"}</button>${this._tablesError ? `<p class="error" role="alert">${esc(this._tablesError)}</p>` : ""}${data ? `<p class="sub">Last read ${esc(new Date(data.updated_at).toLocaleString())}. ${(data.warnings || []).map(esc).join(" · ")}</p><details open><summary>Face roster</summary>${people || '<p>No compatible HomeBase is ready.</p>'}</details><details open><summary>Recording table · ${(data.recordings || []).length} results</summary><label class="field">Filter camera, person or detection<input id="record-filter" type="search" placeholder="Search loaded recordings"></label><div class="table-scroll"><table><thead><tr><th>Recorded</th><th>Camera</th><th>HomeBase</th><th>Detection</th><th>People</th><th>Stored media</th></tr></thead><tbody>${recordings || '<tr><td colspan="6">No recordings returned for this window. Check warnings above; an empty response does not prove there were no events.</td></tr>'}</tbody></table></div></details>` : ""}</section>`;
+    const recordings = (data?.recordings || []).map((record) => `<tr data-recording-row><td data-label="Recorded">${esc(record.start ? new Date(record.start).toLocaleString() : "Time unknown")}</td><td data-label="Camera">${esc(record.device_name)}</td><td data-label="HomeBase">${esc(record.station_name)}</td><td data-label="Detection">${esc((record.ai?.categories || record.ai_categories || []).join(", ") || "Not classified")}</td><td data-label="People">${esc((record.ai?.recognized_people || record.recognized_people || []).join(", ") || "—")}</td><td data-label="Media" class="media">${this.recordMediaMarkup(record)}</td></tr>`).join("");
+    return `<section class="section homebase-tables"><h2>HomeBase recordings & people</h2><p class="sub">Refresh stored recordings, named sightings and the face roster for the selected window. Up to 200 recording results.</p><button id="load-tables" class="load" ${this._tablesLoading || this._loading ? "disabled" : ""}>${this._tablesLoading ? "Reading HomeBase…" : "Refresh recordings & people"}</button>${this._tablesError ? `<p class="error" role="alert">${esc(this._tablesError)}</p>` : ""}${data ? `<p class="sub">Last read ${esc(new Date(data.updated_at).toLocaleString())}. ${(data.warnings || []).map(esc).join(" · ")}</p><details open><summary>Face roster</summary>${people || '<p>No compatible HomeBase is ready.</p>'}</details><details open><summary>Recording table · ${(data.recordings || []).length} results</summary><label class="field">Filter camera, person or detection<input id="record-filter" type="search" placeholder="Search loaded recordings"></label><div class="table-scroll"><table><thead><tr><th>Recorded</th><th>Camera</th><th>HomeBase</th><th>Detection</th><th>People</th><th>Stored media</th></tr></thead><tbody>${recordings || '<tr><td colspan="6">No recordings returned for this window. Check warnings above; an empty response does not prove there were no events.</td></tr>'}</tbody></table></div></details>` : ""}</section>`;
   }
 
   async refreshSnapshots(button) {
@@ -257,14 +285,23 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
     }));
   }
 
+  protectedEvidencePath(value) {
+    if (typeof value !== "string" || !/^\/api\/baiamonte_eufy\/evidence\/[A-Za-z0-9_-]{1,128}\/(?:thumbnail|recognition-image|video|ai\/[0-9]{1,3})$/.test(value)) {
+      throw new Error("Invalid stored media route");
+    }
+    return value;
+  }
+
   async loadProtectedImage(button) {
     button.disabled = true;
     button.textContent = "Loading…";
     try {
-      const response = await this._hass.fetchWithAuth(button.dataset.image);
+      const response = await this._hass.fetchWithAuth(this.protectedEvidencePath(button.dataset.image));
       if (!response.ok) throw new Error(`Image request returned ${response.status}`);
       if (!button.isConnected) return;
-      const url = URL.createObjectURL(await response.blob());
+      const blob = await response.blob();
+      if (!button.isConnected) return;
+      const url = URL.createObjectURL(blob);
       this._objectUrls.push(url);
       const image = document.createElement("img");
       image.alt = "Eufy evidence image";
@@ -284,9 +321,11 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
     button.disabled = true;
     button.textContent = "Downloading from HomeBase…";
     try {
-      const response = await this._hass.fetchWithAuth(button.dataset.video);
+      const response = await this._hass.fetchWithAuth(this.protectedEvidencePath(button.dataset.video));
       if (!response.ok) throw new Error(await response.text());
-      const url = URL.createObjectURL(await response.blob());
+      const blob = await response.blob();
+      if (!button.isConnected) return;
+      const url = URL.createObjectURL(blob);
       this._objectUrls.push(url);
       const video = document.createElement("video");
       video.controls = true;
@@ -474,6 +513,7 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
       .homebase-tables .table-scroll{max-width:100%;overflow:auto}.homebase-tables table{border-collapse:collapse;width:100%;text-align:left;min-width:650px}.homebase-tables td,.homebase-tables th{padding:12px;border-bottom:1px solid var(--divider-color);vertical-align:top}.homebase-tables summary{cursor:pointer;font-size:18px;font-weight:600;padding:16px 0}.homebase-tables .media{max-width:300px}.homebase-tables img,.homebase-tables video{width:240px;max-height:180px;object-fit:contain}.homebase-tables input{font:inherit;padding:10px;background:var(--card-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color);border-radius:8px}.homebase-tables .load{margin-top:12px}.homebase-tables tr[hidden]{display:none}
       :host{display:block;min-height:100%;background:var(--primary-background-color);color:var(--primary-text-color);font-family:var(--paper-font-body1_-_font-family,system-ui);padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
       *{box-sizing:border-box}main{max-width:1500px;margin:auto;padding:20px}.hero{display:flex;justify-content:space-between;gap:18px;align-items:end;margin-bottom:18px}h1{font-size:clamp(25px,4vw,42px);margin:0}.sub{color:var(--secondary-text-color);margin:6px 0 0}.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:end}.field{display:grid;gap:5px;color:var(--secondary-text-color);font-size:13px}select,button{font:inherit}select,.load{height:42px;border-radius:11px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);padding:0 14px}.load{background:var(--primary-color);color:var(--text-primary-color);border:0;font-weight:700;cursor:pointer}.section{margin:24px 0 10px}.section h2{margin:0 0 4px}.live{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}.camera{padding:0;border:1px solid var(--divider-color);border-radius:16px;overflow:hidden;background:var(--card-background-color);color:var(--primary-text-color)}.camera-preview{position:relative;width:100%;aspect-ratio:16/9;display:grid;place-items:center;background:#05070a}.camera-preview img{width:100%;height:100%;object-fit:cover;display:block}.snapshot-status{position:absolute;z-index:2;top:10px;right:10px;width:13px;height:13px;border:2px solid #fff;border-radius:50%;background:#6f7b8d;box-shadow:0 1px 7px #000}.snapshot-status.current{background:#39d98a}.snapshot-status.stale{background:#ffb020}.snapshot-status.pending{background:#6f7b8d}.snapshot-status.down{background:#ff3b4f}.camera-placeholder{color:#8e98a9;font-size:13px}.camera-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px}.camera-foot>div{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:5px}.camera-foot button,.video-load{border:0;border-radius:9px;padding:8px 10px;margin:0;background:color-mix(in srgb,var(--primary-color) 16%,var(--card-background-color));color:var(--primary-color);font-weight:700;cursor:pointer}.events{display:grid;gap:14px}.event-card{display:grid;grid-template-columns:minmax(260px,40%) 1fr;border:1px solid var(--divider-color);border-radius:17px;overflow:hidden;background:var(--card-background-color)}.media{position:relative;background:#05070a;min-height:180px;display:grid;place-items:center}.media img,.media video{width:100%;height:100%;max-height:430px;object-fit:contain}.media .video-load{position:absolute;bottom:12px;left:12px;background:rgba(12,18,28,.86);color:#fff}.nomedia{color:#99a2b3}.event-copy{padding:16px;min-width:0}.event-head{display:flex;justify-content:space-between;gap:10px}.event-head time,.event-copy p{color:var(--secondary-text-color);font-size:13px}.chips{display:flex;flex-wrap:wrap;gap:6px;margin:11px 0}.chips span{padding:4px 8px;border-radius:999px;background:color-mix(in srgb,var(--primary-color) 15%,transparent);color:var(--primary-color);font-size:12px;font-weight:700}.ai-images{display:flex;gap:8px;overflow:auto;margin:8px 0}.ai-images figure{margin:0;min-width:84px}.ai-images img{width:84px;height:84px;object-fit:cover;border-radius:10px;background:#05070a}.ai-images figcaption{font-size:11px;color:var(--secondary-text-color);max-width:84px}details{border-top:1px solid var(--divider-color);padding-top:10px}summary{cursor:pointer;font-weight:650}pre{white-space:pre-wrap;word-break:break-word;color:var(--secondary-text-color);font-size:12px}.status{padding:24px;border:1px dashed var(--divider-color);border-radius:15px;color:var(--secondary-text-color)}.error{color:var(--error-color)}
+      .homebase-tables td.media{display:table-cell;min-height:0;background:transparent;vertical-align:top}.record-media-actions{display:flex;flex-wrap:wrap;gap:6px;max-width:320px}.homebase-tables .media .video-load{position:static;margin:0}.connector-read{margin:8px 0 12px}
       .protected-image-load{border:0;border-radius:9px;padding:9px 12px;background:rgba(12,18,28,.86);color:#fff;font-weight:700;cursor:pointer}.recognized-people{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:8px 0;color:var(--secondary-text-color);font-size:13px}.recognized-person{border:0;padding:4px 9px;border-radius:999px;background:color-mix(in srgb,#39d98a 18%,transparent);color:#39d98a;font:inherit;font-weight:700}.linked-person{cursor:pointer;text-decoration:underline;text-underline-offset:2px}
       @media(max-width:720px){main{padding:14px}.hero{align-items:start;display:grid}.event-card{grid-template-columns:1fr}.live{grid-template-columns:1fr}.event-head{display:grid}.camera-foot{align-items:start;display:grid}.camera-foot>div{justify-content:flex-start}.camera-foot strong{padding:3px 0}}
       @media(max-width:720px){.homebase-tables .table-scroll table{min-width:0;width:100%}.homebase-tables .table-scroll td{padding:9px;border:0}.homebase-tables .table-scroll td.media{display:block;width:auto;max-width:none;min-height:0}.homebase-tables td.media::before{display:block;margin-bottom:6px}.homebase-tables button{white-space:normal;overflow-wrap:anywhere}}

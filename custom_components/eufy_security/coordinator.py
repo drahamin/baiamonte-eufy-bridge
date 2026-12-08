@@ -33,6 +33,7 @@ from .eufy_security_api.exceptions import (
     WebSocketConnectionException,
 )
 from .model import Config
+from .native_connector import connector_info
 from .evidence import (
     aic_ai_details,
     aic_thumbnail_sources,
@@ -400,11 +401,20 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                             raw_aic = await station.database_query_aic_events(
                                 start.isoformat(), end.isoformat(), min(max_results, 200)
                             )
+                        previous = self._homebase_rosters.get(station.serial_no, {})
+                        connection = connector_info(raw_aic["connector"]) if isinstance(raw_aic.get("connector"), dict) else {}
+                        roster_missing = connection.get("roster_status") == "not_returned"
+                        read_at = datetime.now(timezone.utc).isoformat()
                         self._homebase_rosters[station.serial_no] = {
-                            "people": normalize_face_roster(raw_aic.get("personBasicInfoList", []), station.serial_no),
-                            "updated_at": datetime.now(timezone.utc).isoformat(),
-                            "status": "loaded" if raw_aic.get("personBasicInfoList") else "empty_or_not_returned",
+                            "people": list(previous.get("people", [])) if roster_missing else normalize_face_roster(raw_aic.get("personBasicInfoList", []), station.serial_no),
+                            "updated_at": read_at,
+                            "roster_updated_at": previous.get("roster_updated_at", previous.get("updated_at")) if roster_missing else read_at,
+                            "status": previous.get("status", "not_returned") if roster_missing else ("loaded" if raw_aic.get("personBasicInfoList") else "empty_or_not_returned"),
+                            "connector": connection,
+                            "last_attempt_status": "success",
                         }
+                        notify = getattr(station, "notify_state_update", None)
+                        if callable(notify): notify()
                         station_events = []
                         for record in join_aic_event_data(raw_aic):
                             record["station_sn"] = station.serial_no
@@ -448,6 +458,12 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                             type(exc).__name__,
                         )
                         aic_warning = f"{station.model} AIC: {type(exc).__name__}"
+                if aic_warning:
+                    cached = self._homebase_rosters.setdefault(station.serial_no, {"people": [], "status": "not_returned"})
+                    if cached is not None:
+                        cached["last_attempt_status"] = "unavailable"
+                        notify = getattr(station, "notify_state_update", None)
+                        if callable(notify): notify()
                 if source == "latest":
                     return [], station.model if aic_warning else None, aic_warning
                 if str(station.model).upper().startswith("T9000"):
@@ -607,8 +623,11 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                     self._link_ha_people(linked)
                     person["ha_persons"] = linked.get("ha_persons", [])
             stations.append({"name": station.name, "model": station.model, "people": people,
-                             "roster_updated_at": (cached or {}).get("updated_at"),
-                             "roster_status": cached.get("status", "loaded") if cached else "not_returned"})
+                             "roster_updated_at": (cached or {}).get("roster_updated_at", (cached or {}).get("updated_at")),
+                             "last_read_at": (cached or {}).get("updated_at"),
+                             "roster_status": cached.get("status", "loaded") if cached else "not_returned",
+                             "connector": dict((cached or {}).get("connector", {})),
+                             "last_attempt_status": (cached or {}).get("last_attempt_status", "not_read")})
         return {"stations": stations, "recordings": result["events"], "warnings": result.get("warnings", []),
                 "updated_at": datetime.now(timezone.utc).isoformat(), "limit": 200}
 
@@ -1247,9 +1266,14 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         items = details.get("faces") or details.get("crops") or []
         for index, item in enumerate(items):
             if item.get("has_image"):
-                item["image_url"] = (
-                    f"/api/baiamonte_eufy/evidence/{event['event_id']}/ai/{index}"
-                )
+                image_index = item.get("image_index")
+                if image_index is None:
+                    position = item.get("position")
+                    image_index = position - 1 if type(position) is int else index
+                if type(image_index) is int and 0 <= image_index < 128:
+                    item["image_url"] = (
+                        f"/api/baiamonte_eufy/evidence/{event['event_id']}/ai/{image_index}"
+                    )
 
     def _evidence(self, event_id: str) -> tuple[str, dict]:
         cached = self._evidence_records.get(event_id)
@@ -1435,7 +1459,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         source, record = self._evidence(event_id)
         if source in {"local", "aic"}:
             pictures = record.get("picture") if isinstance(record.get("picture"), list) else []
-            if index < 0 or index >= len(pictures):
+            if index < 0 or index >= len(pictures) or not isinstance(pictures[index], dict):
                 raise ValueError("AI crop does not exist")
             history = record.get("history") if isinstance(record.get("history"), dict) else record
             station_serial = record.get("station_sn") or self._record_field(
@@ -1457,7 +1481,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             return data, image_type.get("mime") or "application/octet-stream"
 
         faces = record.get("ai_faces") if isinstance(record.get("ai_faces"), list) else []
-        if index < 0 or index >= len(faces):
+        if index < 0 or index >= len(faces) or not isinstance(faces[index], dict):
             raise ValueError("AI face does not exist")
         source_url = faces[index].get("face_url")
         parsed = urlparse(source_url or "")

@@ -53,9 +53,9 @@ def test_native_fallback_and_explicit_mode(monkeypatch):
         ns={"Any":object,"os":os,"asyncio":asyncio,"log":lambda _:None,"run":web,"load_native_runner":lambda:native,"__name__":__name__}
         exec(compile(ast.Module(body=[node],type_ignores=[]),str(source),"exec"),ns)
         monkeypatch.setenv("BAIAMONTE_PRO_RTC_TRANSPORT","auto")
-        assert await ns["run_with_native"]({"nativeRtc":{}})=={"ok":True}
+        assert await ns["run_with_native"]({"nativeRtc":{}})=={"ok":True,"transport":"web","transportMode":"auto","webFallbackUsed":True}
         assert calls==["web"];calls.clear()
-        assert await ns["run_with_native"]({"nativeRtc":{"route":1}})=={"ok":True}
+        assert await ns["run_with_native"]({"nativeRtc":{"route":1}})=={"ok":True,"transport":"web","transportMode":"auto","webFallbackUsed":True}
         assert calls==["native","web"];calls.clear()
         assert await ns["run_with_native"]({"nativeRtc":{"route":1},"mode":"snapshot"})=={"ok":True}
         assert calls==["web"];calls.clear()
@@ -76,3 +76,16 @@ assert ns['load_native_runner']().__name__=='run_native'
 """
     result=subprocess.run([sys.executable,"-I","-c",script,str(helper)],capture_output=True,text=True,timeout=10)
     assert result.returncode==0,result.stderr
+
+
+def test_native_success_is_tagged_and_never_opens_web(monkeypatch):
+    import ast, os
+    path=ROOT/"eufy-mega-ws/pro-events/pro_event_helper.py"
+    node=next(n for n in ast.parse(path.read_text()).body if isinstance(n,ast.AsyncFunctionDef) and n.name=="run_with_native")
+    async def native(config,helper):return {"data":{"record_list":[]}}
+    async def web(config):raise AssertionError("native success must not open Web")
+    scope={"Any":object,"os":os,"asyncio":asyncio,"log":lambda _:None,"run":web,"load_native_runner":lambda:native,"__name__":__name__}
+    exec(compile(ast.Module(body=[node],type_ignores=[]),str(path),"exec"),scope)
+    monkeypatch.setenv("BAIAMONTE_PRO_RTC_TRANSPORT","auto")
+    result=asyncio.run(scope["run_with_native"]({"nativeRtc":{"route":1}}))
+    assert result=={"data":{"record_list":[]},"transport":"native","transportMode":"auto","webFallbackUsed":False}
