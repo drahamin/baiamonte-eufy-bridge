@@ -1,0 +1,29 @@
+{
+  "repository": "https://github.com/mega-yfue/eufy-sdk",
+  "pull_request": 685,
+  "commit": "a932f19a2d7811bbbdf3bb40dd5f027f84e6c2b1",
+  "license": "Apache-2.0",
+  "files": [
+    "transport/rtc/signal-client.ts",
+    "transport/rtc/packet.ts",
+    "transport/rtc/call.ts",
+    "transport/rtc/data-channel.ts",
+    "transport/rtc/ice.ts",
+    "transport/rtc/kcp.ts",
+    "transport/rtc/stun.ts",
+    "transport/p2p/codec.ts",
+    "transport/raw-dp.ts",
+    "transport/protobuf.ts",
+    "transport/rtc/pm-live.ts",
+    "transport/rtc/rtp.ts",
+    "transport/p2p/annexb.ts",
+    "transport/p2p/audio-frame.ts",
+    "transport/p2p/video.ts",
+    "transport/p2p/live-trace.ts",
+    "core/logger.ts"
+  ],
+  "adaptation": "Isolated, bounded, read-only control worker. Web RTC remains fallback; no whole SDK/account migration.",
+  "local_modifications": [
+    "data-channel.ts: 16 MiB reassembly and declared-length bounds"
+  ]
+}

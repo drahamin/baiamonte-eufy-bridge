@@ -1,0 +1,65 @@
+import asyncio
+import importlib.util
+import json
+import shutil
+from pathlib import Path
+import pytest
+
+ROOT=Path(__file__).parents[1]
+PATH=ROOT/"eufy-mega-ws/pro-events/native_rtc.py"
+spec=importlib.util.spec_from_file_location("native_adapter_test",PATH)
+adapter=importlib.util.module_from_spec(spec);spec.loader.exec_module(adapter)
+
+def test_owned_worker_closes_and_is_reaped(monkeypatch,tmp_path):
+    if not shutil.which("node"): pytest.skip("Node runtime unavailable")
+    worker=tmp_path/"worker.mjs"
+    worker.write_text('import readline from "node:readline";const r=readline.createInterface({input:process.stdin});r.on("line",line=>{const m=JSON.parse(line);if(m.operation==="initialize")console.log(JSON.stringify({event:"ready"}));else if(m.operation==="close")process.exit(0);else console.log(JSON.stringify({event:"frame",link:1,data:Buffer.from("synthetic-frame").toString("base64")}));});')
+    original=asyncio.create_subprocess_exec
+    async def spawn(*args,**kwargs): return await original(args[0],str(worker),**kwargs)
+    monkeypatch.setattr(adapter.asyncio,"create_subprocess_exec",spawn)
+    async def exercise():
+        oracle=adapter.NativeOracle({"accountId":"synthetic"})
+        await oracle.start();assert oracle.ready.is_set()
+        oracle.send(b"query");link,frame=await asyncio.wait_for(oracle.frames.get(),2)
+        assert link==1 and frame==b"synthetic-frame"
+        await oracle.close();assert oracle.process.returncode==0
+        assert all(t.done() for t in oracle.tasks)
+    asyncio.run(exercise())
+
+def test_connect_failure_is_early_and_worker_is_reaped(monkeypatch,tmp_path):
+    if not shutil.which("node"): pytest.skip("Node runtime unavailable")
+    worker=tmp_path/"failure.mjs";worker.write_text('console.log(JSON.stringify({event:"failure",phase:"login"}));setInterval(()=>{},1000);')
+    original=asyncio.create_subprocess_exec
+    async def spawn(*args,**kwargs): return await original(args[0],str(worker),**kwargs)
+    monkeypatch.setattr(adapter.asyncio,"create_subprocess_exec",spawn)
+    async def exercise():
+        oracle=adapter.NativeOracle({})
+        try:
+            with pytest.raises(RuntimeError,match="connection unavailable"):await asyncio.wait_for(oracle.start(),2)
+        finally:await oracle.close()
+        assert oracle.process.returncode is not None
+    asyncio.run(exercise())
+
+def test_native_fallback_and_explicit_mode(monkeypatch):
+    import ast,os,sys
+    from types import SimpleNamespace
+    source=ROOT/"eufy-mega-ws/pro-events/pro_event_helper.py"
+    tree=ast.parse(source.read_text());node=next(n for n in tree.body if isinstance(n,ast.AsyncFunctionDef) and n.name=="run_with_native")
+    async def exercise():
+        calls=[]
+        async def native(c,h):calls.append("native");raise RuntimeError("not connected")
+        async def web(c):calls.append("web");return {"ok":True}
+        monkeypatch.setitem(sys.modules,"native_rtc",SimpleNamespace(run_native=native))
+        ns={"Any":object,"os":os,"asyncio":asyncio,"log":lambda _:None,"run":web,"__name__":__name__}
+        exec(compile(ast.Module(body=[node],type_ignores=[]),str(source),"exec"),ns)
+        monkeypatch.setenv("BAIAMONTE_PRO_RTC_TRANSPORT","auto")
+        assert await ns["run_with_native"]({"nativeRtc":{}})=={"ok":True}
+        assert calls==["web"];calls.clear()
+        assert await ns["run_with_native"]({"nativeRtc":{"route":1}})=={"ok":True}
+        assert calls==["native","web"];calls.clear()
+        assert await ns["run_with_native"]({"nativeRtc":{"route":1},"mode":"snapshot"})=={"ok":True}
+        assert calls==["web"];calls.clear()
+        monkeypatch.setenv("BAIAMONTE_PRO_RTC_TRANSPORT","native")
+        with pytest.raises(RuntimeError):await ns["run_with_native"]({"nativeRtc":{"route":1}})
+        assert calls==["native"]
+    asyncio.run(exercise())

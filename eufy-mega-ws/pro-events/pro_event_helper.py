@@ -1509,6 +1509,33 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+async def run_with_native(config: dict[str, Any]) -> dict[str, Any]:
+    # A native control call never starts a live view. Keep the verified web PM
+    # media path for explicit still captures until native PM is model-tested.
+    mode = os.environ.get("BAIAMONTE_PRO_RTC_TRANSPORT", "web")
+    if mode not in {"web", "auto", "native"}:
+        raise ValueError("Unsupported Pro RTC transport")
+    if config.get("mode") == "snapshot":
+        return await run(config)
+    if mode != "web" and config.get("nativeRtc"):
+        from native_rtc import run_native
+        import sys
+        try:
+            native = run_native(config, sys.modules[__name__])
+            if mode == "auto":
+                # Reserve most of the shared 50-second budget for working Web
+                # fallback, including native worker cleanup before trying it.
+                return await asyncio.wait_for(native, timeout=18)
+            return await native
+        except (RuntimeError, OSError, ValueError, asyncio.TimeoutError):
+            log("Native RTC unavailable; using web control fallback" if mode == "auto" else "Native RTC unavailable")
+            if mode == "native":
+                raise
+    elif mode == "native":
+        raise RuntimeError("Native RTC route unavailable for this request")
+    return await run(config)
+
+
 async def main() -> None:
     config = json.load(sys.stdin)
     # Budget includes discovery, signing and ICE; leave time for peer/SCTP
@@ -1517,7 +1544,7 @@ async def main() -> None:
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGTERM, task.cancel)
     try:
-        result = await asyncio.wait_for(run(config), timeout=50)
+        result = await asyncio.wait_for(run_with_native(config), timeout=50)
     finally:
         loop.remove_signal_handler(signal.SIGTERM)
     json.dump(result, sys.stdout, separators=(",", ":"))

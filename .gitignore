@@ -7,3 +7,6 @@ eufy-mega-ws/vendor/eufy-security-ws/node_modules/
 **/__pycache__/
 *.py[cod]
 **/coverage/
+
+eufy-mega-ws/vendor/native-rtc/dist/
+eufy-mega-ws/vendor/native-rtc/node_modules/

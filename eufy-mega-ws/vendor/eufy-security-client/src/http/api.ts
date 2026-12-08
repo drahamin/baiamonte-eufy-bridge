@@ -165,6 +165,7 @@ export class HTTPApi extends TypedEmitter<HTTPApiEvents> {
   private apiSetParameters = "v1/app/upload_devs_params";
   private apiGetCiphers = "v2/app/cipher/get_ciphers";
   private nativeCipherRequests = new Map<string, Promise<Ciphers>>();
+  private nativeRtcProvider?: (stationSN: string) => Promise<Record<string, unknown> | undefined>;
   private nativeCipherProvider?: (ids: number[], userID: string, stationSN: string, requiredKey?: "ecc" | "rsa") => Promise<Ciphers>;
 
   private apiEventGetAllVideoRecord = "v2/event/app/get_all_video_record";
@@ -1286,6 +1287,14 @@ export class HTTPApi extends TypedEmitter<HTTPApiEvents> {
       }
     }
     return false;
+  }
+
+  public setNativeRtcProvider(provider: (stationSN: string) => Promise<Record<string, unknown> | undefined>): void {
+    this.nativeRtcProvider = provider;
+  }
+  public async getNativeRtcRecord(stationSN: string): Promise<Record<string, unknown> | undefined> {
+    try { return await this.nativeRtcProvider?.(stationSN); }
+    catch { return undefined; } // A missing native route must not break the established web path.
   }
 
   public setNativeCipherProvider(provider: (ids: number[], userID: string, stationSN: string, requiredKey?: "ecc" | "rsa") => Promise<Ciphers>): void {

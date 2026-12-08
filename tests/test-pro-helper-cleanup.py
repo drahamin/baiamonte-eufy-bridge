@@ -23,7 +23,7 @@ def test_total_budget_cancels_operation_and_removes_signal_handler():
             assert timeout == 50
             return await asyncio.wait_for(coroutine, timeout=0.001)
         loop = SimpleNamespace(add_signal_handler=lambda *args: signals.append("add"), remove_signal_handler=lambda *args: signals.append("remove"))
-        namespace = dict(json=json, signal=signal, sys=SimpleNamespace(stdin=io.StringIO("{}")), run=operation,
+        namespace = dict(json=json, signal=signal, sys=SimpleNamespace(stdin=io.StringIO("{}")), run_with_native=operation,
                          asyncio=SimpleNamespace(current_task=asyncio.current_task, get_running_loop=lambda: loop, wait_for=bounded))
         node = next(n for n in TREE.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "main")
         exec(compile(ast.Module(body=[node], type_ignores=[]), str(PATH), "exec"), namespace)

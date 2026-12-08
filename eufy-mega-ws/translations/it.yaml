@@ -44,6 +44,9 @@ configuration:
   pro_session_compatibility:
     name: Compatibilità sessione Pro
     description: Usa il formato precedente dei messaggi solo per il firmware Pro che lo richiede. Autenticazione Mega invariata.
+  pro_rtc_transport:
+    name: Pro RTC transport
+    description: Web keeps the established path. Auto tries native read-only control with a bounded web fallback. Native is for connection testing; explicit live stills continue through Web.
   pro_signalling_mode:
     name: Formato connessione Pro
     description: Usa il formato di chiamata completo per il firmware Pro che non risponde alle chiamate compatte. Il formato compatto rimane quello predefinito.

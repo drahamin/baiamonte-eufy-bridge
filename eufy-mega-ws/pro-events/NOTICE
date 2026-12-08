@@ -12,3 +12,5 @@ generated locally for this project; it contains no camera or personal imagery.
 Full/compact RTC negotiation, accepted-call acknowledgement and relay configuration
 are adapted from mega-yfue/eufy-sdk src/transport/rtc/{session,peer,signaling}.ts
 (Apache-2.0), with bounded aiortc configuration and per-installation selection.
+
+Native RTC control subset: mega-yfue/eufy-sdk PR #685, commit a932f19a2d7811bbbdf3bb40dd5f027f84e6c2b1 (Apache-2.0). See vendor/native-rtc/PROVENANCE.json and LICENSE. The bounded Baiamonte worker is new adapter code; existing web media remains in use. PPCS relay handshake adapted from upstream PRs #474/#665 with sender, identity and lifecycle guards.

@@ -1,0 +1,4 @@
+const ts=require("../eufy-security-client/node_modules/typescript");
+const fs=require("node:fs"),path=require("node:path");
+function walk(dir){for(const e of fs.readdirSync(dir,{withFileTypes:true})){const p=path.join(dir,e.name);if(e.isDirectory()){if(e.name!=="__tests__")walk(p);}else if(p.endsWith(".ts")){const out=p.replace("/src/","/dist/").replace(/\.ts$/,".js");fs.mkdirSync(path.dirname(out),{recursive:true});const result=ts.transpileModule(fs.readFileSync(p,"utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022,verbatimModuleSyntax:true},reportDiagnostics:true});if(result.diagnostics?.some(d=>d.category===ts.DiagnosticCategory.Error))throw Error("Native RTC transpilation failed");fs.writeFileSync(out,result.outputText);}}}
+walk(path.join(__dirname,"src"));

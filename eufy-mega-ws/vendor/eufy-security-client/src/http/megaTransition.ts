@@ -409,6 +409,14 @@ export class MegaTransition {
       if (!mega.hasValidSession()) return {};
       return mega.getSecurityCiphers(ids, userID, stationSN, requiredKey);
     });
+    transport.setNativeRtcProvider(async (stationSN) => {
+      if (!this.megaLoggedIn) return undefined;
+      const device = (await this.loadNativeInventory()).devices?.find(item => item.device_sn === stationSN);
+      if (!device) return undefined;
+      return { p2p_did: device.p2p_did, p2p_license: device.p2p_license,
+        signaling_servers: device.signaling_servers, main_sw_version: device.main_sw_version,
+        webrtc_sdk_version: device.webrtc_sdk_version };
+    });
     return transport;
   }
 

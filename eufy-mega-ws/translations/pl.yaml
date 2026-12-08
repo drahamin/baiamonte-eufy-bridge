@@ -44,6 +44,9 @@ configuration:
   pro_session_compatibility:
     name: Zgodność sesji Pro
     description: Używa wcześniejszego formatu wiadomości tylko dla oprogramowania Pro, które go wymaga. Uwierzytelnianie Mega pozostaje aktywne.
+  pro_rtc_transport:
+    name: Pro RTC transport
+    description: Web keeps the established path. Auto tries native read-only control with a bounded web fallback. Native is for connection testing; explicit live stills continue through Web.
   pro_signalling_mode:
     name: Format połączenia Pro
     description: Używa pełnego formatu wywołania dla oprogramowania Pro, które nie odpowiada na wywołania kompaktowe. Format kompaktowy pozostaje domyślny.
