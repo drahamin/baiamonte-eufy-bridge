@@ -515,3 +515,45 @@ def test_combined_history_is_daily_newest_first_and_uses_one_deadline():
         assert c.done.is_set() and deadline.cancelled()
         assert all(r["device_sn"]!="hub" for r in c.result()["record_list"])
     asyncio.run(exercise())
+
+
+def test_native_calendar_ai_query_returns_records_when_whole_table_is_empty():
+    async def run():
+        oracle=type("Oracle",(),{"frames":[],"send":lambda self,frame:self.frames.append(frame)})()
+        c=COLLECTOR_NAMESPACE["EventCollector"]({"accountId":"synthetic","startSeconds":1,"endSeconds":2,"_nativeCombinedFirst":True},oracle)
+        c.send_initial()
+        c.add_response({"cmd":10000,"transaction":c.roster_transaction,"data":[{"person_id":7,"name":"Synthetic"}]})
+        wire=json.loads(oracle.frames[-1][16:])["payload"]
+        assert c.phase=="combined_ai" and wire["cmd"]==10011
+        c.add_response({"cmd":10011,"transaction":c.pending_transaction,"data":[{"table_name":"history_record_info","payload":[{"record_id":1,"device_sn":"synthetic-camera","start_time":1,"person_id":7}]}]})
+        assert len(c.records)==1 and c.people[0]["name"]=="Synthetic"
+        assert c.events==[{"record_id":1,"person_id":7}]
+        if c.phase=="event_people": c.add_response({"cmd":10000,"transaction":c.pending_transaction,"data":[]})
+        assert c.done.is_set()
+        assert all(json.loads(frame[16:])["payload"]["cmd"]!=10066 for frame in oracle.frames)
+    asyncio.run(run())
+
+
+def test_native_empty_calendar_query_falls_back_once_to_bounded_whole_table():
+    async def run():
+        oracle=type("Oracle",(),{"frames":[],"send":lambda self,frame:self.frames.append(frame)})()
+        c=COLLECTOR_NAMESPACE["EventCollector"]({"accountId":"synthetic","startSeconds":1,"endSeconds":2,"_nativeCombinedFirst":True},oracle)
+        c.phase="initial";c.send_event_initial()
+        c.add_response({"cmd":10011,"transaction":c.pending_transaction,"data":[]})
+        assert c.event_read_mode=="history_table"
+        wire=json.loads(oracle.frames[-1][16:])["payload"]
+        assert wire["cmd"]==10000 and wire["table"]=="history_record_info"
+        c.add_response({"cmd":10000,"transaction":c.pending_transaction,"data":[]})
+        assert c.done.is_set() and len(oracle.frames)==2
+    asyncio.run(run())
+
+
+def test_native_calendar_timeout_keeps_the_existing_table_fallback():
+    async def run():
+        oracle=type("Oracle",(),{"frames":[],"send":lambda self,frame:self.frames.append(frame)})()
+        c=COLLECTOR_NAMESPACE["EventCollector"]({"accountId":"synthetic","startSeconds":1,"endSeconds":2,"_nativeCombinedFirst":True},oracle)
+        c.phase="initial";c.send_event_initial();c.skip_combined_ai()
+        assert c.combined_ai_status=="timed_out" and c.event_read_mode=="history_table"
+        c.add_response({"cmd":10000,"transaction":c.pending_transaction,"data":[]})
+        assert c.done.is_set() and len(oracle.frames)==2
+    asyncio.run(run())

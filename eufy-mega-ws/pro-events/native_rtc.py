@@ -67,6 +67,7 @@ class NativeOracle:
         await asyncio.gather(*self.tasks, return_exceptions=True)
 
 async def run_native(config, helper):
+    config={**config, "_nativeCombinedFirst":True}
     oracle=NativeOracle(config)
     collector=(helper.ImageCollector(config,oracle) if config.get("mode")=="image" else helper.EventCollector(config,oracle))
     tasks=[]

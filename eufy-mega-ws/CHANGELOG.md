@@ -1,3 +1,10 @@
+## 1.6.98
+
+- Companion 9.6.68 preserves ordered video, stream lifecycle and evidence events instead of coalescing away keyframes. Replaceable property updates still coalesce; pending media is capped at 4 MiB and the total queue at 512 events.
+
+- Use the native app's calendar-day combined history/AI query before whole-table reads. A Pro can expose its roster while returning an empty whole recording table; the independent AI query must still run.
+- Preserve a single bounded whole-table fallback after an empty, refused or timed-out native calendar query. Web evidence behavior, read-only command guards and the shared worker deadline remain unchanged.
+
 ## 1.6.97
 
 - Request a bounded 4 MiB native UDP receive buffer for Pro table bursts; a refused or clamped OS request remains nonfatal and observable.

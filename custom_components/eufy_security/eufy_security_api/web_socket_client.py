@@ -41,6 +41,10 @@ class WebSocketClient:
         self._pending_events: OrderedDict[tuple, dict] = OrderedDict()
         self._event_ready = asyncio.Event()
         self._event_errors = 0
+        self._ordered_event_seq = 0
+        self._pending_media_bytes = 0
+        self._event_media_sizes: dict[tuple, int] = {}
+        self._dropped_media = 0
 
     async def connect(self):
         """Set up web socket connection"""
@@ -71,6 +75,8 @@ class WebSocketClient:
             await asyncio.gather(self.event_task, return_exceptions=True)
             self.event_task = None
         self._pending_events.clear()
+        self._event_media_sizes.clear()
+        self._pending_media_bytes = 0
         self._event_ready.clear()
         if self.socket is not None:
             await self.socket.close()
@@ -123,7 +129,7 @@ class WebSocketClient:
             _LOGGER.error("Unable to process WebSocket message: %s", type(exc).__name__)
 
     def _queue_event(self, payload: dict) -> None:
-        """Coalesce repetitive bridge events without losing the newest state."""
+        """Coalesce state snapshots; preserve media, lifecycle and evidence order."""
         event = payload.get("event") or {}
         key = (
             event.get("source"),
@@ -131,12 +137,33 @@ class WebSocketClient:
             event.get("event"),
             event.get("name"),
         )
+        # Video packets are interdependent: replacing an IDR/SPS with a later
+        # P-frame makes every subsequent packet undecodable. Other replies and
+        # lifecycle events also represent actions, rather than replaceable state.
+        if event.get("event") not in ("property changed", "raw property changed", "property metadata changed"):
+            self._ordered_event_seq = getattr(self, "_ordered_event_seq", 0) + 1
+            key = (*key, self._ordered_event_seq)
+        buffer = event.get("buffer")
+        media_size = len(buffer.get("data", [])) if isinstance(buffer, dict) and isinstance(buffer.get("data"), list) else 0
+        sizes = self._event_media_sizes
+        if media_size + self._pending_media_bytes > 4 * 1024 * 1024:
+            self._dropped_media = min(self._dropped_media + 1, 1_000_000)
+            if self._dropped_media == 1 or self._dropped_media % 100 == 0:
+                _LOGGER.warning("Eufy media burst exceeded the bounded event queue")
+            return
         if key in self._pending_events:
             self._pending_events.pop(key)
+            self._pending_media_bytes -= sizes.pop(key, 0)
         elif len(self._pending_events) >= 512:
-            self._pending_events.popitem(last=False)
+            # Prefer dropping an old state snapshot over a queued keyframe.
+            oldest = next((item for item in self._pending_events if len(item) == 4), next(iter(self._pending_events)))
+            self._pending_events.pop(oldest)
+            self._pending_media_bytes -= sizes.pop(oldest, 0)
             _LOGGER.warning("Dropped oldest Eufy event from the bounded Core queue")
         self._pending_events[key] = payload
+        if media_size:
+            sizes[key] = media_size
+            self._pending_media_bytes += media_size
         self._event_ready.set()
 
     async def _process_events(self) -> None:
@@ -145,7 +172,9 @@ class WebSocketClient:
             while True:
                 await self._event_ready.wait()
                 while self._pending_events:
-                    _, payload = self._pending_events.popitem(last=False)
+                    key, payload = self._pending_events.popitem(last=False)
+                    size = getattr(self, "_event_media_sizes", {}).pop(key, 0)
+                    self._pending_media_bytes = max(0, getattr(self, "_pending_media_bytes", 0) - size)
                     if self.message_callback is not None:
                         try:
                             await self.message_callback(payload)
