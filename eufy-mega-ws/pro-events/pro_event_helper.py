@@ -604,6 +604,11 @@ class EventCollector:
         self.oracle.send(build_table_query(self.account_id, "person_basic_info", self.next_segment(), self.roster_transaction))
 
     def send_event_initial(self) -> None:
+        # Native app/SDK recording reads use calendar-day COMBINATION_WITH_AI.
+        # A successful whole-table read may be empty on otherwise active Pros.
+        if self.config.get("_nativeCombinedFirst") is True:
+            self.send_combined_ai()
+            return
         self.oracle.send(
             build_event_query(
                 self.account_id,
@@ -700,6 +705,10 @@ class EventCollector:
             self.ai_table_timer.cancel()
             self.ai_table_timer = None
         self.pending_transaction = None
+        if not self.records and self.config.get("_nativeCombinedFirst") is True and self.event_read_mode == "aic":
+            self.phase = "initial"
+            self.send_event_fallback()
+            return
         self.phase = "filters"
         self.send_next_filter_or_thumbnails()
 
@@ -744,6 +753,10 @@ class EventCollector:
             if self.ai_table_timer is not None:
                 self.ai_table_timer.cancel()
                 self.ai_table_timer = None
+            if not self.records and self.config.get("_nativeCombinedFirst") is True and self.event_read_mode == "aic":
+                self.phase = "initial"
+                self.send_event_fallback()
+                return
             self.phase = "filters"
             self.send_next_filter_or_thumbnails()
             return
