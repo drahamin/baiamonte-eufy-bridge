@@ -12,7 +12,8 @@ export class VideoUnitAssembler {
     data: Buffer,
     sequence: number,
     timestamp: number,
-    keyframe: boolean
+    keyframe: boolean,
+    declaredLength = data.length
   ): { data: Buffer; keyframe: boolean } | undefined {
     const startsUnit =
       data.length >= 4 && data[0] === 0 && data[1] === 0 && (data[2] === 1 || (data[2] === 0 && data[3] === 1));
@@ -30,7 +31,7 @@ export class VideoUnitAssembler {
     }
     unit.chunks.push(data);
     // A full chunk alone does not prove the end of an access unit.
-    if (data.length === 64000) return undefined;
+    if (declaredLength === 64000) return undefined;
     this.reset();
     return { data: Buffer.concat(unit.chunks, unit.bytes), keyframe: unit.keyframe };
   }

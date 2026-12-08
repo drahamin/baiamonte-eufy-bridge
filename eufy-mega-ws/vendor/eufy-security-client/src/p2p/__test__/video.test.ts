@@ -54,3 +54,11 @@ it("assembles bounded high-resolution floodlight keyframes past the doorbell lim
  a.push(first(),8,2000,true);for(let n=1;n<34;n++)expect(a.push(Buffer.alloc(64000,0x11),8,2000+n*10,false)).toBeUndefined();
  expect(a.push(tail,8,2400,false)).toBeUndefined();
 });
+
+
+it("uses each wire header's declared split length rather than decrypted byte length",()=>{
+ const a=new VideoUnitAssembler();
+ const start=first().subarray(0,63972),tail=Buffer.alloc(100,0x22);
+ expect(a.push(start,7,1000,true,64000)).toBeUndefined();
+ expect(a.push(tail,7,1020,false,128)).toEqual({data:Buffer.concat([start,tail]),keyframe:true});
+});
