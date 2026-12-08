@@ -70,3 +70,8 @@ export function readOnlyQuery(cmd, body) {
       !/\.\.|[\\\0\n\r]|:\/\//.test(x.file),
   );
 }
+
+export function nativeCommandBody(cmd,body,channel){
+ if(!readOnlyQuery(cmd,body))throw Error("Unsupported native query");
+ return Buffer.from(JSON.stringify({...JSON.parse(body.toString().replace(/\0+$/,"")),mChannel:channel,mValue3:0}));
+}

@@ -1509,6 +1509,20 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def load_native_runner():
+    # HA's isolated/safe-path Python may omit the script directory from sys.path.
+    # Resolve only this shipped sibling, never a working-directory module.
+    import importlib.util
+    from pathlib import Path
+    path = Path(__file__).resolve().with_name("native_rtc.py")
+    spec = importlib.util.spec_from_file_location("baiamonte_native_rtc", path)
+    if spec is None or spec.loader is None:
+        raise ImportError("Native RTC adapter is unavailable")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.run_native
+
+
 async def run_with_native(config: dict[str, Any]) -> dict[str, Any]:
     # A native control call never starts a live view. Keep the verified web PM
     # media path for explicit still captures until native PM is model-tested.
@@ -1518,16 +1532,16 @@ async def run_with_native(config: dict[str, Any]) -> dict[str, Any]:
     if config.get("mode") == "snapshot":
         return await run(config)
     if mode != "web" and config.get("nativeRtc"):
-        from native_rtc import run_native
         import sys
         try:
+            run_native = load_native_runner()
             native = run_native(config, sys.modules[__name__])
             if mode == "auto":
                 # Reserve most of the shared 50-second budget for working Web
                 # fallback, including native worker cleanup before trying it.
                 return await asyncio.wait_for(native, timeout=18)
             return await native
-        except (RuntimeError, OSError, ValueError, asyncio.TimeoutError):
+        except (ImportError, RuntimeError, OSError, ValueError, asyncio.TimeoutError):
             log("Native RTC unavailable; using web control fallback" if mode == "auto" else "Native RTC unavailable")
             if mode == "native":
                 raise
@@ -1577,6 +1591,8 @@ if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["--codec-selftest"]:
             codec_selftest()
+        elif sys.argv[1:] == ["--native-selftest"]:
+            assert load_native_runner().__name__ == "run_native"
         else:
             asyncio.run(main())
     except Exception as error:

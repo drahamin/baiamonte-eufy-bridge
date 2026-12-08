@@ -1,3 +1,10 @@
+## 1.6.94
+
+- Load the native Python adapter from its exact shipped path, including isolated/safe-path interpreters. Missing native modules now fall back to Web in auto mode.
+- Preserve the app's explicit station-channel JSON envelope for native read-only queries. Accept the inventory's alternate firmware field for authenticated GCM framing.
+- Bound native inventory lookup to three seconds before falling back; retain the shared helper deadline and all owned-session cleanup.
+- Add an isolated-Python loader regression and native-envelope tests. Web remains the default and handles all explicit still captures.
+
 ## 1.6.93
 
 - Complete the PPCS relay list, hello, port, request and ready handshake; start after an accepted lookup instead of waiting through direct retries. Validate the selected relay and device identity, cancel losing timers, and keep one overall connection deadline.

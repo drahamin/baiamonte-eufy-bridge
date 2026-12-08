@@ -128,7 +128,7 @@ jobs:
       - name: Install exact dependencies
         run: |
           npm ci
-          npm install --no-save /tmp/eufy-security-client-4.1.1-mega.63.tgz
+          npm install --no-save /tmp/eufy-security-client-4.1.1-mega.64.tgz
 
       - name: Run unit tests
         run: npm test -- --runInBand
@@ -205,6 +205,10 @@ jobs:
         run: |
           docker run --rm --entrypoint node eufy-mega-ws:test --input-type=module -e "await import('/opt/baiamonte-pro-events/native-rtc/transport/rtc/signal-client.js'); await import('/opt/baiamonte-pro-events/native-rtc/transport/rtc/data-channel.js'); const {rawDpCodec}=await import('/opt/baiamonte-pro-events/native-rtc/transport/raw-dp.js'); if(rawDpCodec.nested(Buffer.from([8,1]))?.[0]?.value!==1n) process.exit(1)"
 
+      - name: Verify isolated Python native loader
+        run: |
+          docker run --rm --entrypoint /opt/baiamonte-pro-events/venv/bin/python eufy-mega-ws:test -I /opt/baiamonte-pro-events/pro_event_helper.py --native-selftest
+
       - name: Verify native worker input rejection
         run: |
           set +e
@@ -217,4 +221,4 @@ jobs:
       - name: Verify runtime client
         run: |
           docker run --rm --entrypoint node eufy-mega-ws:test --input-type=module -e \
-            "import client from '/usr/src/app/node_modules/eufy-security-ws/node_modules/eufy-security-client/package.json' with { type: 'json' }; const contract = await import('/usr/src/app/node_modules/eufy-security-ws/dist/lib/const.js'); if (client.version !== '4.1.1-mega.63' || contract.maxSchemaVersion !== 21) process.exit(1); await import('/usr/src/app/node_modules/eufy-security-ws/dist/lib/index.js')"
+            "import client from '/usr/src/app/node_modules/eufy-security-ws/node_modules/eufy-security-client/package.json' with { type: 'json' }; const contract = await import('/usr/src/app/node_modules/eufy-security-ws/dist/lib/const.js'); if (client.version !== '4.1.1-mega.64' || contract.maxSchemaVersion !== 21) process.exit(1); await import('/usr/src/app/node_modules/eufy-security-ws/dist/lib/index.js')"

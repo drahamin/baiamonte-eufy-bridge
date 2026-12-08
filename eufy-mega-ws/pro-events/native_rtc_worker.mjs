@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { isIP } from "node:net";
-import { nativeInputs, readOnlyQuery } from "./native_rtc_protocol.mjs";
+import { nativeInputs, readOnlyQuery, nativeCommandBody } from "./native_rtc_protocol.mjs";
 import { RtcSignalClient } from "./native-rtc/transport/rtc/signal-client.js";
 import { priv1, kcpMulti } from "./native-rtc/transport/rtc/data-channel.js";
 import { decodePortalFrame } from "./portal_frame.cjs";
@@ -150,7 +150,7 @@ function command(m) {
   if (!readOnlyQuery(cmd, body)) return finish(1);
   pending++;
   void channel
-    .command(cmd, body, frame[12], frame[14])
+    .command(cmd, nativeCommandBody(cmd, body, frame[12]), frame[12], frame[14])
     .then((reply) => {
       if (closing) return;
       const h = Buffer.from(frame.subarray(0, 16));
