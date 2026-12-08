@@ -13,7 +13,7 @@ RUN \
     && npm ci --no-audit --no-fund \
     && npm run build \
     && npm pack --ignore-scripts --pack-destination /tmp \
-    && test -s /tmp/eufy-security-client-4.1.1-mega.63.tgz
+    && test -s /tmp/eufy-security-client-4.1.1-mega.64.tgz
 
 COPY vendor/native-rtc/ /build/native-rtc/
 RUN node /build/native-rtc/build.cjs
@@ -24,7 +24,7 @@ RUN apk add --no-cache nodejs npm
 
 WORKDIR /build/eufy-security-ws
 COPY vendor/eufy-security-ws/ ./
-COPY --from=client-builder /tmp/eufy-security-client-4.1.1-mega.63.tgz /tmp/eufy-security-client-4.1.1-mega.63.tgz
+COPY --from=client-builder /tmp/eufy-security-client-4.1.1-mega.64.tgz /tmp/eufy-security-client-4.1.1-mega.64.tgz
 
 # Compile the exact schema-21 server source and retain only its locked runtime dependencies.
 RUN \
@@ -34,7 +34,7 @@ RUN \
     && npm ci --no-audit --no-fund \
     && rm -rf node_modules/eufy-security-client \
     && mkdir -p node_modules/eufy-security-client \
-    && tar -xzf /tmp/eufy-security-client-4.1.1-mega.63.tgz \
+    && tar -xzf /tmp/eufy-security-client-4.1.1-mega.64.tgz \
         --strip-components=1 \
         -C node_modules/eufy-security-client \
     && npm run build \
@@ -71,10 +71,10 @@ COPY --from=server-builder /build/eufy-security-ws/node_modules ./node_modules
 COPY --from=server-builder /build/eufy-security-ws/package.json ./package.json
 COPY --from=server-builder /build/eufy-security-ws/LICENSE ./LICENSE
 
-COPY --from=client-builder /tmp/eufy-security-client-4.1.1-mega.63.tgz /tmp/eufy-security-client-4.1.1-mega.63.tgz
+COPY --from=client-builder /tmp/eufy-security-client-4.1.1-mega.64.tgz /tmp/eufy-security-client-4.1.1-mega.64.tgz
 
 # eufy-security-ws 3.1.0 pins client 4.1.0 exactly. Replace that package with the compatible
-# 4.1.1-mega.63 source build carrying authenticated HomeBase 3 media decode
+# 4.1.1-mega.64 source build carrying authenticated HomeBase 3 media decode
 # and cipher-0 standalone-camera live-view support,
 # evidence-ranked native catalogs, safe value profiles, T9000, and snapshot fixes.
 RUN \
@@ -83,19 +83,19 @@ RUN \
     && case "$(node --version)" in v24.*) ;; *) echo "Expected Node 24" >&2; exit 1 ;; esac \
     && rm -rf node_modules/eufy-security-client \
     && mkdir -p node_modules/eufy-security-client \
-    && tar -xzf /tmp/eufy-security-client-4.1.1-mega.63.tgz \
+    && tar -xzf /tmp/eufy-security-client-4.1.1-mega.64.tgz \
         --strip-components=1 \
         -C node_modules/eufy-security-client \
     && package_tmp="$(mktemp)" \
-    && jq '.dependencies["eufy-security-client"] = "4.1.1-mega.63"' \
+    && jq '.dependencies["eufy-security-client"] = "4.1.1-mega.64"' \
         package.json > "${package_tmp}" \
     && mv "${package_tmp}" package.json \
-    && test "$(node -p "require('./node_modules/eufy-security-client/package.json').version")" = "4.1.1-mega.63" \
+    && test "$(node -p "require('./node_modules/eufy-security-client/package.json').version")" = "4.1.1-mega.64" \
     && grep -q "retrying request after fresh key exchange" \
         node_modules/eufy-security-client/build/http/megaApi.js \
     && grep -q "snapshotCache" node_modules/eufy-security-client/build/eufysecurity.js \
     && grep -q "or_and" node_modules/eufy-security-client/build/http/station.js \
-    && rm /tmp/eufy-security-client-4.1.1-mega.63.tgz
+    && rm /tmp/eufy-security-client-4.1.1-mega.64.tgz
 
 COPY dashboard/ /opt/baiamonte-eufy-dashboard/
 COPY pro-events/ /opt/baiamonte-pro-events/
@@ -115,6 +115,7 @@ RUN \
     && echo "1cf0326ab7b14a986af654d704f2eadcd9edb5e1290ca3f1a53a819d2054ea6a  /opt/baiamonte-pro-events/worker/libsctp_0_0_4.js" | sha256sum -c - \
     && echo "f9b49bca7611956f75f6198d1d05f5132e72a1fd1002522c15db15114584b227  /opt/baiamonte-pro-events/worker/libsctp_0_0_4.wasm" | sha256sum -c - \
     && chmod 0755 /opt/baiamonte-pro-events/pro_event_helper.py \
+    && /opt/baiamonte-pro-events/venv/bin/python -I /opt/baiamonte-pro-events/pro_event_helper.py --native-selftest \
     && /opt/baiamonte-pro-events/venv/bin/python /opt/baiamonte-pro-events/pro_event_helper.py --codec-selftest \
     && (node /opt/baiamonte-pro-events/sctp_oracle.cjs </dev/null >/tmp/sctp-selftest.out 2>/tmp/sctp-selftest.err & \
         oracle_pid=$!; ready=0; \

@@ -50,7 +50,7 @@ def test_native_fallback_and_explicit_mode(monkeypatch):
         async def native(c,h):calls.append("native");raise RuntimeError("not connected")
         async def web(c):calls.append("web");return {"ok":True}
         monkeypatch.setitem(sys.modules,"native_rtc",SimpleNamespace(run_native=native))
-        ns={"Any":object,"os":os,"asyncio":asyncio,"log":lambda _:None,"run":web,"__name__":__name__}
+        ns={"Any":object,"os":os,"asyncio":asyncio,"log":lambda _:None,"run":web,"load_native_runner":lambda:native,"__name__":__name__}
         exec(compile(ast.Module(body=[node],type_ignores=[]),str(source),"exec"),ns)
         monkeypatch.setenv("BAIAMONTE_PRO_RTC_TRANSPORT","auto")
         assert await ns["run_with_native"]({"nativeRtc":{}})=={"ok":True}
@@ -63,3 +63,16 @@ def test_native_fallback_and_explicit_mode(monkeypatch):
         with pytest.raises(RuntimeError):await ns["run_with_native"]({"nativeRtc":{"route":1}})
         assert calls==["native"]
     asyncio.run(exercise())
+
+def test_loader_works_with_isolated_python():
+    import subprocess,sys
+    helper=ROOT/"eufy-mega-ws/pro-events/pro_event_helper.py"
+    script="""import ast,sys
+from pathlib import Path
+p=Path(sys.argv[1]);node=next(n for n in ast.parse(p.read_text()).body if isinstance(n,ast.FunctionDef) and n.name=='load_native_runner')
+ns={'__file__':str(p)}
+exec(compile(ast.Module(body=[node],type_ignores=[]),str(p),'exec'),ns)
+assert ns['load_native_runner']().__name__=='run_native'
+"""
+    result=subprocess.run([sys.executable,"-I","-c",script,str(helper)],capture_output=True,text=True,timeout=10)
+    assert result.returncode==0,result.stderr

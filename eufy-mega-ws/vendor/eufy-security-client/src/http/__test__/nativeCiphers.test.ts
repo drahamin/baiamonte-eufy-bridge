@@ -376,3 +376,13 @@ it("scopes native RTC inputs to an exact station without replaying login", async
   transition.megaLoggedIn=false;expect(await provider("T9000SYNTHETIC")).toBeUndefined();
  }finally{initialize.mockRestore();}
 });
+
+it("bounds pending native RTC inventory and preserves Web fallback",async()=>{
+ jest.useFakeTimers();
+ try{
+  const api=compatibilityApi();api.setNativeRtcProvider(()=>new Promise(()=>undefined));
+  const result=api.getNativeRtcRecord("T9000SYNTHETIC");
+  await jest.advanceTimersByTimeAsync(3000);
+  expect(await result).toBeUndefined();expect(jest.getTimerCount()).toBe(0);
+ }finally{jest.useRealTimers();}
+});

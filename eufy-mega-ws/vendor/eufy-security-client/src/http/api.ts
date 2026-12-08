@@ -1293,8 +1293,15 @@ export class HTTPApi extends TypedEmitter<HTTPApiEvents> {
     this.nativeRtcProvider = provider;
   }
   public async getNativeRtcRecord(stationSN: string): Promise<Record<string, unknown> | undefined> {
-    try { return await this.nativeRtcProvider?.(stationSN); }
-    catch { return undefined; } // A missing native route must not break the established web path.
+    if (!this.nativeRtcProvider) return undefined;
+    let timeout: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        this.nativeRtcProvider(stationSN),
+        new Promise<undefined>(resolve => { timeout = setTimeout(() => resolve(undefined), 3000); }),
+      ]);
+    } catch { return undefined; } // Missing native inventory must not hold the working Web path.
+    finally { if (timeout) clearTimeout(timeout); }
   }
 
   public setNativeCipherProvider(provider: (ids: number[], userID: string, stationSN: string, requiredKey?: "ecc" | "rsa") => Promise<Ciphers>): void {
