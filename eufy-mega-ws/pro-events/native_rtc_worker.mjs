@@ -46,6 +46,13 @@ const diagnosticKinds = new Set([
   "trying",
   "turn_offered",
   "candidate_signalled",
+  "ice_role_conflict",
+  "ice_role_changed",
+  "ice_error",
+  "ice_response_mismatch",
+  "peer_controlling",
+  "peer_controlled",
+
 
 ]);
 function report() {

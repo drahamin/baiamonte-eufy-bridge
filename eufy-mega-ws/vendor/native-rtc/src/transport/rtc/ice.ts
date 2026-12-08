@@ -75,6 +75,8 @@ export class IceAgent extends EventEmitter<IceEvents> {
   private readonly tie = randomBytes(8);
   private readonly pairs: Pair[] = [];
   private readonly checks = new Map<string, Pair>();
+  private readonly checkRoles = new Map<string, boolean>();
+  private controlling: boolean;
   private readonly pending = new Map<string, (m: StunMessage) => void>();
   private readonly permitted = new Set<string>();
   private readonly timers: NodeJS.Timeout[] = [];
@@ -93,6 +95,7 @@ export class IceAgent extends EventEmitter<IceEvents> {
     private readonly juice = false,
   ) {
     super();
+    this.controlling = juice;
     this.socket.on("message", (msg, from) => this.onDatagram(msg, from));
   }
 
@@ -146,12 +149,13 @@ export class IceAgent extends EventEmitter<IceEvents> {
   private check(pair: Pair): void {
     const id = randomBytes(12);
     this.checks.set(id.toString("hex"), pair);
+    this.checkRoles.set(id.toString("hex"), this.controlling);
     const attrs: [number, Buffer][] = [
       [Attr.USERNAME, Buffer.from(`${this.remote.ufrag}:${this.ufrag}`)],
       [Attr.PRIORITY, u32(PRFLX_PRIORITY)],
-      [this.juice ? Attr.CONTROLLING : Attr.CONTROLLED, this.tie],
+      [this.controlling ? Attr.CONTROLLING : Attr.CONTROLLED, this.tie],
     ];
-    if (this.juice && pair === this.selected) attrs.push([Attr.USE_CANDIDATE, Buffer.alloc(0)]);
+    if (this.controlling && pair === this.selected) attrs.push([Attr.USE_CANDIDATE, Buffer.alloc(0)]);
     this.sendVia(pair, encodeStun(Stun.BINDING, id, attrs, Buffer.from(this.remote.pwd), true));
   }
 
@@ -193,6 +197,25 @@ export class IceAgent extends EventEmitter<IceEvents> {
       const user = m.attrs.get(Attr.USERNAME)?.toString() ?? "";
       if (!user.startsWith(`${this.ufrag}:`) || !stunIntegrity(m, Buffer.from(this.pwd))) { this.emit("diagnostic", "ice_auth_rejected"); return; }
       this.emit("diagnostic", "ice_request");
+      // RFC 8445 section 7.3.1.1: resolve a same-role collision only after
+      // the request's username and MESSAGE-INTEGRITY have been verified.
+      const peerRole = m.attrs.get(this.controlling ? Attr.CONTROLLING : Attr.CONTROLLED);
+      if (m.attrs.has(Attr.CONTROLLING)) this.emit("diagnostic", "peer_controlling");
+      if (m.attrs.has(Attr.CONTROLLED)) this.emit("diagnostic", "peer_controlled");
+      if (peerRole) {
+        if (peerRole.length !== 8) return;
+        this.emit("diagnostic", "ice_role_conflict");
+        const compare = Buffer.compare(this.tie, peerRole);
+        const change = this.controlling ? compare < 0 : compare >= 0;
+        if (!change) {
+          this.sendVia(via, encodeStun(Stun.BINDING | Stun.CLASS, m.id,
+            [[Attr.ERROR, Buffer.from([0, 0, 4, 87])]], Buffer.from(this.pwd), true));
+          return;
+        }
+        this.controlling = !this.controlling;
+        this.checks.clear(); this.checkRoles.clear();
+        this.emit("diagnostic", "ice_role_changed");
+      }
       const ok = encodeStun(
         Stun.BINDING_OK,
         m.id,
@@ -207,15 +230,29 @@ export class IceAgent extends EventEmitter<IceEvents> {
     } else if (m.type === Stun.BINDING_OK) {
       const key = m.id.toString("hex");
       const pair = this.checks.get(key);
-      if (!pair || pair.relay !== via.relay || !same(pair.remote, via.remote)) return;
+      if (!pair || pair.relay !== via.relay || !same(pair.remote, via.remote)) { this.emit("diagnostic", "ice_response_mismatch"); return; }
       if (!stunIntegrity(m, Buffer.from(this.remote.pwd))) { this.emit("diagnostic", "ice_auth_rejected"); return; }
       this.emit("diagnostic", "ice_response");
       this.checks.delete(key);
+      this.checkRoles.delete(key);
       if (this.selected) return;
       this.selected = pair;
-      this.checks.clear();
-      if (this.juice) this.check(pair);
+      this.checks.clear(); this.checkRoles.clear();
+      if (this.controlling) this.check(pair);
       this.emit("connected");
+    } else if (m.type === (Stun.BINDING | Stun.CLASS)) {
+      this.emit("diagnostic", "ice_error");
+      const key = m.id.toString("hex"), pair = this.checks.get(key);
+      if (!pair || pair.relay !== via.relay || !same(pair.remote, via.remote) ||
+          !stunIntegrity(m, Buffer.from(this.remote.pwd))) return;
+      if (stunError(m) !== 487 || this.checkRoles.get(key) !== this.controlling) return;
+      // An authenticated 487 reverses the role used by that exact outstanding
+      // check; stale, forged and unrelated responses cannot change our role.
+      this.controlling = !this.controlling;
+      randomBytes(8).copy(this.tie);
+      this.checks.clear(); this.checkRoles.clear();
+      this.emit("diagnostic", "ice_role_changed");
+      this.check(pair);
     }
   }
 
