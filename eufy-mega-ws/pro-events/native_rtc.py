@@ -217,7 +217,10 @@ async def run_native_live(config, helper):
                 video.write(codec, data)
         if config.get("nativePtz") is True:
             motion = asyncio.create_task(relay_c31_motion(oracle, video, helper))
-        async with asyncio.timeout(55):
+        # Allow a steering step, visual settlement and a checked return on
+        # the same PM view. The ordinary native preview keeps its shorter limit.
+        stream_timeout = 105 if config.get("nativePtz") is True else 55
+        async with asyncio.timeout(stream_timeout):
             while True:
                 try:
                     codec, data = await asyncio.wait_for(oracle.frames.get(), timeout=5)

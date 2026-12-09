@@ -1922,7 +1922,10 @@ async def main(*, control: bool = False) -> None:
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGTERM, task.cancel)
     try:
-        result = await asyncio.wait_for(run_with_native(config), timeout=118 if config.get("mode") in {"recording", "live"} else 50)
+        budget = 118 if config.get("mode") in {"recording", "live"} else 50
+        if config.get("mode") == "live" and config.get("nativePtz") is True:
+            budget = 148
+        result = await asyncio.wait_for(run_with_native(config), timeout=budget)
     finally:
         loop.remove_signal_handler(signal.SIGTERM)
     if config.get("mode") != "live":

@@ -1,3 +1,7 @@
+## 1.6.120 — C31 observed steering session
+
+Keep the opt-in C31 steering live session open long enough for a motion, visual settlement, and one checked return. Standard native live and saved-recording deadlines keep their existing limits. Steering remains disabled by default.
+
 ## 1.6.119 — Native C31 steering trial reliability
 
 Share one authenticated command counter across the same station's native live view and steering connection. Align the opt-in steering time limits with the full connection and reply budget. Log which type of activity holds a busy Pro when it refuses a live request. Steering remains disabled by default pending verification.
