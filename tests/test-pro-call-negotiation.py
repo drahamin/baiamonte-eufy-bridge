@@ -44,6 +44,8 @@ def test_relay_grant_is_bounded_and_never_accepts_uri_injection():
     servers = ns["pro_turn_servers"](grant)
     assert len(servers) == 1
     assert servers[0].urls == ["turn:relay.example.com:3478?transport=udp", "turn:relay.example.com:3478?transport=tcp"]
+    retry = ns["pro_turn_servers"](grant, prefer_tcp=True)
+    assert retry[0].urls == list(reversed(servers[0].urls))
     for changes in [{"turn_addr": "relay.example.com/path"}, {"turn_port": True}, {"turn_password": "x" * 1025}]:
         assert ns["pro_turn_servers"]({**grant, **changes}) == []
 
@@ -66,7 +68,7 @@ def test_acceptance_is_acknowledged_before_the_hub_offers():
         rtc_config = SimpleNamespace(iceServers=[])
         ns = namespace()
         ns.update(websocket=Socket(), parse_signal=lambda raw: raw, command_open=False, signalling_mode="call",
-                  rtc_config=rtc_config, signal=Signalling(), collector=SimpleNamespace(done=asyncio.Event(), error=None), log=lambda _: None)
+                  rtc_config=rtc_config, prefer_tcp_relay=False, signal=Signalling(), collector=SimpleNamespace(done=asyncio.Event(), error=None), log=lambda _: None)
         node = next(n for n in ast.walk(TREE) if isinstance(n, ast.AsyncFunctionDef) and n.name == "receive_signals")
         wrapper = ast.parse("async def receiver_scope():\n answered=False\n heartbeat=None\n signalling_authorized=relay_granted=offer_received=answer_sent=False\n").body[0]
         wrapper.body.extend([node, ast.parse("await receive_signals()").body[0]])
@@ -92,6 +94,7 @@ def test_c31_retry_switches_exchange_only_before_dispatch():
         calls = []
         async def run(config, *, signalling_mode):
             calls.append(signalling_mode)
+            assert config.get("_c31TcpRelay", False) is (len(calls) == 2)
             if len(calls) == 1:
                 raise ns["C31ConnectionUnavailable"]("relay granted")
             return {"snapshot": "verified"}
@@ -120,7 +123,7 @@ def test_c31_retry_switches_exchange_only_before_dispatch():
 def test_relay_timeout_without_dispatch_can_retry_both_connection_stages(has_offer):
     async def exercise():
         async def expire(awaitable, *, timeout):
-            assert timeout == 14
+            assert timeout == 12
             awaitable.close()
             raise asyncio.TimeoutError
         ns = {"asyncio": SimpleNamespace(wait_for=expire, TimeoutError=asyncio.TimeoutError)}

@@ -387,7 +387,7 @@ def pro_offer_sdp(value: Any) -> tuple[str, bool]:
     return offer_sdp(value["ice"], value.get("setup", "actpass")), False
 
 
-def pro_turn_servers(turn: Any) -> list[RTCIceServer]:
+def pro_turn_servers(turn: Any, *, prefer_tcp: bool = False) -> list[RTCIceServer]:
     """Use only bounded relay credentials supplied by the authenticated RTC service."""
     if not isinstance(turn, dict):
         return []
@@ -401,7 +401,11 @@ def pro_turn_servers(turn: Any) -> list[RTCIceServer]:
             continue
         if type(port) is not int or not 1 <= port <= 65535:
             continue
-        servers.append(RTCIceServer(urls=[f"turn:{host}:{port}?transport=udp", f"turn:{host}:{port}?transport=tcp"], username=user, credential=password))
+        # aiortc uses only the first TURN URL. Reorder it explicitly when the
+        # owned C31 retry needs a genuinely different relay transport.
+        transports = ("tcp", "udp") if prefer_tcp else ("udp", "tcp")
+        urls = [f"turn:{host}:{port}?transport={transport}" for transport in transports]
+        servers.append(RTCIceServer(urls=urls, username=user, credential=password))
     return servers
 
 
@@ -1247,7 +1251,7 @@ class C31ConnectionUnavailable(RuntimeError):
 
 async def wait_for_c31_connection(collector, has_offer, has_relay) -> None:
     try:
-        await asyncio.wait_for(collector.done.wait(), timeout=14)
+        await asyncio.wait_for(collector.done.wait(), timeout=12)
     except asyncio.TimeoutError:
         if has_relay() and not collector.start_sent:
             reason = "command channel did not open" if has_offer() else "session offer did not arrive"
@@ -1262,7 +1266,10 @@ async def run_c31_snapshot(config, signalling_mode):
         # The prior worker has released its own signed call in run()'s finally.
         # Dispatch of a live command prohibits retry, even without a reply.
         await asyncio.sleep(1)
-        return await run(config, signalling_mode="scall" if signalling_mode == "call" else "call")
+        return await run(
+            {**config, "_c31TcpRelay": True},
+            signalling_mode="scall" if signalling_mode == "call" else "call",
+        )
 
 
 async def wait_for_recording(collector):
@@ -1475,6 +1482,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
     started = False
     capture_keepalive: asyncio.Task | None = None
     signalling_authorized = relay_granted = offer_received = answer_sent = False
+    prefer_tcp_relay = isinstance(collector, SnapshotCollector) and config.get("_c31TcpRelay") is True
 
     def maybe_start() -> None:
         nonlocal started, capture_keepalive
@@ -1652,7 +1660,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                         if inner.get("dataType") in {"scall", "call"} and data.get("status") == 100:
                             # aiortc creates ICE transports when the offer is applied.
                             # Supply the grant before that happens, without persisting credentials.
-                            rtc_config.iceServers = pro_turn_servers(data.get("turn"))
+                            rtc_config.iceServers = pro_turn_servers(data.get("turn"), prefer_tcp=prefer_tcp_relay)
                             relay_granted = bool(rtc_config.iceServers)
                         if inner.get("dataType") in {"scall", "call"} and data.get("status") == 200:
                             await signal.action("ack", {})
@@ -1760,6 +1768,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 log("Pro snapshot diagnostics: " + json.dumps({"phase": "snapshot", "counts": {
                     "signalling_authorized": int(signalling_authorized),
                     "relay_granted": int(relay_granted),
+                    "relay_tcp_preferred": int(prefer_tcp_relay),
                     "offer_received": int(offer_received),
                     "answer_sent": int(answer_sent),
                     "ice_connected": int(connected),

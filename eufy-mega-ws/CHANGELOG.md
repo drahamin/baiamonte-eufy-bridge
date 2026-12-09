@@ -1,3 +1,7 @@
+## 1.6.114 — HomeBase Pro TCP relay retry for Wired Cam C31
+
+Use TCP for the one permitted C31 connection retry after a relay grant. aiortc selects just the first TURN URL, so listing a TCP URL after UDP did not exercise TCP. Other cameras and recording queries retain their configured transport.
+
 ## 1.6.113 — Wired Cam C31 live video on HomeBase Pro
 
 Accept both Pro RTC signalling envelopes. For the T817L, retry the alternate call exchange once if the RTC command channel does not open after a relay grant. Explicit C31 live viewing uses the Pro RTC video slot and opens only after a validated decoded frame.
