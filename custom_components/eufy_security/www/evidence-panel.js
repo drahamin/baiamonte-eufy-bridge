@@ -64,7 +64,7 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
     button.disabled = true;
     const status = this.shadowRoot.querySelector("#storage-message");
     try {
-      await this._hass.callService("eufy_security", "refresh_homebase_storage", {});
+      await this._hass.callWS({ type: "call_service", domain: "eufy_security", service: "refresh_homebase_storage", service_data: {}, return_response: true });
       if (status) status.textContent = " Report requested; values update when the HomeBase replies.";
     } catch { if (status) status.textContent = " Storage request failed; retry when the HomeBase is reachable."; }
     finally {
