@@ -44,6 +44,9 @@ configuration:
   pro_session_compatibility:
     name: Compatibilidad de sesión Pro
     description: Usa el formato anterior de mensajes solo para el firmware Pro que lo necesita. La autenticación Mega sigue activa.
+  standalone_recording_camera:
+    name: Standalone E30 recording trial
+    description: Enter the serial of one standalone E30 to try its saved recordings. Leave blank to disable.
   pro_rtc_transport:
     name: Pro RTC transport
     description: Web keeps the established path. Auto tries native read-only control with a bounded web fallback. Native is for connection testing; explicit live stills continue through Web.
