@@ -1,3 +1,9 @@
+## 1.6.118 — HomeBase saved recordings
+
+Give complete HomeBase Pro recordings more time for full software decoding, with bounded decoder threading and a separate timeout diagnostic. Keep packet, frame count and dimensions validation before playback.
+
+Request the S380 saved history page on the station channel with the app's newest-page cursor. Companion 9.6.77 gives that hub a longer response window, keeps records scoped to the requested cameras, and reports a rejected index separately from an empty page.
+
 ## 1.6.117 — Optional native C31 pan and tilt trial
 
 Add a default-off, one-step native direction control trial for a T817L already delivering live video on its HomeBase Pro. Use the camera channel over the native control connection and await its acknowledgement. Whole sweeps and automatic retries are excluded.
