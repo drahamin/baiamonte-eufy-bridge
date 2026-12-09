@@ -1,5 +1,6 @@
-## 1.6.103 — bounded recording diagnostics
+## 1.6.103 — native stored-playback envelope and diagnostics
 
+- Use the native 1700 commandType/data envelope and matching acknowledgement for record-ID playback.
 - Preserve numeric refusal, connection and media-format diagnostics for explicit Pro saved-clip tests. Private worker output and recording identifiers remain excluded.
 - Count stored media on its download/playback links separately from accepted video packets.
 

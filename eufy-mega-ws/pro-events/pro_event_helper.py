@@ -1180,14 +1180,14 @@ class RecordingCollector(EventCollector):
     def send_initial(self):
         recording_command = recording_protocol().recording_command
         self.start_segment = self.next_segment()
-        self.oracle.send(recording_command(build_command, self.account_id, self.record_id,
+        self.oracle.send(recording_command(self.record_id,
                                            self.channel, self.start_segment))
         self.start_sent = True
 
     def add_ack(self, frame, link):
         if link not in {0, 1} or len(frame) < 20 or frame[11] != self.start_segment:
             return
-        if struct.unpack_from("<H", frame, 4)[0] != 1350:
+        if struct.unpack_from("<H", frame, 4)[0] != 1700:
             return
         result = struct.unpack_from("<i", frame, 16)[0]
         if result != 0:
@@ -1218,7 +1218,7 @@ class RecordingCollector(EventCollector):
         if not self.start_accepted or self.start_refused or self.stop_sent:
             return
         self.stop_sent = True
-        self.oracle.send(recording_command(build_command, self.account_id, self.record_id,
+        self.oracle.send(recording_command(self.record_id,
                                            self.channel, self.next_segment(), stop=True))
 
     def result(self):

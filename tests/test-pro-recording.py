@@ -69,16 +69,15 @@ def test_thumbnails_and_live_link_cannot_become_a_recording():
 
 
 def test_native_playback_session_flag_is_not_camera_channel():
-    def build(account, command, payload, segment):
-        header = bytearray(16)
-        header[:4] = b"XZYH"
-        header[11], header[12], header[15] = segment, 255, 2
-        return header + b"bound request"
-    start = mod.recording_command(build, "account", 42, 7, 1)
-    assert start[11:16] == bytes([1, 10, 0, 10, 2])
-    stop = mod.recording_command(build, "account", 42, 7, 2, stop=True)
-    assert stop[11:16] == bytes([2, 7, 0, 0, 2])
-    assert start[16:] == stop[16:] == b"bound request"
+    import json
+    start = mod.recording_command(42, 7, 1)
+    assert start[:4] == b"XZYH"
+    assert struct.unpack_from('<HI', start, 4) == (1700, len(start)-16)
+    assert start[10:16] == bytes([1, 1, 10, 0, 10, 0])
+    assert json.loads(start[16:]) == {"commandType":6001, "data":{"cmd":0,"play_speed":1,"play_type":1,"record_id":42}}
+    stop = mod.recording_command(42, 7, 2, stop=True)
+    assert stop[10:16] == bytes([1, 2, 7, 0, 0, 0])
+    assert json.loads(stop[16:])["data"]["cmd"] == 3
 
 
 def test_refused_playback_reports_code_without_stopping_another_session():
@@ -103,7 +102,7 @@ def test_refused_playback_reports_code_without_stopping_another_session():
     collector = namespace['RecordingCollector']({'recordId':42, 'cameraChannel':7}, SimpleNamespace(send=sent.append))
     collector.start_segment = 7
     packet = bytearray(20)
-    struct.pack_into('<H', packet, 4, 1350)
+    struct.pack_into('<H', packet, 4, 1700)
     struct.pack_into('<i', packet, 16, -123)
     packet[11] = 6
     collector.add_ack(packet, 1)

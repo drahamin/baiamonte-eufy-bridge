@@ -1,5 +1,6 @@
 """Bounded Pro record-ID playback, derived from the 6.1.51 app's 6001 request."""
 import base64
+import json
 import struct
 
 MAX_RECORDING_BYTES = 8 * 1024 * 1024
@@ -12,17 +13,23 @@ def recording_payload(record_id, *, stop=False):
     return {"cmd": 3 if stop else 0, "play_speed": 1, "play_type": 1, "record_id": record_id}
 
 
-def recording_command(build, account, record_id, channel, segment, *, stop=False):
+def recording_command(record_id, channel, segment, *, stop=False):
     if type(channel) is not int or not 0 <= channel <= 254:
         raise ValueError("Invalid Pro recording camera channel")
-    frame = bytearray(build(account, 6001, recording_payload(record_id, stop=stop), segment))
-    # Native 6.1.51: start's iValue=100 allocates a playback flag (10..250)
-    # into both XZYH channel and stream fields. Every helper owns one fresh
-    # RTC connection, so its first playback allocation is 10. Stop iValue=103
-    # follows the normal camera-channel envelope without allocating a new flag.
+    # Native zx_rtc_send_command's 1700 branch reads commandType; the
+    # 1350 account_id/cmd/payload envelope is a different wire protocol.
+    body = json.dumps({"commandType": 6001, "data": recording_payload(record_id, stop=stop)},
+                      separators=(",", ":")).encode()
+    frame = bytearray(16)
+    frame[:4] = b"XZYH"
+    struct.pack_into("<HI", frame, 4, 1700, len(body))
+    frame[10], frame[11] = 1, segment & 255
+    # iValue 100 allocates a playback flag into channel and stream fields.
+    # Each helper owns one fresh connection; its initial allocation is 10.
+    # Stop iValue 103 uses the camera envelope without another allocation.
     frame[12] = channel if stop else 10
     frame[14] = 0 if stop else 10
-    return bytes(frame)
+    return bytes(frame) + body
 
 
 class RecordingBuffer:
