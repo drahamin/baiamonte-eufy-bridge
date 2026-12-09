@@ -1,3 +1,9 @@
+## 1.6.101 — guarded Pro recording playback
+
+- Add an explicit, bounded Pro record-ID playback path derived from the installed 6.1.51 app's command 6001. Stills and ordinary evidence reads keep their existing paths. Video availability is not advertised until field verification.
+- Subscribe to stored-download events before command dispatch; clear failed admission and avoid re-admitting a transfer that already finished.
+- Preserve the Pro's single operation lane, refuse malformed recording identifiers and unknown/encrypted media layouts, and stop only positively admitted owned playback.
+
 ## 1.6.100 / Companion 9.6.72
 
 - Supply the read-only metadata for the motion/person/name transient states that every Camera instance already owns. Generic catalogs no longer throw InvalidPropertyError or skip native detection callbacks for these fields. Existing model metadata and hardware controls stay authoritative.

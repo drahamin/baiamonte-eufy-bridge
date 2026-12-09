@@ -650,7 +650,8 @@ class ApiClient:
                 serial_no=serial_no,
                 path=path,
                 cipher_id=cipher_id,
-            )
+            ),
+            response_timeout=135 if path.startswith("pro-recording:") else 30,
         )
 
     async def database_query_local(

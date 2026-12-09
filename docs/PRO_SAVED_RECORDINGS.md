@@ -1,0 +1,17 @@
+# HomeBase Pro saved-event playback
+
+The 6.1.51 iOS application (build 261202205916) contains a record-ID playback path in MegaRNModule's `BCRecordListVideoPlayVC.sendHistoryVideoCommandWithFist:`. The relevant protocol is independent of a legacy `storage_path`:
+
+- Outer command 1350; subcommand 6001.
+- Start payload: `{"cmd":0,"play_speed":1,"play_type":1,"record_id":<retained event record ID>}`.
+- Stop payload: the same binding with `cmd:3`.
+- Camera channel is carried by the command. AIC evidence playback has a separate app mode (4) and relation-list fields; that mode is not inferred or enabled here.
+- The native BC_P2PClient playback/download receivers distinguish video (1300), audio (1301), image (1302) and a transfer-finished frame (1304). Unknown or encrypted layouts are refused until separately verified.
+
+The implementation uses the existing owned RTC/SCTP media path and the bridge's single Pro admission lane. It never starts a live camera view. Identifiers come from the authenticated event's retained record and camera association. It accepts no filesystem guess, external URL or arbitrary JSON command.
+
+The initial explicit transfer has an 8 MiB video limit and a 118-second total helper deadline. Video is forwarded in 32 KiB chunks; a full recording is never sent as one huge JSON-array message. A clip must have a complete, consistent frame sequence and a finish marker; a partial transfer does not become a saved recording. Stop is sent only after a positive admission acknowledgement, and only for this caller's bound record. Existing cached stills remain the fallback.
+
+Video availability and multi-frame recognition remain unadvertised until real-device playback and same-event provenance pass field verification. The initial field targets are a doorbell and an attached battery camera. No private app binary, image, recording, credential, device ID or account data is included in this source tree.
+
+A receive-admission repair also applies to legacy stored downloads: subscribing before dispatch prevents the first fast frames being lost, while a transfer finishing before the command response must not be resurrected afterward.

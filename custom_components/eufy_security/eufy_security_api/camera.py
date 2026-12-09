@@ -179,7 +179,7 @@ class Camera(Device):
 
     async def download_recording(self, path: str, cipher_id: int | None) -> dict:
         """Download one HomeBase recording into bounded memory."""
-        if "start_download" not in self.commands:
+        if "start_download" not in self.commands and not path.startswith("pro-recording:"):
             raise ValueError("This camera does not advertise recording downloads")
         if self._download_future is not None:
             raise RuntimeError("A recording download is already running for this camera")

@@ -1574,9 +1574,17 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             path = record.get("hevc_storage_path") or record.get("storage_path")
             cipher_id = record.get("cipher_id")
         camera = self.devices.get(device_serial)
+        station = self.stations.get(camera.properties.get("stationSerialNumber")) if camera else None
+        if source == "aic" and station is not None and station.model == "T9000":
+            record_id = history.get("record_id") or history.get("recordId")
+            if isinstance(record_id, int) and not isinstance(record_id, bool) and 0 < record_id <= 9007199254740991:
+                path = f"pro-recording:{record_id}"
         if camera is None or not path or not hasattr(camera, "download_recording"):
             raise ValueError("This event has no downloadable HomeBase recording")
-        downloaded = await camera.download_recording(path, cipher_id)
+        # One Pro playback/control session at a time; request identity comes only
+        # from this authenticated event's retained record, never a caller-supplied ID.
+        async with self._pro_evidence_lock:
+            downloaded = await camera.download_recording(path, cipher_id)
         video = downloaded.get("video", b"")
         if not video:
             raise ValueError("HomeBase returned an empty recording")
