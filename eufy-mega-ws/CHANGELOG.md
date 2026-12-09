@@ -1,3 +1,10 @@
+## Companion 9.6.71
+
+- Reap receive/event workers and close owned sockets before reconnecting. Late callbacks from a prior connection cannot clear the replacement connection; failed setup also cleans up its tasks.
+- Serialize Pro stored-image downloads with recording reads and still capture. Coalesce repeat downloads of the same event/path in a 60-second cache capped at eight entries/8 MiB; keep original capture times unchanged.
+- Let Pro stored-image requests use the helper's full bounded response budget instead of timing out early. S380 image timing remains unchanged.
+- Use the manifest's cloud-push classification instead of HA's deprecated configuration-flow constant. Bridge remains 1.6.99.
+
 ## Companion 9.6.70
 
 - Request the required response when refreshing S380 storage from the Security panel. The bridge remains at 1.6.99.

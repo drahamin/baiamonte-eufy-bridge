@@ -45,49 +45,83 @@ class WebSocketClient:
         self._pending_media_bytes = 0
         self._event_media_sizes: dict[tuple, int] = {}
         self._dropped_media = 0
+        self._connection_lock = asyncio.Lock()
 
     async def connect(self):
-        """Set up web socket connection"""
-        try:
-            # The bridge can briefly pause its local event loop while it refreshes
-            # the large Eufy account inventory. Keep this long-lived Home Assistant
-            # connection lightweight and tolerant of a bounded bridge pause;
-            # request/response calls retain their own explicit 30-second timeout.
-            self.socket = await self.session.ws_connect(
-                f"ws://{self.host}:{self.port}", heartbeat=60, compress=0
-            )
-        except Exception as exc:
-            raise WebSocketConnectionException(
-                "Connection to add-on was broken. please reload the integration!"
-            ) from exc
-        self.task = asyncio.create_task(self._process_messages())
-        self.task.add_done_callback(self._on_close)
-        self.event_task = asyncio.create_task(self._process_events())
-        await self._on_open()
+        """Open one owned connection and reap workers from its predecessor."""
+        async with self._connection_lock:
+            if self.available and self.task is not None and not self.task.done():
+                return
+            await self._disconnect_owned()
+            try:
+                self.socket = await self.session.ws_connect(
+                    f"ws://{self.host}:{self.port}", heartbeat=60, compress=0
+                )
+            except Exception as exc:
+                raise WebSocketConnectionException(
+                    "Connection to add-on was broken. please reload the integration!"
+                ) from exc
+            worker = asyncio.create_task(self._process_events())
+            self.event_task = worker
+            self.task = asyncio.create_task(self._receive_connection(self.socket, worker))
+            self.task.add_done_callback(self._on_close)
+            try:
+                await self._on_open()
+            except BaseException:
+                await self._disconnect_owned()
+                raise
 
-    async def disconnect(self):
-        """Close web socket connection"""
-        if self.task is not None:
-            self.task.cancel()
-            self.task = None
-        if self.event_task is not None:
-            self.event_task.cancel()
-            await asyncio.gather(self.event_task, return_exceptions=True)
-            self.event_task = None
+    async def _receive_connection(self, socket, worker):
+        """Receive and close only this connection's socket and event worker."""
+        try:
+            await self._process_messages(socket)
+        finally:
+            if self.event_task is worker:
+                worker.cancel()
+                await asyncio.gather(worker, return_exceptions=True)
+                self.event_task = None
+            if not socket.closed:
+                try:
+                    await asyncio.wait_for(socket.close(), timeout=5)
+                except (Exception, asyncio.CancelledError):
+                    pass
+
+    def _clear_pending_events(self):
         self._pending_events.clear()
         self._event_media_sizes.clear()
         self._pending_media_bytes = 0
         self._event_ready.clear()
-        if self.socket is not None:
-            await self.socket.close()
-            self.socket = None
+
+    async def _disconnect_owned(self):
+        receiver, worker, socket = self.task, self.event_task, self.socket
+        # Invalidate callbacks before cancellation: an old receive callback must
+        # never clear a replacement socket or fail the new connection's requests.
+        self.task = self.event_task = self.socket = None
+        current = asyncio.current_task()
+        tasks = [task for task in (receiver, worker) if task is not None and task is not current]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        if socket is not None and not socket.closed:
+            await asyncio.wait_for(socket.close(), timeout=5)
+        self._clear_pending_events()
+        if current in (receiver, worker):
+            # A callback can request shutdown from inside its own worker. Never
+            # await that worker, and let it exit at its next cooperative yield.
+            current.cancel()
+
+    async def disconnect(self):
+        """Close and await all workers owned by this client."""
+        async with self._connection_lock:
+            await self._disconnect_owned()
 
     async def _on_open(self) -> None:
         if self.open_callback is not None:
             await self.open_callback()
 
-    async def _process_messages(self):
-        async for msg in self.socket:
+    async def _process_messages(self, socket=None):
+        async for msg in (socket if socket is not None else self.socket):
             if msg.type == aiohttp.WSMsgType.TEXT:
                 await self._on_message(msg)
             elif msg.type in {
@@ -201,7 +235,15 @@ class WebSocketClient:
             await self.error_callback(error)
 
     def _on_close(self, future="") -> None:
+        if future is not self.task:
+            if future and future.done() and not future.cancelled():
+                future.exception()
+            return
+        if future and future.done() and not future.cancelled():
+            future.exception()
+        self.task = None
         self.socket = None
+        self._clear_pending_events()
         _LOGGER.debug("Bridge WebSocket receive loop ended")
         if self.close_callback is not None:
             self.close_callback(future)

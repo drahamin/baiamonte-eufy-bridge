@@ -86,6 +86,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         self._evidence_records: dict[str, dict] = {}
         self._homebase_rosters: dict[str, dict] = {}
         self._pro_evidence_lock = asyncio.Lock()
+        self._pro_image_cache: dict[tuple[str, str, str], tuple[float, dict, int]] = {}
         self._person_recovery_pending: dict[str, datetime] = {}
         self._person_recovery_last: dict[str, float] = {}
         self._person_recovery_seen: dict[str, bool] = {}
@@ -1305,6 +1306,47 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                 return value
         return None
 
+    async def _download_evidence_image(self, station, file: str, *, event_id: str) -> dict:
+        """Serialize Pro control reads; reuse only the exact stored event image."""
+        if not str(getattr(station, "model", "")).upper().startswith("T9000"):
+            return await station.download_image(file)
+        clock = asyncio.get_running_loop().time
+        cache = self._pro_image_cache
+        key = (station.serial_no, event_id, file)
+
+        def cached():
+            now = clock()
+            for old_key, (saved, _, _) in list(cache.items()):
+                if now - saved >= 60:
+                    cache.pop(old_key, None)
+            item = cache.get(key)
+            return item[1] if item else None
+
+        value = cached()
+        if value is not None:
+            return value
+        try:
+            await asyncio.wait_for(self._pro_evidence_lock.acquire(), timeout=8)
+        except asyncio.TimeoutError as exc:
+            raise RuntimeError("HomeBase Pro is busy; retry the stored image shortly") from exc
+        try:
+            # A second viewer may have populated the same event while we waited.
+            value = cached()
+            if value is not None:
+                return value
+            picture = await station.download_image(file)
+            data = self._buffer_bytes(picture.get("data"))
+            if not self._valid_snapshot(data):
+                raise ValueError("HomeBase returned an invalid stored image")
+            size = len(data)
+            if size <= 2 * 1024 * 1024:
+                while cache and (len(cache) >= 8 or sum(row[2] for row in cache.values()) + size > 8 * 1024 * 1024):
+                    cache.pop(next(iter(cache)))
+                cache[key] = (clock(), picture, size)
+            return picture
+        finally:
+            self._pro_evidence_lock.release()
+
     async def evidence_thumbnail(self, event_id: str) -> tuple[bytes, str]:
         """Retrieve an event thumbnail through the authenticated bridge session."""
         source, record = self._evidence(event_id)
@@ -1363,7 +1405,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                     if not isinstance(candidate, str) or candidate.startswith("https://"):
                         continue
                     try:
-                        picture = await station.download_image(candidate)
+                        picture = await self._download_evidence_image(station, candidate, event_id=event_id)
                         data = self._buffer_bytes(picture.get("data"))
                         if not data:
                             continue
@@ -1406,7 +1448,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                 if not isinstance(file, str) or file.startswith("https://"):
                     continue
                 try:
-                    picture = await station.download_image(file)
+                    picture = await self._download_evidence_image(station, file, event_id=event_id)
                     data = self._buffer_bytes(picture.get("data"))
                     if not data:
                         continue
@@ -1473,7 +1515,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             station = self.stations.get(station_serial)
             if station is None or not file:
                 raise ValueError("AI crop is not retrievable from this HomeBase")
-            picture = await station.download_image(file)
+            picture = await self._download_evidence_image(station, file, event_id=event_id)
             data = self._buffer_bytes(picture.get("data"))
             image_type = picture.get("type") if isinstance(picture.get("type"), dict) else {}
             if not data:
