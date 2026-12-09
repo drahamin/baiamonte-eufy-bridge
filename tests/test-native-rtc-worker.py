@@ -112,3 +112,51 @@ def test_native_live_opens_binary_pipe_only_after_a_decodable_frame(monkeypatch)
     assert output.getvalue()[9:] == b"".join(map(bytes, packets))
     with pytest.raises(ValueError, match="changed codec"):
         publisher.write("h264", b"synthetic")
+
+
+def test_native_worker_readiness_releases_queued_media(monkeypatch, tmp_path):
+    import base64
+    import io
+    from types import SimpleNamespace
+
+    import av
+
+    if not shutil.which("node"):
+        pytest.skip("Node runtime unavailable")
+    parser = av.CodecContext.create("hevc", "r")
+    raw = (PATH.parent / "fixtures" / "pro-still.hevc").read_bytes()
+    packets = [*parser.parse(raw), *parser.parse(b"")]
+    messages = [{"event": "ready"}] + [
+        {"event": "video", "codec": "h265", "data": base64.b64encode(bytes(packet)).decode()}
+        for packet in packets
+    ]
+    worker = tmp_path / "worker.mjs"
+    worker.write_text(
+        'import readline from "node:readline";'
+        'const r=readline.createInterface({input:process.stdin});'
+        'r.on("line", line => {const m=JSON.parse(line);'
+        f'if(m.operation==="initialize") for (const message of {json.dumps(messages)}) console.log(JSON.stringify(message));'
+        'if(m.operation==="close") process.exit(0);});'
+    )
+    spawn = asyncio.create_subprocess_exec
+
+    async def spawn_fixture(*args, **kwargs):
+        return await spawn(args[0], str(worker), **kwargs)
+
+    output = io.BytesIO()
+    monkeypatch.setattr(adapter.asyncio, "create_subprocess_exec", spawn_fixture)
+    monkeypatch.setattr(adapter, "sys", SimpleNamespace(stdout=SimpleNamespace(buffer=output)))
+
+    async def exercise():
+        oracle = adapter.NativeOracle({"mode": "live"})
+        publisher = adapter.NativeVideoOutput()
+        try:
+            await oracle.start()
+            for _ in packets:
+                codec, data = await asyncio.wait_for(oracle.frames.get(), 1)
+                publisher.write(codec, data)
+            assert publisher.started and output.getvalue().startswith(b"PRLV")
+        finally:
+            await oracle.close()
+
+    asyncio.run(exercise())

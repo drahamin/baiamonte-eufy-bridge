@@ -6,7 +6,7 @@ import { mediaGcm, RtcPmLiveStream } from "./native-rtc/transport/rtc/pm-live.js
 
 import { c31MediaCommands } from "./native_rtc_protocol.mjs";
 
-export function openC31Media(signal, config, { count, video, fail }) {
+export function openC31Media(signal, config, { connected, count, video, fail }) {
   const commands = c31MediaCommands(config);
   const sn = config.stationSn;
   const version = Number(String(config.nativeRtc.main_sw_version || "").replace(/\./g, "")) || 0;
@@ -24,7 +24,7 @@ export function openC31Media(signal, config, { count, video, fail }) {
   agent.on("diagnostic", count);
   agent.once("connected", () => {
     startSent = true;
-    count("ice_connected");
+    connected();
     count("native_live_start");
   });
   stream.on("error", fail);

@@ -140,6 +140,8 @@ class NativeVideoOutput:
         self.decoder = None
         self.pending = bytearray()
         self.started = False
+        self.units_seen = 0
+        self.decode_errors = 0
 
     def write(self, codec, data):
         import av
@@ -155,12 +157,14 @@ class NativeVideoOutput:
             self.codec = codec
             self.decoder = av.CodecContext.create("hevc" if codec == "h265" else "h264", "r")
             self.decoder.thread_count = 1
+        self.units_seen += 1
         self.pending.extend(data)
         if len(self.pending) > 4 * 1024 * 1024:
             raise RuntimeError("Native live video exceeded its first-frame budget")
         try:
             frames = self.decoder.decode(av.Packet(data))
         except av.FFmpegError:
+            self.decode_errors += 1
             return
         if not frames:
             return
@@ -195,5 +199,10 @@ async def run_native_live(config, helper):
             raise RuntimeError("Native RTC delivered no decodable live frame") from None
     finally:
         await oracle.close()
+        oracle.diagnostics["counts"].update(
+            live_units_to_decoder=video.units_seen,
+            live_decode_errors=video.decode_errors,
+            live_decoded=int(video.started),
+        )
         helper.log("Native RTC diagnostics: " + json.dumps(oracle.diagnostics, separators=(",", ":")))
     return {}
