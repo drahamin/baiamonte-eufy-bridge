@@ -1,3 +1,8 @@
+## 1.6.110 — standalone E30 saved-recording trial
+
+- Use the upstream authenticated recording session for one explicitly configured standalone T8171 camera. Read the requested calendar day and admit playback only for a recording from that camera's validated index.
+- Reuse the bridge account and exclusive recording reservation. Feed verified video to the existing evidence stream without opening a live view. This trial leaves other camera routes unchanged.
+
 ## 1.6.109 — standalone recording-index cursor
 
 - Use the app-compatible zero recording cursor only for standalone T8171/T817L reads filtered to the camera's own serial. Preserve HomeBase and other camera queries.

@@ -112,6 +112,14 @@ if bashio::config.has_value 'username' && bashio::config.has_value 'password'; t
     # config.enableEmbeddedPKCS1Support=true, so eufy-security-client uses its
     # pure-JS PKCS#1 v1.5 path and the P2P RSA handshake keeps working.
     # See bropat/eufy-security-ws#564.
+    export BAIAMONTE_STANDALONE_RECORDING_MODULE="/opt/baiamonte-standalone/reader.cjs"
+    export BAIAMONTE_STANDALONE_RECORDING_CAMERA=""
+    if bashio::config.has_value 'standalone_recording_camera'; then
+        trial_camera="$(bashio::config 'standalone_recording_camera')"
+        if [[ "$trial_camera" =~ ^T8171[A-Z0-9]{8,15}$ ]]; then
+            export BAIAMONTE_STANDALONE_RECORDING_CAMERA="$trial_camera"
+        fi
+    fi
     export BAIAMONTE_BRIDGE_PORT="$BRIDGE_PORT"
     export BAIAMONTE_DASHBOARD_PORT="8097"
     export BAIAMONTE_PRO_EVENT_HELPER="/opt/baiamonte-pro-events/pro_event_helper.py"

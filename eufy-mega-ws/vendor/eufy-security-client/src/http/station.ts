@@ -1,3 +1,4 @@
+import { standaloneRecordingRoute, standaloneVideoFrames, withStandaloneRecording, type StoredCameraClip } from "./standalone-recording";
 import { StationBusyError } from "../error";
 import { controlWriteSupported } from "./controlSupport";
 import { DatabaseReadWatchdog } from "../p2p/databaseWatchdog";
@@ -242,6 +243,8 @@ export class Station extends TypedEmitter<StationEvents> {
   private reconnectTimeout?: NodeJS.Timeout;
   private terminating = false;
   private proEventQueryRunning = false;
+  private standaloneRecordingBusy = false;
+  private standaloneClips = new Map<string, { record: StoredCameraClip; expires: number }>();
   private mediaOnly = false;
   private mediaStations = new Map<number, Station>();
   private databaseReadWatchdog?: DatabaseReadWatchdog;
@@ -7668,6 +7671,82 @@ export class Station extends TypedEmitter<StationEvents> {
     }
   }
 
+  private async onStandaloneRecordingPeer<T>(
+    read: Parameters<typeof withStandaloneRecording<T>>[1],
+  ): Promise<T> {
+    if (this.standaloneRecordingBusy || this.mediaStations.size > 0
+        || this.p2pSession.isLiveStreaming(0) || this.p2pSession.isDownloading(0)) {
+      throw new StationBusyError();
+    }
+    this.standaloneRecordingBusy = true;
+    try {
+      const { app_conn, p2p_conn, p2p_did, member } = this.rawStation;
+      const serial = this.getSerial();
+      const connection = app_conn || p2p_conn;
+      if (!connection || !p2p_did || !member?.admin_user_id) {
+        throw new Error("Standalone recording peer is not ready");
+      }
+      return await withStandaloneRecording({
+        stationSerial: serial, p2pDid: p2p_did, appConnection: connection,
+        dskKey: await this.p2pSession.standaloneRecordingDsk(),
+        accountId: member.admin_user_id,
+        resolveCipherKey: async (id) =>
+          (await this.api.getCipher(id, member.admin_user_id, serial, "ecc"))?.ecc_private_key,
+      }, read);
+    } finally {
+      this.standaloneRecordingBusy = false;
+    }
+  }
+
+  private async readStandaloneRecordingIndex(day: string): Promise<void> {
+    try {
+      const records = await this.onStandaloneRecordingPeer((session, signal) => session.listStoredRecordings(day, signal));
+      const serial = this.getSerial();
+      const indexed = records.map(record => {
+        const start = new Date(record.startTime);
+        const end = record.endTime ? new Date(record.endTime) : undefined;
+        // Only paths returned by this exact camera's validated index are admitted.
+        this.standaloneClips.delete(record.storagePath);
+        this.standaloneClips.set(record.storagePath, { record, expires: Date.now() + 30 * 60_000 });
+        return {
+          record_id: start.getTime(), station_sn: serial, device_sn: serial, picture: [],
+          history: { device_sn: serial, station_sn: serial, start_time: start,
+            end_time: end, storage_path: record.storagePath, storage_type: 1 },
+        } as unknown as DatabaseQueryLocal;
+      });
+      while (this.standaloneClips.size > 200) {
+        const oldest = this.standaloneClips.keys().next().value;
+        if (oldest === undefined) break;
+        this.standaloneClips.delete(oldest);
+      }
+      rootHTTPLogger.info("Standalone E30 recording index received", { records: indexed.length });
+      this.onDatabaseQueryLocal(DatabaseReturnCode.SUCCESSFUL, indexed);
+    } catch (error) {
+      // The upstream transport may include address, account and path details in errors.
+      rootHTTPLogger.info("Standalone E30 recording index unavailable", {
+        busy: error instanceof StationBusyError,
+      });
+      this.onDatabaseQueryLocal(DatabaseReturnCode.ERROR_DB_NOT_READY, []);
+    }
+  }
+
+  private async downloadStandaloneRecording(device: Device, path: string): Promise<void> {
+    const entry = this.standaloneClips.get(path);
+    if (!entry || entry.expires <= Date.now()) throw new Error("Refresh this camera's recording index before playback");
+    const clip = await this.onStandaloneRecordingPeer((session, signal) => session.downloadStoredRecording(entry.record, signal));
+    const media = await standaloneVideoFrames(clip);
+    const chunks: Buffer[] = [];
+    for (let offset = 0; offset < media.bytes.length; offset += 32 * 1024) {
+      chunks.push(media.bytes.subarray(offset, offset + 32 * 1024));
+    }
+    const video = Readable.from(chunks);
+    video.once("end", () => this.onFinishDownload(device.getChannel()));
+    this.onStartDownload(device.getChannel(), {
+      videoCodec: media.codec === "h264" ? VideoCodec.H264 : VideoCodec.H265,
+      videoFPS: media.fps, videoWidth: media.width, videoHeight: media.height, audioCodec: 0,
+    }, video, Readable.from([]));
+  }
+
   public async startDownload(device: Device, path: string, cipher_id?: number): Promise<void> {
     const commandData: CommandData = {
       name: CommandName.DeviceStartDownload,
@@ -7688,6 +7767,11 @@ export class Station extends TypedEmitter<StationEvents> {
     }
     if (this.isStationHomeBasePro() || Station.isStationHomeBaseProBySn(this.getSerial())) {
       return this.downloadProRecording(device, path);
+    }
+    if (process.env.BAIAMONTE_STANDALONE_RECORDING_MODULE
+        && process.env.BAIAMONTE_STANDALONE_RECORDING_CAMERA === this.getSerial() && device.getChannel() === 0
+        && standaloneRecordingRoute(this.getModel(), this.getSerial(), [device.getSerial()])) {
+      return this.downloadStandaloneRecording(device, path);
     }
     if (!device.hasCommand(CommandName.DeviceStartDownload)) {
       throw new NotSupportedError("This functionality is not implemented or supported by this device", {
@@ -7818,6 +7902,7 @@ export class Station extends TypedEmitter<StationEvents> {
   }
 
   public startLivestream(device: Device, videoCodec: VideoCodec = VideoCodec.H264): void {
+    if (this.standaloneRecordingBusy) throw new StationBusyError();
     const commandData: CommandData = {
       name: CommandName.DeviceStartLivestream,
       value: videoCodec,
@@ -15960,6 +16045,15 @@ export class Station extends TypedEmitter<StationEvents> {
       detectionType: detectionType,
       storageType: storageType,
     });
+    if (process.env.BAIAMONTE_STANDALONE_RECORDING_MODULE
+        && process.env.BAIAMONTE_STANDALONE_RECORDING_CAMERA === this.getSerial()
+        && standaloneRecordingRoute(this.getModel(), this.getSerial(), serialNumbers)
+        && eventType === 0 && detectionType === 0 && storageType !== FilterStorageType.CLOUD) {
+      // Many standalone cameras only answer for one calendar day. Use the
+      // requested end day for the recent-evidence service.
+      void this.readStandaloneRecordingIndex(format(endDate, "YYYY-MM-DD"));
+      return;
+    }
     const devices: Array<{ device_sn: string }> = [];
     for (const serial of serialNumbers) {
       devices.push({ device_sn: serial });
