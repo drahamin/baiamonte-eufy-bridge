@@ -112,3 +112,26 @@ def test_refused_playback_reports_code_without_stopping_another_session():
     assert collector.done.is_set() and collector.start_refused and collector.ack_error == 123
     collector.stop()
     assert sent == [] and not collector.stop_sent
+
+
+@pytest.mark.parametrize("source,cached,expected_downloads", [("aic",False,0),("aic",True,1),("local",False,1)])
+def test_normal_recognition_never_starts_experimental_pro_download(source,cached,expected_downloads):
+    import ast
+    import asyncio
+    from types import SimpleNamespace
+    helper = ROOT / 'custom_components/eufy_security/coordinator.py'
+    tree = ast.parse(helper.read_text())
+    cls = next(n for n in tree.body if isinstance(n,ast.ClassDef) and any(isinstance(v,ast.AsyncFunctionDef) and v.name=='evidence_recognition_image' for v in n.body))
+    node = next(n for n in cls.body if isinstance(n,ast.AsyncFunctionDef) and n.name=='evidence_recognition_image')
+    downloads = []
+    async def thumbnail(_):return b'thumbnail', 'image/jpeg'
+    async def video(_):downloads.append(True);return b'clip'
+    async def still(_):return b'larger-frame'
+    fake = SimpleNamespace(_evidence_recognition_image_cache={}, _evidence_records={'event':{'source':source}},
+        _evidence_video_cache={'event':b'clip'} if cached else {}, evidence_thumbnail=thumbnail,
+        evidence_video=video, _recording_still=still, _valid_snapshot=lambda image:bool(image))
+    ns={'asyncio':asyncio,'snapshot_dimensions':lambda data: (640,360) if data==b'thumbnail' else (1920,1080)}
+    exec(compile(ast.Module(body=[node],type_ignores=[]),str(helper),'exec'),ns)
+    result=asyncio.run(ns['evidence_recognition_image'](fake,'event'))
+    assert len(downloads)==expected_downloads
+    assert result[0] == (b'larger-frame' if expected_downloads else b'thumbnail')

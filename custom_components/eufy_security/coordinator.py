@@ -1616,7 +1616,14 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         # A dated HomeBase thumbnail remains the safe fallback. Download the
         # already-recorded clip only when the thumbnail is below recognition
         # quality; this never starts or holds a live camera session.
-        if width * height < 921_600 or width < 1280:
+        # Pro record-ID playback is an explicit experiment until field verified.
+        # Recognition may reuse an explicitly fetched cached clip, but must not
+        # turn every small Pro thumbnail into a new, unproven control session.
+        clip_fallback_allowed = (
+            self._evidence_records.get(event_id, {}).get("source") != "aic"
+            or event_id in self._evidence_video_cache
+        )
+        if clip_fallback_allowed and (width * height < 921_600 or width < 1280):
             try:
                 video = await self.evidence_video(event_id)
                 frame = await self._recording_still(video)
