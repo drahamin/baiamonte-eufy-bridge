@@ -177,14 +177,15 @@ async function initialize(c) {
     report();
     if (c.mode === "live") {
       closeNativeLive = openC31Media(signal, c, {
+        connected: () => {
+          counts.ice_connected = 1;
+          phase = "connected";
+          report();
+          output({ event: "ready" });
+        },
         count: (kind) => {
-          if (!diagnosticKinds.has(kind) && !["native_live_start", "native_live_video"].includes(kind)) return;
+          if (!diagnosticKinds.has(kind) && !["call_answered", "native_live_start", "native_live_video"].includes(kind)) return;
           counts[kind] = Math.min(1000000, (counts[kind] || 0) + 1);
-          if (kind === "ice_connected") {
-            phase = "connected";
-            report();
-            output({ event: "ready" });
-          }
         },
         video: (frame) => output({ event: "video", codec: frame.codec, data: frame.data.toString("base64") }),
         fail: () => finish(1),

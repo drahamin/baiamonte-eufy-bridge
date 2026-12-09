@@ -1,3 +1,7 @@
+## 1.6.116 — Native C31 readiness handoff
+
+Deliver the native media connection-ready event independently from diagnostic filtering, so Home Assistant can consume received video units. Include bounded decoder counts in failure diagnostics.
+
 ## 1.6.115 — Optional native RTC live video for Wired Cam C31
 
 Add a default-off native PrivMedia path for explicit T817L live requests on HomeBase Pro, using the matching app profile and existing authenticated native identity. Report video after decoding a frame. Native evidence remains read-only.
