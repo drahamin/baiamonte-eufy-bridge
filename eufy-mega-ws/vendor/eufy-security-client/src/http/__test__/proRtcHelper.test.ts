@@ -92,6 +92,23 @@ describe("bounded Pro worker lifetime", () => {
     await expect(result).rejects.not.toThrow("PRIVATE");
   });
 
+  it("retains the snapshot connection stage after a timeout without exposing credentials", async () => {
+    const p = child();
+    const result = runProRtcHelper("python", "helper", { mode: "snapshot" });
+    const failure = expect(result).rejects.toThrow('"relay_granted":1');
+    jest.advanceTimersByTime(60_000);
+    const summary = { phase: "snapshot", counts: {
+      signalling_authorized: 1, relay_granted: 1, offer_received: 0, start_sent: 0,
+      token: "PRIVATE", media_packets: 1.5,
+    } };
+    p.stderr.emit("data", Buffer.from("Pro snapshot diagnostics: " + JSON.stringify(summary)));
+    p.emit("close", 1);
+    await failure;
+    await expect(result).rejects.toThrow('"start_sent":0');
+    await expect(result).rejects.not.toThrow(/PRIVATE|media_packets/);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
   it("preserves bounded playback refusal and media profile diagnostics without private stderr", async () => {
     const p = child();
     const result = runProRtcHelper("python", "helper", { mode: "recording" });

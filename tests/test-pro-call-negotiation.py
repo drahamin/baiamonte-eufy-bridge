@@ -68,7 +68,7 @@ def test_acceptance_is_acknowledged_before_the_hub_offers():
         ns.update(websocket=Socket(), parse_signal=lambda raw: raw, command_open=False, signalling_mode="call",
                   rtc_config=rtc_config, signal=Signalling(), collector=SimpleNamespace(done=asyncio.Event(), error=None), log=lambda _: None)
         node = next(n for n in ast.walk(TREE) if isinstance(n, ast.AsyncFunctionDef) and n.name == "receive_signals")
-        wrapper = ast.parse("async def receiver_scope():\n answered=False\n heartbeat=None\n").body[0]
+        wrapper = ast.parse("async def receiver_scope():\n answered=False\n heartbeat=None\n signalling_authorized=relay_granted=offer_received=answer_sent=False\n").body[0]
         wrapper.body.extend([node, ast.parse("await receive_signals()").body[0]])
         ast.fix_missing_locations(wrapper)
         exec(compile(ast.Module(body=[wrapper], type_ignores=[]), str(PATH), "exec"), ns)

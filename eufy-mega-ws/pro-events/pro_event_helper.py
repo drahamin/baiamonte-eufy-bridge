@@ -1371,6 +1371,7 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
     command_open = False
     started = False
     capture_keepalive: asyncio.Task | None = None
+    signalling_authorized = relay_granted = offer_received = answer_sent = False
 
     def maybe_start() -> None:
         nonlocal started, capture_keepalive
@@ -1524,6 +1525,7 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
 
             async def receive_signals() -> None:
                 nonlocal answered, heartbeat
+                nonlocal signalling_authorized, relay_granted, offer_received, answer_sent
                 async for raw in websocket:
                     inner, data = parse_signal(raw)
                     if not isinstance(inner, dict):
@@ -1540,6 +1542,7 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
                             collector.error = RuntimeError("HomeBase Pro refused RTC signalling authorization")
                             collector.done.set()
                             return
+                        signalling_authorized = True
                         log("RTC signalling authorization accepted")
                         await signal.action(signalling_mode, {})
                     elif inner.get("action") == 3 and isinstance(data, dict):
@@ -1547,6 +1550,7 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
                             # aiortc creates ICE transports when the offer is applied.
                             # Supply the grant before that happens, without persisting credentials.
                             rtc_config.iceServers = pro_turn_servers(data.get("turn"))
+                            relay_granted = bool(rtc_config.iceServers)
                         if inner.get("dataType") in {"scall", "call"} and data.get("status") == 200:
                             await signal.action("ack", {})
                             log("RTC accepted call acknowledged")
@@ -1557,6 +1561,7 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
                             collector.done.set()
                             return
                         if data.get("format") == "SDP" and not answered:
+                            offer_received = True
                             log("RTC offer received")
                             answered = True
                             remote_sdp, full_offer = pro_offer_sdp(data["value"])
@@ -1589,6 +1594,7 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
                                     ),
                                 },
                             )
+                            answer_sent = True
                             for candidate in candidates:
                                 await signal.action(
                                     "info",
@@ -1640,9 +1646,21 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
             except (BrokenPipeError, ConnectionError, RuntimeError):
                 pass
             if isinstance(collector, SnapshotCollector):
-                log(f"RTC still end: sent={int(collector.start_sent)}, ack={int(collector.start_accepted)}, "
-                f"refused={int(collector.start_refused)}, media={collector.media_packets_seen}, "
-                f"frames={collector.media_frames}, image={int(collector.image is not None)}, stop={int(collector.stop_sent)}")
+                log("Pro snapshot diagnostics: " + json.dumps({"phase": "snapshot", "counts": {
+                    "signalling_authorized": int(signalling_authorized),
+                    "relay_granted": int(relay_granted),
+                    "offer_received": int(offer_received),
+                    "answer_sent": int(answer_sent),
+                    "ice_connected": int(connected),
+                    "command_open": int(command_open),
+                    "start_sent": int(collector.start_sent),
+                    "start_accepted": int(collector.start_accepted),
+                    "start_refused": int(collector.start_refused),
+                    "media_packets": collector.media_packets_seen,
+                    "frames_consumed": collector.media_frames,
+                    "decoded_frames": int(collector.image is not None),
+                    "stop_sent": int(collector.stop_sent),
+                }}))
         if isinstance(collector, RecordingCollector):
             if collector.metadata_finish_task is not None:
                 collector.metadata_finish_task.cancel()
