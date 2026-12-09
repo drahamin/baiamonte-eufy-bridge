@@ -190,7 +190,7 @@ def recording_recovery_functions(**extra):
     tree=ast.parse(helper.read_text())
     names={'RecordingConnectionUnavailable','wait_for_recording','run_recording_with_recovery'}
     nodes=[n for n in tree.body if isinstance(n,(ast.ClassDef,ast.AsyncFunctionDef)) and n.name in names]
-    ns={'asyncio':asyncio,'log':lambda text:None,**extra}
+    ns={'asyncio':asyncio,'os':__import__('os'),'log':lambda text:None,**extra}
     exec(compile(ast.Module(body=nodes,type_ignores=[]),str(helper),'exec'),ns)
     return ns
 
@@ -207,12 +207,15 @@ def test_unopened_recording_connection_has_a_25_second_startup_budget():
     assert isinstance(collector.error,ns['RecordingConnectionUnavailable'])
 
 
-def test_connection_retry_happens_after_cleanup_and_only_once():
+def test_connection_retry_happens_after_cleanup_and_only_once(monkeypatch):
+    monkeypatch.setenv('BAIAMONTE_PRO_SIGNALING_MODE', 'scall')
     import asyncio
     calls=[]
     ns=recording_recovery_functions()
     async def sleep(_):pass
-    async def run(config):
+    async def run(config, *, signalling_mode):
+        assert signalling_mode == ('scall' if not calls else 'call')
+        assert config.get('_recordingTcpRelay', False) is bool(calls)
         calls.append('attempt')
         if calls.count('attempt')==1:
             calls.append('closed-owned-peer')
@@ -225,7 +228,7 @@ def test_connection_retry_happens_after_cleanup_and_only_once():
     result=asyncio.run(ns['run_recording_with_recovery']({}))
     assert result['recordingConnectionRetries']==1 and result['liveStreamsStarted']==0
     calls.clear()
-    async def always_closed(_):
+    async def always_closed(_, **kwargs):
         calls.append('attempt')
         raise ns['RecordingConnectionUnavailable']('closed before dispatch')
     ns['run']=always_closed
@@ -237,7 +240,7 @@ def test_connection_retry_happens_after_cleanup_and_only_once():
 def test_admitted_refused_or_auth_failed_playback_is_never_retried(reason):
     import asyncio
     calls=[]
-    async def run(_):calls.append('attempt');raise RuntimeError(reason)
+    async def run(_, **kwargs):calls.append('attempt');raise RuntimeError(reason)
     ns=recording_recovery_functions(run=run)
     with pytest.raises(RuntimeError,match=reason):asyncio.run(ns['run_recording_with_recovery']({}))
     assert calls==['attempt']

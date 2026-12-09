@@ -1288,14 +1288,18 @@ async def wait_for_recording(collector):
 
 
 async def run_recording_with_recovery(config):
+    signalling_mode = os.environ.get("BAIAMONTE_PRO_SIGNALING_MODE", "scall")
     try:
-        return await run(config)
+        return await run(config, signalling_mode=signalling_mode)
     except RecordingConnectionUnavailable:
         # run() has already closed its owned signalling/peer before raising.
         # Never repeat a sent, refused, or partly received playback request.
         log("Retrying stored-recording connection before command dispatch")
         await asyncio.sleep(1)
-        result = await run(config)
+        result = await run(
+            {**config, "_recordingTcpRelay": True},
+            signalling_mode="scall" if signalling_mode == "call" else "call",
+        )
         return {**result, "recordingConnectionRetries": 1}
 
 
@@ -1482,7 +1486,11 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
     started = False
     capture_keepalive: asyncio.Task | None = None
     signalling_authorized = relay_granted = offer_received = answer_sent = False
-    prefer_tcp_relay = isinstance(collector, SnapshotCollector) and config.get("_c31TcpRelay") is True
+    prefer_tcp_relay = (
+        isinstance(collector, SnapshotCollector) and config.get("_c31TcpRelay") is True
+    ) or (
+        isinstance(collector, RecordingCollector) and config.get("_recordingTcpRelay") is True
+    )
 
     def maybe_start() -> None:
         nonlocal started, capture_keepalive
@@ -1643,7 +1651,8 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                         continue
                     if inner.get("action") == 3 and inner.get("dataType") == "hangup" and not command_open and signalling_mode == "scall":
                         log("RTC hub hung up before the command channel opened")
-                        collector.error = RuntimeError("HomeBase Pro ended the call before its command channel opened")
+                        error_type = RecordingConnectionUnavailable if isinstance(collector, RecordingCollector) and not collector.start_sent else RuntimeError
+                        collector.error = error_type("HomeBase Pro ended the call before its command channel opened")
                         collector.done.set()
                         return
                     if inner.get("action") == 1:
@@ -1799,7 +1808,10 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 "observed_span_ms": min(1000000, (collector.buffer.last_pts or 0) - (collector.buffer.first_pts or 0)),
                 "end_markers": collector.end_markers, "end_flag": collector.end_flag,
                 "end_link": collector.end_link, "end_channel": collector.end_channel,
-                "command_open": int(command_open), "ice_connected": int(peer.connectionState == "connected"),
+                "command_open": int(command_open), "ice_connected": int(connected),
+                "signalling_authorized": int(signalling_authorized), "relay_granted": int(relay_granted),
+                "relay_tcp_preferred": int(prefer_tcp_relay), "offer_received": int(offer_received),
+                "answer_sent": int(answer_sent),
                 **({"media_link": profile[0], "media_version": profile[1], "media_sign": profile[3],
                     "media_codec": profile[4], "media_width": profile[5], "media_height": profile[6]}
                    if (profile := next(iter(collector.buffer.profiles), None)) is not None else {})}}))

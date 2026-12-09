@@ -1,3 +1,9 @@
+## 1.6.121 — Saved HomeBase transport recovery
+
+Retry a HomeBase Pro recording connection once using alternate signalling and TCP relay when the original call ends before playback is dispatched. Include bounded connection-stage diagnostics and continue to require a complete validated recording.
+
+For S380, try a separate hub history table request when the ordinary index stays silent. Match the alternate response to its transaction, route station-channel database replies and report an unanswered or malformed index as unavailable. Companion 9.6.77 supports the result via the existing HomeBase API.
+
 ## 1.6.120 — C31 observed steering session
 
 Keep the opt-in C31 steering live session open long enough for a motion, visual settlement, and one checked return. Standard native live and saved-recording deadlines keep their existing limits. Steering remains disabled by default.

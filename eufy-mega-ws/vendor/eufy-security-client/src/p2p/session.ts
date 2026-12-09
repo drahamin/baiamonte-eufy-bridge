@@ -75,6 +75,7 @@ import {
   RequestMessageType,
   ResponseMessageType,
   CommandType,
+  DatabaseReturnCode,
   ErrorCode,
   P2PDataType,
   P2PDataTypeHeader,
@@ -2281,7 +2282,9 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
       if (
         !result_msg &&
         ((message.signCode === 0 && this.usesClearStoredReads(message.channel)) ||
-          (!!this.sessionGcmKey && [2, 8].includes(message.signCode))) &&
+          (!!this.sessionGcmKey && [2, 8].includes(message.signCode)) ||
+          (this.rawStation.station_sn.startsWith("T8030") && message.channel === 255 &&
+            [0, 1].includes(message.signCode) && message.commandId === CommandType.CMD_DATABASE)) &&
         (message.commandId === CommandType.CMD_DATABASE || message.commandId === CommandType.CMD_DATABASE_IMAGE)
       ) {
         this.handleDataControl(message);
@@ -4337,10 +4340,20 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
                 this.emit("database count by date", databaseResponse.mIntRet, result);
                 break;
               }
+              case CommandType.CMD_DATABASE_QUERY_COMBINATION_WITH_AI:
               case CommandType.CMD_DATABASE_QUERY_LOCAL: {
+                const combined = databaseResponse.cmd === CommandType.CMD_DATABASE_QUERY_COMBINATION_WITH_AI;
+                if (combined && (!this.rawStation.station_sn.startsWith("T8030") ||
+                    databaseResponse.table !== "history_record_info")) break;
                 const data = Array.isArray(databaseResponse.data)
                   ? (databaseResponse.data as Array<P2PDatabaseQueryLocalResponse>)
+                    .filter((table) => table && Array.isArray(table.payload))
                   : [];
+                if (combined && databaseResponse.mIntRet === 0 &&
+                    !data.some((table) => table.table_name === "history_record_info")) {
+                  this.emit("database query local", DatabaseReturnCode.ERROR_DB_NOT_READY, [], databaseResponse.transaction, true);
+                  break;
+                }
                 const result: SortedMap<number, Partial<DatabaseQueryLocal>> = new SortedMap<
                   number,
                   Partial<DatabaseQueryLocal>
@@ -4432,11 +4445,13 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
                     result.set(tableRecord.record_id, tmpRecord);
                   }
                 }
-                this.emit(
-                  "database query local",
-                  databaseResponse.mIntRet,
-                  Array.from(result.values()) as DatabaseQueryLocal[]
-                );
+                const records = Array.from(result.values()) as DatabaseQueryLocal[];
+                if (combined || databaseResponse.transaction != null) {
+                  this.emit("database query local", databaseResponse.mIntRet,
+                    combined ? records.filter((record) => record.history) : records, databaseResponse.transaction, combined);
+                } else {
+                  this.emit("database query local", databaseResponse.mIntRet, records);
+                }
                 break;
               }
               case CommandType.CMD_DATABASE_QUERY_BY_DATE: {
