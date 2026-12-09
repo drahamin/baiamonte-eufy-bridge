@@ -151,3 +151,14 @@ export function c31MediaCommands(config, now = Date.now) {
     }),
   };
 }
+
+/** App-native 1700/6030 single step on the authenticated camera channel. */
+export function c31MotionCommand(channel, direction) {
+  if (!Number.isInteger(channel) || channel < 0 || channel > 254 ||
+      !Number.isInteger(direction) || direction < 1 || direction > 4)
+    throw new Error("Invalid C31 PTZ step");
+  const body = Buffer.from(JSON.stringify({
+    commandType: 6030, data: { cmd_type: 1, rotate_type: direction, zoom: 1 },
+  }));
+  return { body, cmd: 1700, channel };
+}

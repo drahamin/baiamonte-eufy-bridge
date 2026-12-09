@@ -405,7 +405,7 @@ export class DeviceMessageHandler {
         }
       case DeviceCommand.panAndTilt:
         if (client.schemaVersion >= 3) {
-          station.panAndTilt(
+          await station.panAndTilt(
             device,
             (message as IncomingCommandDevicePanAndTilt).direction,
           );

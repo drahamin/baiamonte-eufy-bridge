@@ -1842,6 +1842,11 @@ export class Device extends TypedEmitter<DeviceEvents> {
     if (this.getDeviceType() === DeviceType.WIRED_CAM_C31 && !this.isWiredCamC31()) return [];
     const commands = DeviceCommands[this.getDeviceType()];
     if (commands === undefined) return [];
+    if (process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE === "1" &&
+        process.env.BAIAMONTE_PRO_C31_NATIVE_PTZ === "1" &&
+        this.isWiredCamC31() && this.getStationSerial().startsWith("T9000")) {
+      return [...commands, CommandName.DevicePanAndTilt];
+    }
     return commands;
   }
 

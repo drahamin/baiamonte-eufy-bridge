@@ -128,6 +128,9 @@ if bashio::config.has_value 'username' && bashio::config.has_value 'password'; t
     export BAIAMONTE_PERSISTENT_FILE="/data/persistent.json"
     if bashio::config.true 'pro_c31_native_live'; then
         export BAIAMONTE_PRO_C31_NATIVE_LIVE=1
+        if bashio::config.true 'pro_c31_native_ptz'; then
+            export BAIAMONTE_PRO_C31_NATIVE_PTZ=1
+        fi
     fi
     export BAIAMONTE_PRO_RTC_TRANSPORT="web"
     if bashio::config.has_value 'pro_rtc_transport'; then
