@@ -11,13 +11,13 @@ def test_software_decode_allows_long_recording_validation_but_remains_bounded(mo
     import time
     from itertools import chain, repeat
     raw = (ROOT/'eufy-mega-ws/pro-events/fixtures/pro-still.hevc').read_bytes()
-    ticks = chain([0], repeat(35))
+    ticks = chain([0], repeat(46))
     with monkeypatch.context() as scoped:
         scoped.setattr(time, 'monotonic', lambda: next(ticks))
         assert mod.validate_recording(raw, 'hevc', 3, 3) == 3
     with monkeypatch.context() as scoped:
-        ticks = chain([0], repeat(46))
+        ticks = chain([0], repeat(61))
         scoped.setattr(time, 'monotonic', lambda: next(ticks))
         with pytest.raises(mod.RecordingDecodeError) as rejected:
             mod.validate_recording(raw, 'hevc', 3, 3)
-    assert rejected.value.code == 4
+    assert rejected.value.code == 6

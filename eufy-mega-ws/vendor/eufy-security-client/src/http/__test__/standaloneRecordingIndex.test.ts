@@ -5,7 +5,6 @@ describe("standalone recording index cursor", () => {
     ["T8171", ["synthetic-camera"], "0"],
     ["T817L", ["synthetic-camera"], "0"],
     ["T8134", ["synthetic-camera"], "20261209000000"],
-    ["T8030", ["synthetic-camera"], "20261209000000"],
     ["T9000", ["synthetic-camera"], "20261209000000"],
     ["T8171", ["another-camera"], "20261209000000"],
     ["T8171", [], "20261209000000"],

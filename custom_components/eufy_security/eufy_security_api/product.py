@@ -310,7 +310,12 @@ class Station(Product):
             self._database_query_local_future is not None
             and not self._database_query_local_future.done()
         ):
-            self._database_query_local_future.set_result(event.data.get("data", []))
+            if event.data.get("returnCode", 0) != 0:
+                self._database_query_local_future.set_exception(
+                    RuntimeError("HomeBase rejected the local recording index")
+                )
+            else:
+                self._database_query_local_future.set_result(event.data.get("data", []))
 
     async def _handle_database_query_aic_events(self, event: Event):
         if (

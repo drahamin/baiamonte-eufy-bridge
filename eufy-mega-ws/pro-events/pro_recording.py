@@ -166,14 +166,15 @@ def validate_recording(video, codec, packets, expected_frames=None, *, packet_si
     import io
     import time
     import av
-    started = time.monotonic()
+    deadline = time.monotonic() + 60
     decoded = 0
     stage = 1
     def count(frame):
         nonlocal decoded
-        if (time.monotonic() - started > 45 or decoded >= 3600
-                or frame.width <= 0 or frame.height <= 0 or frame.width * frame.height > 4096 * 2160):
+        if decoded >= 3600 or frame.width <= 0 or frame.height <= 0 or frame.width * frame.height > 4096 * 2160:
             raise RecordingDecodeError(4, decoded)
+        if time.monotonic() > deadline:
+            raise RecordingDecodeError(6, decoded)
         decoded += 1
     try:
         if packet_sizes is not None:
@@ -181,10 +182,13 @@ def validate_recording(video, codec, packets, expected_frames=None, *, packet_si
                     or any(type(size) is not int or size <= 0 for size in packet_sizes)):
                 raise RecordingDecodeError(5, decoded)
             decoder = av.CodecContext.create(codec, "r")
-            decoder.thread_count = 1
+            decoder.thread_count = 2
+            decoder.thread_type = "AUTO"
             offset = 0
             stage = 2
             for size in packet_sizes:
+                if time.monotonic() > deadline:
+                    raise RecordingDecodeError(6, decoded)
                 for frame in decoder.decode(av.Packet(bytes(video[offset:offset + size]))):
                     count(frame)
                 offset += size
@@ -192,7 +196,9 @@ def validate_recording(video, codec, packets, expected_frames=None, *, packet_si
                 count(frame)
         else:
             with av.open(io.BytesIO(video), format=codec) as container:
-                container.streams.video[0].codec_context.thread_count = 1
+                decoder = container.streams.video[0].codec_context
+                decoder.thread_count = 2
+                decoder.thread_type = "AUTO"
                 stage = 2
                 for frame in container.decode(video=0):
                     count(frame)

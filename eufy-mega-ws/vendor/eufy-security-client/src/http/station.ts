@@ -16229,12 +16229,13 @@ export class Station extends TypedEmitter<StationEvents> {
     for (const serial of serialNumbers) {
       devices.push({ device_sn: serial });
     }
-    // The Professional app sends database reads on the station channel (255). Older HomeBases
-    // retain their proven channel-0 wire shape.
-    const channel = this.isStationHomeBasePro() ? Station.CHANNEL : 0;
-    // The standalone T8171/T817L app route uses a zero cursor even for a
-    // date-filtered read. A date-valued cursor can return no index. Keep all
-    // HomeBase and unverified camera routes on their established wire shape.
+    // The app reads the S380 history table on the authenticated hub channel.
+    // Use its newest-page cursor for ordinary saved-event listings, preserving the
+    // existing request for callers that explicitly select event or storage filters.
+    const s380History = this.getModel() === "T8030" && eventType === 0 &&
+      detectionType === 0 && storageType === FilterStorageType.NONE;
+    const channel = this.isStationHomeBasePro() || s380History ? Station.CHANNEL : 0;
+    // The standalone T8171/T817L app route also uses a zero cursor for a date-filtered read.
     // Protocol corroboration: mscodemonkey/eufy-mega-security first-party-ppcs.ts.
     const standaloneZeroCursor = ["T8171", "T817L"].includes(this.getModel()) &&
       serialNumbers.length === 1 && serialNumbers[0] === this.getSerial();
@@ -16249,7 +16250,18 @@ export class Station extends TypedEmitter<StationEvents> {
           mValue3: 0,
           payload: {
             cmd: CommandType.CMD_DATABASE_QUERY_LOCAL,
-            payload: {
+            payload: s380History ? {
+              count: 20,
+              start_date: format(startDate, "YYYYMMDD"),
+              end_date: format(endDate, "YYYYMMDD"),
+              start_time: "0",
+              event_type: 0,
+              ai_type: 0,
+              storage_cloud: -1,
+              trigger_type: 0,
+              detection_type: 0,
+              flag: 0,
+            } : {
               count: 20,
               detection_type: detectionType,
               device_info: devices,

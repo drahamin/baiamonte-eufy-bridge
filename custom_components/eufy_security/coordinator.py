@@ -493,8 +493,9 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                 ]
                 if not serial_numbers:
                     return [], None, None
+                local_timeout = 30 if station.model == "T8030" else 15
                 try:
-                    async with semaphore, asyncio.timeout(15):
+                    async with semaphore, asyncio.timeout(local_timeout):
                         raw = await station.database_query_local(
                             serial_numbers,
                             start.strftime("%Y%m%d"),
@@ -502,6 +503,10 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                         )
                     station_events = []
                     for record in raw:
+                        if record.get("device_sn") not in serial_numbers:
+                            continue
+                        if record.get("station_sn") not in (None, "", station.serial_no):
+                            continue
                         event = normalize_local_event(record)
                         device = self.devices.get(record.get("device_sn"))
                         event["device_name"] = device.name if device else "Camera"
