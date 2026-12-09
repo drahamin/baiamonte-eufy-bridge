@@ -15,16 +15,16 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
     const diagnosticSummary = (): string => {
       let result = "";
       for (const line of stderr.split("\n")) {
-        const marker = "Native RTC diagnostics: ";
+        const marker = request.mode === "recording" ? "Pro recording diagnostics: " : "Native RTC diagnostics: ";
         const at = line.indexOf(marker);
         if (at < 0) continue;
         try {
           const value = JSON.parse(line.slice(at + marker.length));
-          if (!["inputs", "login", "ice", "connected", "unknown"].includes(value.phase)) continue;
+          if (!["inputs", "login", "ice", "connected", "unknown", "recording"].includes(value.phase)) continue;
           const counts = Object.fromEntries(Object.entries(value.counts || {}).filter(([key, count]) =>
-            new Set(["candidate_rejected","remote_candidate","ice_datagram","ice_auth_rejected","ice_request","ice_response","turn_dns_failed","turn_failed","turn_allocated","local_host","local_srflx","local_relay","trying","turn_offered","candidate_signalled","datagram","kcp_input","kcp_rejected","link_message","link_rejected","bare_wrtc","wrapped_wrtc","frame","ack","notify","auth_rejected","frame_magic_rejected","zstd_frame","ice_peer_rejected","compressed_rejected","call_answered","ice_connected","ack_success","query_ack_rejected","roster_ack_rejected","image_ack_rejected","table_reply","image_reply","wrapped_notify","other_notify","table_forwarded","frames_consumed","table_json","transaction_matched","transaction_missing","transaction_unmatched","reply_10000","reply_10011","reply_10066","ice_role_conflict","ice_role_changed","ice_error","ice_response_mismatch","peer_controlling","peer_controlled","ice_buffer_ready","ice_buffer_short"]).has(key) &&
+            new Set(["start_sent","start_accepted","start_refused","stop_sent","media_packets","complete","candidate_rejected","remote_candidate","ice_datagram","ice_auth_rejected","ice_request","ice_response","turn_dns_failed","turn_failed","turn_allocated","local_host","local_srflx","local_relay","trying","turn_offered","candidate_signalled","datagram","kcp_input","kcp_rejected","link_message","link_rejected","bare_wrtc","wrapped_wrtc","frame","ack","notify","auth_rejected","frame_magic_rejected","zstd_frame","ice_peer_rejected","compressed_rejected","call_answered","ice_connected","ack_success","query_ack_rejected","roster_ack_rejected","image_ack_rejected","table_reply","image_reply","wrapped_notify","other_notify","table_forwarded","frames_consumed","table_json","transaction_matched","transaction_missing","transaction_unmatched","reply_10000","reply_10011","reply_10066","ice_role_conflict","ice_role_changed","ice_error","ice_response_mismatch","peer_controlling","peer_controlled","ice_buffer_ready","ice_buffer_short"]).has(key) &&
             typeof count === "number" && Number.isInteger(count) && count >= 0 && count <= 1000000));
-          result = "; Native RTC diagnostics: " + JSON.stringify({phase:value.phase, counts});
+          result = request.mode === "recording" ? "; Pro recording diagnostics: " + JSON.stringify({phase:value.phase, counts}) : "; Native RTC diagnostics: " + JSON.stringify({phase:value.phase, counts});
         } catch { /* Incomplete or unrelated stderr is not diagnostic evidence. */ }
       }
       return result;
@@ -48,7 +48,7 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
     };
     const timeout = setTimeout(() => {
       terminate(new Error("HomeBase Pro helper timed out"));
-    }, 60_000);
+    }, request.mode === "recording" ? 125_000 : 60_000);
     processHandle.stdout.on("data", (chunk: Buffer) => {
       if (abortError || settled) return;
       if (stdout.length + chunk.length > 16 * 1024 * 1024) {

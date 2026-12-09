@@ -1150,6 +1150,78 @@ class SnapshotCollector(EventCollector):
                              "mimeType": "image/jpeg", "capturedAt": self.captured_at}}
 
 
+def recording_protocol():
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("baiamonte_pro_recording", Path(__file__).with_name("pro_recording.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class RecordingCollector(EventCollector):
+    """One stored event on an owned, serialized playback call; never a live view."""
+    def __init__(self, config, oracle):
+        super().__init__(config, oracle)
+        protocol = recording_protocol()
+        RecordingBuffer, recording_payload = protocol.RecordingBuffer, protocol.recording_payload
+        self.record_id = config.get("recordId")
+        recording_payload(self.record_id)
+        self.channel = config.get("cameraChannel")
+        if type(self.channel) is not int or not 0 <= self.channel <= 254:
+            raise ValueError("Invalid Pro recording channel")
+        self.buffer = RecordingBuffer()
+        self.media_packets_seen = 0
+        self.phase = "recording"
+        self.start_sent = self.start_accepted = self.start_refused = self.stop_sent = False
+        self.start_segment = 0
+
+    def send_initial(self):
+        recording_command = recording_protocol().recording_command
+        self.start_segment = self.next_segment()
+        self.oracle.send(recording_command(build_command, self.account_id, self.record_id,
+                                           self.channel, self.start_segment))
+        self.start_sent = True
+
+    def add_ack(self, frame, link):
+        if link not in {0, 1} or len(frame) < 20 or frame[11] != self.start_segment:
+            return
+        if struct.unpack_from("<H", frame, 4)[0] != 1350:
+            return
+        if struct.unpack_from("<i", frame, 16)[0] != 0:
+            self.start_refused = True
+            self.error = RuntimeError("HomeBase Pro refused stored recording playback")
+            self.done.set()
+        else:
+            self.start_accepted = True
+
+    async def add_media(self, frame, link):
+        if self.done.is_set() or not self.start_accepted:
+            return
+        try:
+            previous = len(self.buffer.profiles)
+            self.buffer.add(frame, link)
+            if len(self.buffer.profiles) > previous:
+                log("RTC recording media profile: " + str(sorted(self.buffer.profiles)[-1]))
+            if self.buffer.complete:
+                self.done.set()
+        except (ValueError, RuntimeError) as exc:
+            self.error = exc
+            log("RTC recording media rejected: " + str(exc))
+            self.done.set()
+
+    def stop(self):
+        recording_command = recording_protocol().recording_command
+        if not self.start_accepted or self.start_refused or self.stop_sent:
+            return
+        self.stop_sent = True
+        self.oracle.send(recording_command(build_command, self.account_id, self.record_id,
+                                           self.channel, self.next_segment(), stop=True))
+
+    def result(self):
+        return self.buffer.result(self.record_id, self.channel)
+
+
 async def sign_token(url: str, headers: dict[str, str]) -> str:
     async with aiohttp.ClientSession() as session:
         async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=20), allow_redirects=False) as response:
@@ -1200,7 +1272,8 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
     log("RTC sign accepted")
     oracle = Oracle()
     # Validate capture mode and codec availability before starting a worker.
-    collector = (SnapshotCollector(config, oracle) if config.get("mode") == "snapshot" else
+    collector = (RecordingCollector(config, oracle) if config.get("mode") == "recording" else
+                 SnapshotCollector(config, oracle) if config.get("mode") == "snapshot" else
                  ImageCollector(config, oracle) if config.get("mode") == "image" else EventCollector(config, oracle))
     try:
         await oracle.start()
@@ -1219,7 +1292,7 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
         nonlocal started, capture_keepalive
         if connected and command_open and not started:
             started = True
-            if isinstance(collector, SnapshotCollector):
+            if isinstance(collector, (SnapshotCollector, RecordingCollector)):
                 collector.send_initial()
                 async def keep_live_slot() -> None:
                     while not collector.done.is_set():
@@ -1290,7 +1363,7 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
             link, frame = await oracle.frames.get()
             if len(frame) < 16 or frame[:4] != b"XZYH":
                 continue
-            if isinstance(collector, SnapshotCollector):
+            if isinstance(collector, (SnapshotCollector, RecordingCollector)):
                 collector.add_ack(frame, link)
                 if link == 5 and struct.unpack_from("<H", frame, 4)[0] == 1300:
                     collector.media_packets_seen += 1
@@ -1456,13 +1529,13 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
                     collector.done.set()
             receiver.add_done_callback(signalling_finished)
             try:
-                await asyncio.wait_for(collector.done.wait(), timeout=55)
+                await asyncio.wait_for(collector.done.wait(), timeout=110 if config.get("mode") == "recording" else 55)
             finally:
                 receiver.cancel()
                 await asyncio.gather(receiver, return_exceptions=True)
                 # Match the SDK session shutdown: stop any play slot this worker
                 # owns, then hang up its signed call while signalling is open.
-                if isinstance(collector, SnapshotCollector):
+                if isinstance(collector, (SnapshotCollector, RecordingCollector)):
                     try:
                         collector.stop()
                         await asyncio.sleep(0.15)
@@ -1473,18 +1546,24 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
         if capture_keepalive:
             capture_keepalive.cancel()
             await asyncio.gather(capture_keepalive, return_exceptions=True)
-        if isinstance(collector, SnapshotCollector):
+        if isinstance(collector, (SnapshotCollector, RecordingCollector)):
             try:
                 collector.stop()
                 # Let the framed stop leave the worker before closing DTLS.
                 await asyncio.sleep(0.15)
             except (BrokenPipeError, ConnectionError, RuntimeError):
                 pass
-            log(f"RTC still end: sent={int(collector.start_sent)}, ack={int(collector.start_accepted)}, "
+            if isinstance(collector, SnapshotCollector):
+                log(f"RTC still end: sent={int(collector.start_sent)}, ack={int(collector.start_accepted)}, "
                 f"refused={int(collector.start_refused)}, media={collector.media_packets_seen}, "
                 f"frames={collector.media_frames}, image={int(collector.image is not None)}, stop={int(collector.stop_sent)}")
+        if isinstance(collector, RecordingCollector):
+            log("Pro recording diagnostics: " + json.dumps({"phase": "recording", "counts": {
+                "start_sent": int(collector.start_sent), "start_accepted": int(collector.start_accepted),
+                "start_refused": int(collector.start_refused), "stop_sent": int(collector.stop_sent),
+                "media_packets": collector.buffer.packets, "complete": int(collector.buffer.complete)}}))
         # Fixed local state only: no station IDs, URLs, tokens or SDP in diagnostics.
-        phase = collector.phase if collector.phase in {"roster", "initial", "filters", "combined_ai", "event_people", "thumbnails", "snapshot", "images"} else "unknown"
+        phase = collector.phase if collector.phase in {"roster", "initial", "filters", "combined_ai", "event_people", "thumbnails", "snapshot", "images", "recording"} else "unknown"
         peer_state = peer.connectionState if peer.connectionState in {"new", "connecting", "connected", "disconnected", "failed", "closed"} else "unknown"
         log(f"RTC session end: phase={phase}, peer={peer_state}, command_open={int(command_open)}")
         if collector.event_reply_timer is not None:
@@ -1506,8 +1585,8 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
         await oracle.close()
     if collector.error:
         raise collector.error
-    if isinstance(collector, SnapshotCollector):
-        return {"data": collector.result(), "liveStreamsStarted": int(collector.start_sent)}
+    if isinstance(collector, (SnapshotCollector, RecordingCollector)):
+        return {"data": collector.result(), "liveStreamsStarted": int(collector.start_sent and isinstance(collector, SnapshotCollector))}
     return {
         "data": collector.result(),
         "liveStreamsStarted": 0,
@@ -1543,7 +1622,7 @@ async def run_with_native(config: dict[str, Any]) -> dict[str, Any]:
     mode = os.environ.get("BAIAMONTE_PRO_RTC_TRANSPORT", "web")
     if mode not in {"web", "auto", "native"}:
         raise ValueError("Unsupported Pro RTC transport")
-    if config.get("mode") == "snapshot":
+    if config.get("mode") in {"snapshot", "recording"}:
         return await run(config)
     if mode != "web" and config.get("nativeRtc"):
         import sys
@@ -1575,7 +1654,7 @@ async def main() -> None:
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGTERM, task.cancel)
     try:
-        result = await asyncio.wait_for(run_with_native(config), timeout=50)
+        result = await asyncio.wait_for(run_with_native(config), timeout=118 if config.get("mode") == "recording" else 50)
     finally:
         loop.remove_signal_handler(signal.SIGTERM)
     json.dump(result, sys.stdout, separators=(",", ":"))

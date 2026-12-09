@@ -432,6 +432,9 @@ export class DeviceMessageHandler {
               throw new DownloadOnlyOneAtATimeError("A recording download is already running on this HomeBase");
             }
             DeviceMessageHandler.addDownloadingDevice(station.getSerial(), client);
+            // Subscribe before dispatch: stored/fast downloads can emit their first frames
+            // before the command acknowledgement. Revert admission on command failure.
+            client.receiveDownloadStream[serialNumber] = true;
             await station
               .startDownload(
                 device,
@@ -439,14 +442,10 @@ export class DeviceMessageHandler {
                 (message as IncomingCommandDeviceStartDownload).cipherId,
               )
               .catch((error) => {
+                delete client.receiveDownloadStream[serialNumber];
                 DeviceMessageHandler.removeDownloadingDevice(station.getSerial(), client);
                 throw error;
               });
-            client.receiveDownloadStream[serialNumber] = true;
-            DeviceMessageHandler.addDownloadingDevice(
-              station.getSerial(),
-              client,
-            );
           } else if (client.receiveDownloadStream[serialNumber] !== true) {
             throw new DownloadOnlyOneAtATimeError(
               `Download for device ${serialNumber} is already running from another client`,

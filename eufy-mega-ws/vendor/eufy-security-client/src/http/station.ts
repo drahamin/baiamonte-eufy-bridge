@@ -7624,6 +7624,43 @@ export class Station extends TypedEmitter<StationEvents> {
     }
   }
 
+  private async downloadProRecording(device: Device, path: string): Promise<void> {
+    const match = /^pro-recording:([1-9][0-9]{0,15})$/.exec(path);
+    const recordId = match ? Number(match[1]) : NaN;
+    if (!Number.isSafeInteger(recordId)) throw new TypeError("Invalid Pro recording identifier");
+    const helper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
+    if (!helper) throw new NotSupportedError("HomeBase Pro recording helper is unavailable");
+    if (this.proEventQueryRunning || this.mediaStations.size > 0 || this.isLiveStreaming(device)) {
+      throw new StationBusyError();
+    }
+    this.proEventQueryRunning = true;
+    try {
+      const now = new Date();
+      const response = await this.runProRequest(helper, now, now, 1,
+        { mode: "recording", cameraChannel: device.getChannel(), recordId });
+      const clip = (response as { data?: { recording?: Record<string, unknown> } })?.data?.recording;
+      if (!clip || clip.recordId !== recordId || clip.cameraChannel !== device.getChannel() ||
+          typeof clip.data !== "string" || clip.data.length > 11_184_816 ||
+          !/^[A-Za-z0-9+/]+={0,2}$/.test(clip.data) || !["h264", "hevc"].includes(String(clip.codec)) ||
+          typeof clip.fps !== "number" || clip.fps < 1 || clip.fps > 60 ||
+          typeof clip.width !== "number" || typeof clip.height !== "number" ||
+          clip.width <= 0 || clip.height <= 0 || clip.width * clip.height > 4096 * 2160) {
+        throw new Error("Invalid Pro recording response");
+      }
+      const bytes = Buffer.from(clip.data, "base64");
+      if (bytes.length === 0 || bytes.length > 8 * 1024 * 1024) throw new Error("Pro recording exceeds transfer budget");
+      // Keep WS messages small; the complete clip must never be one giant JSON-array event.
+      const chunks: Buffer[] = [];
+      for (let offset = 0; offset < bytes.length; offset += 32 * 1024) chunks.push(bytes.subarray(offset, offset + 32 * 1024));
+      const video = Readable.from(chunks), audio = Readable.from([]);
+      video.once("end", () => this.onFinishDownload(device.getChannel()));
+      this.onStartDownload(device.getChannel(), { videoCodec: clip.codec === "h264" ? VideoCodec.H264 : VideoCodec.H265,
+        videoFPS: clip.fps, videoWidth: clip.width, videoHeight: clip.height, audioCodec: 0 }, video, audio);
+    } finally {
+      this.proEventQueryRunning = false;
+    }
+  }
+
   public async startDownload(device: Device, path: string, cipher_id?: number): Promise<void> {
     const commandData: CommandData = {
       name: CommandName.DeviceStartDownload,
@@ -7641,6 +7678,9 @@ export class Station extends TypedEmitter<StationEvents> {
           commandValue: commandData.value,
         },
       });
+    }
+    if (this.isStationHomeBasePro() || Station.isStationHomeBaseProBySn(this.getSerial())) {
+      return this.downloadProRecording(device, path);
     }
     if (!device.hasCommand(CommandName.DeviceStartDownload)) {
       throw new NotSupportedError("This functionality is not implemented or supported by this device", {
@@ -15859,7 +15899,7 @@ export class Station extends TypedEmitter<StationEvents> {
     startDate: Date,
     endDate: Date,
     count: number,
-    extra: { mode?: "snapshot" | "image"; cameraChannel?: number; file?: string } = {}
+    extra: { mode?: "snapshot" | "image" | "recording"; cameraChannel?: number; file?: string; recordId?: number } = {}
   ): Promise<unknown> {
     const python = process.env.BAIAMONTE_PRO_EVENT_PYTHON || "python3";
     const persistentPath = process.env.BAIAMONTE_PERSISTENT_FILE || "/data/persistent.json";
@@ -15868,7 +15908,7 @@ export class Station extends TypedEmitter<StationEvents> {
       .filter((serial): serial is string => typeof serial === "string" && serial.length > 0);
     const request = {
       persistentPath,
-      nativeRtc: (process.env.BAIAMONTE_PRO_RTC_TRANSPORT || "web") !== "web" && extra.mode !== "snapshot"
+      nativeRtc: (process.env.BAIAMONTE_PRO_RTC_TRANSPORT || "web") !== "web" && extra.mode !== "snapshot" && extra.mode !== "recording"
         ? await this.api.getNativeRtcRecord(this.getSerial()) : undefined,
       stationSn: this.getSerial(),
       accountId: this.rawStation.member.admin_user_id,

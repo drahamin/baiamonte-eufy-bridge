@@ -718,6 +718,18 @@ describe("DeviceMessageHandler", () => {
       expect(result).toEqual({ async: true });
     });
 
+    it("receives frames emitted during start and never resurrects a finished transfer", async () => {
+      mockClient = createMockClient(13);
+      mockStation.startDownload.mockImplementationOnce(async () => {
+        expect(mockClient.receiveDownloadStream["DEVICE001"]).toBe(true);
+        mockClient.receiveDownloadStream["DEVICE001"] = false;
+        DeviceMessageHandler.removeDownloadingDevice("STATION001", mockClient);
+      });
+      await DeviceMessageHandler.handle(message, mockDriver, mockClient);
+      expect(mockClient.receiveDownloadStream["DEVICE001"]).toBe(false);
+      expect(DeviceMessageHandler.getDownloadingDevices("STATION001")).toEqual([]);
+    });
+
     it("reserves the station before an asynchronous start and prevents another camera interrupting it", async () => {
       mockClient = createMockClient(13);
       let release: (() => void) | undefined;
