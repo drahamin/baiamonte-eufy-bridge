@@ -132,6 +132,7 @@ def test_rejected_pro_image_candidate_falls_through_to_next_picture():
         c=SimpleNamespace(_evidence=lambda _: ("aic",record),_valid_snapshot=lambda b:b==b"image",
             _record_field=lambda row,*names:next((row[n] for n in names if row.get(n)),None),
             _buffer_bytes=lambda value:value,stations={"pro":SimpleNamespace(download_image=download)})
+        c._download_evidence_image=lambda station,file,**kwargs:station.download_image(file)
         assert await thumb(c,"event") == (b"image","image/jpeg")
         assert download.await_count == 2
     asyncio.run(exercise())

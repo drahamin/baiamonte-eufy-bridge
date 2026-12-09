@@ -343,7 +343,10 @@ class Station(Product):
         self._image_download_future = asyncio.get_running_loop().create_future()
         try:
             await self.api.download_image(self.serial_no, file)
-            return await asyncio.wait_for(self._image_download_future, timeout=45)
+            return await asyncio.wait_for(
+                self._image_download_future,
+                timeout=63 if str(self.model).upper().startswith("T9000") else 45,
+            )
         finally:
             self._image_download_future = None
             self._image_download_file = None
