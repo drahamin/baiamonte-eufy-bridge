@@ -479,6 +479,19 @@ def _aic_record_time(history: dict[str, Any], prefix: str) -> str | None:
     return None
 
 
+def aic_recording_bounds(history: dict[str, Any]) -> tuple[int, int, int] | None:
+    """Only finalized, bounded retained Pro records support record-ID playback."""
+    record_id = _field(history, "record_id", "recordId")
+    first, last = history.get("start_utc"), history.get("end_utc")
+    frames = history.get("frame_num")
+    if (type(record_id) is not int or not 1 <= record_id <= 9007199254740991
+            or type(history.get("write_status")) is not int or history["write_status"] != 1
+            or type(first) is not int or type(last) is not int or not 1 <= last - first <= 120000
+            or type(frames) is not int or not 2 <= frames <= 3600):
+        return None
+    return record_id, last - first, frames
+
+
 def normalize_aic_event(record: dict[str, Any]) -> dict[str, Any]:
     """Normalize one joined HomeBase Pro AIC event."""
     history = record.get("history") if isinstance(record.get("history"), dict) else record
@@ -529,7 +542,7 @@ def normalize_aic_event(record: dict[str, Any]) -> dict[str, Any]:
             )
             or any(isinstance(item, dict) and _field(item, "crop_path", "cropPath", "thumb_path", "thumbPath") for item in pictures)
         ),
-        "has_video": bool(_field(history, "storage_path", "storagePath", "cloud_path", "cloudPath", "mp4_cloud", "mp4Cloud")),
+        "has_video": bool(aic_recording_bounds(history) or _field(history, "storage_path", "storagePath", "cloud_path", "cloudPath", "mp4_cloud", "mp4Cloud")),
         "ai_categories": ai["categories"],
         "recognized_faces": sum(1 for item in pictures if isinstance(item, dict) and item.get("person_recog_flag")),
         "recognized_people": ai["recognized_people"],

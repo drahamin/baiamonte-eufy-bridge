@@ -1,3 +1,9 @@
+## 9.6.76 — bounded HomeBase Pro saved-video availability
+
+- Offer saved-video access for finalized Pro AIC records with valid retained record IDs, timestamps and frame counts, even when the Pro advertises no storage path. Requires bridge 1.6.107 or newer.
+- Use the same strict retained bounds for advertising and retrieval. Ongoing, malformed and over-budget recordings stay unavailable through record-ID playback.
+- Make supported clips available to the existing same-event vehicle frame sampler; preserve still fallback, human reviews, recognition names and camera refresh policies.
+
 ## 9.6.65 — 2026-12-08
 
 - Read official product descriptions using app-aligned request fields, bounded gzip decoding, timeout fallback and account-isolated last-good data. Report these separately from numeric parameter catalogs; retain compatibility coverage.
