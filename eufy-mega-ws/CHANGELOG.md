@@ -1,3 +1,8 @@
+## 1.6.108 — complete longer saved-clip validation
+
+- Allow up to 45 seconds for bounded single-thread software decoding. A 55-second recording decoded 757 valid frames before the former 30-second budget expired.
+- Include retained and received frame counts in decode diagnostics, without logging media or identifiers. Keep all completeness and transfer limits.
+
 ## 1.6.107 — allow complete CPU video validation
 
 - Allow up to 30 seconds for single-thread whole-recording decoding. Main Parking decoded 390 valid frames before the former 12-second limit expired.
