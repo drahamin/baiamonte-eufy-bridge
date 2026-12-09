@@ -115,12 +115,15 @@ class RecordingBuffer:
     def metadata_complete(self):
         if self.expected_frames is None or self.first_pts is None or self.last_pts is None:
             return False
-        # Some indexes count their preview/start entry. Require all but that
-        # one entry plus the declared time span, never merely an idle timeout.
-        tolerance = max(150, 2 * self.expected_duration_ms / self.expected_frames)
+        # updateUI sets the app toolbar duration from frame_num; its finish
+        # fallback uses 99% frame progress, not the event's start/end window.
+        # Keep at most two index entries of tolerance plus full decode below.
+        import math
+        frames = len(self.frame_timestamps)
+        required = max(2, self.expected_frames - 2, math.ceil(self.expected_frames * 0.99))
         span = self.last_pts - self.first_pts
-        return (len(self.frame_timestamps) >= self.expected_frames - 1
-                and self.expected_duration_ms - tolerance <= span <= self.expected_duration_ms + 1000)
+        return (frames >= required
+                and max(1, (frames - 1) * 1000 / 60) <= span <= self.expected_duration_ms + 1000)
 
     def mark_metadata_complete(self):
         if not self.metadata_complete():

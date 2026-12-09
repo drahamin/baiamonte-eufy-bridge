@@ -1,5 +1,6 @@
-## 1.6.106 — saved-video packet decoding
+## 1.6.106 — app frame-progress completion and packet decoding
 
+- Use the app's frame-count completion fallback instead of treating the event start/end window as exact video duration. Still require full decode and bounded, chronological media timestamps.
 - Preserve the app's original video packet boundaries during whole-recording decode validation and flush delayed decoder frames.
 - Report bounded numeric decode, parameter-set and timestamp-origin diagnostics without logging media, identifiers or credentials.
 - Keep incomplete recordings unavailable; no live video or camera settings are changed.
