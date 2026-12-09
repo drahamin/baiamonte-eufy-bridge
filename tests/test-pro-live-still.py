@@ -28,7 +28,7 @@ NAMESPACE = dict(asyncio=asyncio, base64=base64, json=json, struct=struct, time=
                  MAX_THUMBNAIL_IN_FLIGHT=4, THUMBNAIL_RESPONSE_SECONDS=3, LIVE_QUERY_BACKFILL_SERIALS=0,
                  __file__=str(PATH))
 NODES = [n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name in NAMES or
-         isinstance(n, ast.ClassDef) and n.name in {'EventCollector', 'SnapshotCollector'}]
+         isinstance(n, ast.ClassDef) and n.name in {'EventCollector', 'SnapshotCollector', 'LiveCollector'}]
 exec(compile(ast.Module(body=NODES, type_ignores=[]), str(PATH), 'exec'), NAMESPACE)
 
 
@@ -122,6 +122,29 @@ def test_real_video_frame_becomes_a_full_size_jpeg_and_releases_slot(with_ack,co
             frame = next(image.decode(video=0)); assert (frame.width, frame.height) == (64, 48)
         assert result['mimeType'] == 'image/jpeg'
         assert datetime.now(timezone.utc) - datetime.fromisoformat(result['capturedAt']) < timedelta(seconds=2)
+    asyncio.run(exercise())
+
+
+def test_live_pipe_starts_after_decoding_and_stops_its_own_slot(monkeypatch):
+    async def exercise():
+        output = io.BytesIO()
+        monkeypatch.setitem(NAMESPACE, "sys", SimpleNamespace(stdout=SimpleNamespace(buffer=output)))
+        oracle = Oracle()
+        live = NAMESPACE["LiveCollector"](dict(accountId="account", cameraChannel=7), oracle)
+        parser = av.CodecContext.create("hevc", "r")
+        raw = (PATH.parent / "fixtures" / "pro-still.hevc").read_bytes()
+        await live.add_media(video_packet(raw), 5)
+        assert output.getvalue() == b""
+        live.send_initial()
+        packets = [*parser.parse(raw), *parser.parse(b"")]
+        for packet in packets:
+            await live.add_media(video_packet(bytes(packet)), 5)
+        assert live.first_frame.is_set()
+        assert output.getvalue()[:9] == struct.pack("<4sBHH", b"PRLV", 1, 64, 48)
+        assert output.getvalue()[9:] == b"".join(map(bytes, packets))
+        assert not live.done.is_set()
+        live.stop()
+        assert [json.loads(frame[16:])["cmd"] for frame in oracle.frames] == [1003, 1004]
     asyncio.run(exercise())
 
 

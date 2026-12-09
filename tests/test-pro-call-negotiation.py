@@ -12,7 +12,7 @@ TREE = ast.parse(PATH.read_text())
 
 def namespace():
     ns = {"Any": object, "json": json, "re": re, "RTCIceServer": lambda **kw: SimpleNamespace(**kw)}
-    names = {"offer_sdp", "pro_offer_sdp", "pro_turn_servers", "pro_application_section"}
+    names = {"offer_sdp", "pro_offer_sdp", "pro_turn_servers", "pro_application_section", "pro_call_info"}
     nodes = [n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name in names]
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PATH), "exec"), ns)
     return ns
@@ -75,4 +75,42 @@ def test_acceptance_is_acknowledged_before_the_hub_offers():
         await ns["receiver_scope"]()
         assert sent == ["ack"]
         assert rtc_config.iceServers[0].username == "user"
+    asyncio.run(exercise())
+
+
+def test_pro_call_info_accepts_full_and_compact_envelopes():
+    info = namespace()["pro_call_info"]
+    assert info({"sdp": FULL}) == (FULL, None)
+    assert info({"format": "SDP", "value": {"ice": {}}}) == ({"ice": {}}, None)
+    assert info({"format": "CANDIDATE", "value": "candidate:one"}) == (None, "candidate:one")
+    assert info({"candidate": "candidate:two"}) == (None, "candidate:two")
+    assert info({"status": 100}) == (None, None)
+
+
+def test_c31_retry_switches_exchange_only_for_missing_offer():
+    async def exercise():
+        calls = []
+        async def run(config, *, signalling_mode):
+            calls.append(signalling_mode)
+            if len(calls) == 1:
+                raise ns["SnapshotOfferUnavailable"]("relay granted")
+            return {"snapshot": "verified"}
+        async def recover_delay(seconds):
+            assert seconds == 1
+
+        ns = {"run": run, "asyncio": SimpleNamespace(sleep=recover_delay)}
+        names = {"run_c31_snapshot", "SnapshotOfferUnavailable"}
+        nodes = [node for node in TREE.body if getattr(node, "name", None) in names]
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PATH), "exec"), ns)
+        assert await ns["run_c31_snapshot"]({}, "call") == {"snapshot": "verified"}
+        assert calls == ["call", "scall"]
+
+        async def no_media(config, *, signalling_mode):
+            calls.append(signalling_mode)
+            raise RuntimeError("media did not arrive after start")
+        ns["run"] = no_media
+        calls.clear()
+        with pytest.raises(RuntimeError, match="media did not arrive"):
+            await ns["run_c31_snapshot"]({}, "call")
+        assert calls == ["call"]
     asyncio.run(exercise())

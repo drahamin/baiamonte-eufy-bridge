@@ -13,6 +13,7 @@ function setup() {
   const camera = Object.create(Camera.prototype) as Camera;
   jest.spyOn(camera, "getStationSerial").mockReturnValue("pro");
   jest.spyOn(camera, "getChannel").mockReturnValue(7);
+  jest.spyOn(camera, "getModel").mockReturnValue("T8170");
   const station = {
     getSerial: () => "pro",
     isStationHomeBasePro: () => true,
@@ -44,6 +45,17 @@ describe("explicit Pro RTC still", () => {
     });
     expect(station.proEventQueryRunning).toBe(false);
   });
+  it("enables RTC offer recovery only on the exact C31 model", async () => {
+    const { camera, station, capture } = setup();
+    jest.mocked(camera.getModel).mockReturnValue("T817L");
+    await capture();
+    expect(station.runProRequest).toHaveBeenCalledWith("/test/helper.py", expect.any(Date), expect.any(Date), 1, {
+      mode: "snapshot",
+      cameraChannel: 7,
+      c31OfferRecovery: true,
+    });
+  });
+
   it("refuses a wrong station and a non-camera before starting a worker", async () => {
     const { camera, station, capture } = setup();
     jest.spyOn(camera, "getStationSerial").mockReturnValue("other");
