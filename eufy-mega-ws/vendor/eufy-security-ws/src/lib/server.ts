@@ -26,6 +26,7 @@ import {
   InvalidPropertyError as EufyInvalidPropertyError,
   PropertyNotSupportedError as EufyPropertyNotSupportedError,
   StationConnectTimeoutError,
+  StationBusyError,
   RTSPPropertyNotEnabledError,
   Station,
 } from "eufy-security-client";
@@ -201,6 +202,12 @@ export class Client {
 
       throw new UnknownCommandError(msg.command);
     } catch (error: unknown) {
+      if (error instanceof StationBusyError) {
+        // A refused concurrent command is an explicit retryable outcome. Do not
+        // turn ordinary control-slot contention into an unknown server failure.
+        this.logger.debug("Station control slot busy; request can be retried");
+        return this.sendResultError(msg.messageId, ErrorCode.stationBusy);
+      }
       if (error instanceof BaseError) {
         this.logger.error("Message error", redactErrorForLog(error));
         return this.sendResultError(msg.messageId, error.errorCode);

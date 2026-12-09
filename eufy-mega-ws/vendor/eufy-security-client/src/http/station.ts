@@ -1,3 +1,4 @@
+import { StationBusyError } from "../error";
 import { controlWriteSupported } from "./controlSupport";
 import { DatabaseReadWatchdog } from "../p2p/databaseWatchdog";
 import { TypedEmitter } from "tiny-typed-emitter";
@@ -15610,8 +15611,9 @@ export class Station extends TypedEmitter<StationEvents> {
     }
     if (this.isStationHomeBasePro() || Station.isStationHomeBaseProBySn(this.getSerial())) {
       const helper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
-      if (!helper || this.proEventQueryRunning || this.mediaStations.size > 0) {
-        throw new Error("HomeBase Pro evidence connection is unavailable or busy");
+      if (!helper) throw new NotSupportedError("HomeBase Pro evidence helper is unavailable");
+      if (this.proEventQueryRunning || this.mediaStations.size > 0) {
+        throw new StationBusyError();
       }
       if (typeof cover_path !== "string" || cover_path.length === 0 || cover_path.length > 1024 ||
           /[\\\x00\r\n]/.test(cover_path) || cover_path.includes("..") ||
@@ -15719,7 +15721,7 @@ export class Station extends TypedEmitter<StationEvents> {
     const helper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
     if (this.isStationHomeBasePro() && helper) {
       if (this.proEventQueryRunning) {
-        throw new Error("A HomeBase Pro event query is already running");
+        throw new StationBusyError("A HomeBase Pro event query is already running");
       }
       this.proEventQueryRunning = true;
       this.databaseQueryAicEventsWebRtc(helper, startDate, endDate, count)
@@ -15818,7 +15820,7 @@ export class Station extends TypedEmitter<StationEvents> {
     const helper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
     if (!helper) throw new NotSupportedError("HomeBase Pro RTC helper is unavailable");
     if (this.proEventQueryRunning || this.mediaStations.size > 0 || this.isLiveStreaming(device)) {
-      throw new Error("HomeBase Pro is busy; retry after its current operation");
+      throw new StationBusyError();
     }
     this.proEventQueryRunning = true;
     try {

@@ -126,3 +126,11 @@ test("storage refresh remains single-flight across HA renders", async () => {
  await panel.refreshStorage({disabled:false});assert.equal(calls,1);assert.equal(panel._storageRefreshing,true);
  release();await pending;assert.equal(panel._storageRefreshing,false);assert.equal(button.disabled,false);
 });
+
+
+test("busy evidence reads retain the last success and show a retry status", () => {
+ const panel=new Panel();
+ const html=panel.connectorMarkup({connector:{transport:"native",read_ms:5000},last_attempt_status:"busy",last_read_at:"2026-01-01T00:00:00Z"});
+ assert.match(html,/HomeBase is busy/);assert.match(html,/previous successful read is retained/);assert.match(html,/retry shortly/);
+ assert.doesNotMatch(html,/latest read failed/);
+});

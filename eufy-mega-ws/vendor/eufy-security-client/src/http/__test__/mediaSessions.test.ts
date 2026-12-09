@@ -1,3 +1,4 @@
+import { NotSupportedError } from "../../error";
 import { Station } from "../station";
 import { Device } from "../device";
 import { CommandName, DeviceType, PropertyName } from "../types";
@@ -213,7 +214,7 @@ describe("stored image command routing", () => {
       {} as never,
       { station_sn: "T9000TEST", device_type: DeviceType.HOMEBASE_PRO, member: { admin_user_id: "account" } } as never
     );
-    expect(() => station.downloadImage("/stored-image.jpg")).toThrow("unavailable or busy");
+    expect(() => station.downloadImage("/stored-image.jpg")).toThrow(NotSupportedError);
     expect((station as any).p2pSession.sendCommandWithStringPayload).not.toHaveBeenCalled();
     station.close();
   });

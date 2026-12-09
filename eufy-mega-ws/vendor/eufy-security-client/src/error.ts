@@ -142,6 +142,15 @@ export class TalkbackError extends BaseError {
   }
 }
 
+/** A read/control slot is owned by another request; no new command was started. */
+export class StationBusyError extends BaseError {
+  constructor(message = "HomeBase Pro is busy; retry after its current operation") {
+    super(message);
+    Object.setPrototypeOf(this, new.target.prototype);
+    this.name = StationBusyError.name;
+  }
+}
+
 export class StationConnectTimeoutError extends BaseError {
   constructor(message: string, options: { cause?: Error; context?: Jsonable } = {}) {
     super(message, options);
