@@ -69,13 +69,69 @@ def test_thumbnails_and_live_link_cannot_become_a_recording():
 
 
 def test_native_playback_session_flag_is_not_camera_channel():
-    def build(account, command, payload, segment):
-        header = bytearray(16)
-        header[:4] = b"XZYH"
-        header[11], header[12], header[15] = segment, 255, 2
-        return header + b"bound request"
-    start = mod.recording_command(build, "account", 42, 7, 1)
-    assert start[11:16] == bytes([1, 10, 0, 10, 2])
-    stop = mod.recording_command(build, "account", 42, 7, 2, stop=True)
-    assert stop[11:16] == bytes([2, 7, 0, 0, 2])
-    assert start[16:] == stop[16:] == b"bound request"
+    import json
+    start = mod.recording_command(42, 7, 1)
+    assert start[:4] == b"XZYH"
+    assert struct.unpack_from('<HI', start, 4) == (1700, len(start)-16)
+    assert start[10:16] == bytes([1, 1, 10, 0, 10, 0])
+    assert json.loads(start[16:]) == {"commandType":6001, "data":{"cmd":0,"play_speed":1,"play_type":1,"record_id":42}}
+    stop = mod.recording_command(42, 7, 2, stop=True)
+    assert stop[10:16] == bytes([1, 2, 7, 0, 0, 0])
+    assert json.loads(stop[16:])["data"]["cmd"] == 3
+
+
+def test_refused_playback_reports_code_without_stopping_another_session():
+    import ast
+    import asyncio
+    from types import SimpleNamespace
+    helper = ROOT / 'eufy-mega-ws/pro-events/pro_event_helper.py'
+    tree = ast.parse(helper.read_text())
+    node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'RecordingCollector')
+    class Parent:
+        def __init__(self, config, oracle):
+            self.oracle = oracle
+            self.account_id = 'synthetic'
+            self.done = asyncio.Event()
+            self.error = None
+        def next_segment(self):
+            return 7
+    namespace = {'EventCollector': Parent, 'recording_protocol': lambda: mod,
+                 'struct': struct, 'log': lambda text: None}
+    exec(compile(ast.Module(body=[node], type_ignores=[]), str(helper), 'exec'), namespace)
+    sent = []
+    collector = namespace['RecordingCollector']({'recordId':42, 'cameraChannel':7}, SimpleNamespace(send=sent.append))
+    collector.start_segment = 7
+    packet = bytearray(20)
+    struct.pack_into('<H', packet, 4, 1700)
+    struct.pack_into('<i', packet, 16, -123)
+    packet[11] = 6
+    collector.add_ack(packet, 1)
+    assert not collector.done.is_set() and not collector.start_refused
+    packet[11] = 7
+    collector.add_ack(packet, 1)
+    assert collector.done.is_set() and collector.start_refused and collector.ack_error == 123
+    collector.stop()
+    assert sent == [] and not collector.stop_sent
+
+
+@pytest.mark.parametrize("source,cached,expected_downloads", [("aic",False,0),("aic",True,1),("local",False,1)])
+def test_normal_recognition_never_starts_experimental_pro_download(source,cached,expected_downloads):
+    import ast
+    import asyncio
+    from types import SimpleNamespace
+    helper = ROOT / 'custom_components/eufy_security/coordinator.py'
+    tree = ast.parse(helper.read_text())
+    cls = next(n for n in tree.body if isinstance(n,ast.ClassDef) and any(isinstance(v,ast.AsyncFunctionDef) and v.name=='evidence_recognition_image' for v in n.body))
+    node = next(n for n in cls.body if isinstance(n,ast.AsyncFunctionDef) and n.name=='evidence_recognition_image')
+    downloads = []
+    async def thumbnail(_):return b'thumbnail', 'image/jpeg'
+    async def video(_):downloads.append(True);return b'clip'
+    async def still(_):return b'larger-frame'
+    fake = SimpleNamespace(_evidence_recognition_image_cache={}, _evidence_records={'event':{'source':source}},
+        _evidence_video_cache={'event':b'clip'} if cached else {}, evidence_thumbnail=thumbnail,
+        evidence_video=video, _recording_still=still, _valid_snapshot=lambda image:bool(image))
+    ns={'asyncio':asyncio,'snapshot_dimensions':lambda data: (640,360) if data==b'thumbnail' else (1920,1080)}
+    exec(compile(ast.Module(body=[node],type_ignores=[]),str(helper),'exec'),ns)
+    result=asyncio.run(ns['evidence_recognition_image'](fake,'event'))
+    assert len(downloads)==expected_downloads
+    assert result[0] == (b'larger-frame' if expected_downloads else b'thumbnail')

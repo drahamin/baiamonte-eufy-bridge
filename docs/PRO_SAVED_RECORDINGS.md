@@ -2,7 +2,7 @@
 
 The 6.1.51 iOS application (build 261202205916) contains a record-ID playback path in MegaRNModule's `BCRecordListVideoPlayVC.sendHistoryVideoCommandWithFist:`. The relevant protocol is independent of a legacy `storage_path`:
 
-- Outer command 1350; subcommand 6001.
+- Outer command 1700 with a `commandType:6001` / `data` JSON body, distinct from the 1350 `cmd` / `payload` table-query envelope. Native header version 1, no sealing or extra trailing data flags.
 - Start payload: `{"cmd":0,"play_speed":1,"play_type":1,"record_id":<retained event record ID>}`.
 - Stop payload: the same binding with `cmd:3`.
 - Native start iValue 100 allocates a playback flag (10–250) into XZYH channel and stream fields; on each fresh owned helper connection the initial flag is 10. Stop iValue 103 uses the normal camera-channel envelope and does not allocate another playback flag. AIC evidence playback has a separate app mode (4) and relation-list fields; that mode is not inferred or enabled here.

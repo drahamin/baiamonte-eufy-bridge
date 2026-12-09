@@ -92,4 +92,16 @@ describe("bounded Pro worker lifetime", () => {
     await expect(result).rejects.not.toThrow("PRIVATE");
   });
 
+  it("preserves bounded playback refusal and media profile diagnostics without private stderr", async () => {
+    const p = child();
+    const result = runProRtcHelper("python", "helper", { mode: "recording" });
+    const failure = expect(result).rejects.toThrow('"ack_error":120');
+    p.stderr.emit("data", Buffer.from('Pro recording diagnostics: {"phase":"recording","counts":{"ack_error":120,"command_open":1,"media_version":9,"media_sign":1,"media_width":1920,"media_height":1080,"secret":"PRIVATE","record_id":123456,"media_codec":-1}}\nPRIVATE'));
+    p.emit("close", 1);
+    await failure;
+    await expect(result).rejects.toThrow('"media_version":9');
+    await expect(result).rejects.not.toThrow("PRIVATE");
+    await expect(result).rejects.not.toThrow("record_id");
+    await expect(result).rejects.not.toThrow("media_codec");
+  });
 });
