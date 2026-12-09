@@ -1,3 +1,7 @@
+## 1.6.119 — Native C31 steering trial reliability
+
+Share one authenticated command counter across the same station's native live view and steering connection. Align the opt-in steering time limits with the full connection and reply budget. Steering remains disabled by default pending verification.
+
 ## 1.6.118 — HomeBase saved recordings
 
 Give complete HomeBase Pro recordings more time for full software decoding, with bounded decoder threading and a separate timeout diagnostic. Keep packet, frame count and dimensions validation before playback.
