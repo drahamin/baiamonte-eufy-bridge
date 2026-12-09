@@ -361,3 +361,29 @@ def test_retained_completion_drains_trailing_frame_then_stops_only_owned_playbac
     asyncio.run(exercise())
     assert len(sent)==1
     assert json.loads(sent[0][16:])=={'commandType':6001,'data':{'cmd':3,'play_speed':1,'play_type':1,'record_id':42}}
+
+
+def test_original_frame_packet_boundaries_decode_and_flush_delayed_video():
+    import av
+    raw = (ROOT/'eufy-mega-ws/pro-events/fixtures/pro-still.hevc').read_bytes()
+    parser = av.CodecContext.create('hevc', 'r')
+    packets = parser.parse(raw) + parser.parse(b'')
+    assert b''.join(bytes(packet) for packet in packets) == raw
+    assert mod.validate_recording(raw, 'hevc', 3, 3, packet_sizes=[len(bytes(p)) for p in packets]) == 3
+    assert mod.nal_counts(raw, 'hevc')['nal_sps'] > 0
+    with pytest.raises(mod.RecordingDecodeError) as failure:
+        mod.validate_recording(raw, 'hevc', 3, 3, packet_sizes=[1])
+    assert failure.value.code == 5 and failure.value.decoded == 0
+
+
+def test_app_frame_progress_accepts_doorbell_video_shorter_than_event_window():
+    buffer = mod.RecordingBuffer(duration_ms=17267, expected_frames=249)
+    for index in range(247):
+        buffer.add(packet(pts=1000 + round(index * 16534 / 246)), 4)
+    assert buffer.metadata_complete()
+    buffer.mark_metadata_complete()
+    assert buffer.result(42, 7)['recording']['durationSeconds'] == 16.534
+    insufficient = mod.RecordingBuffer(duration_ms=17267, expected_frames=249)
+    for index in range(246):
+        insufficient.add(packet(pts=1000 + index * 67), 4)
+    assert not insufficient.metadata_complete()
