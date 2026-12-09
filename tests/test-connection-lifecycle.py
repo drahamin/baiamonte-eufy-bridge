@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable,Coroutine,Any,Text
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-import aiohttp
+aiohttp=SimpleNamespace(ClientSession=object,ClientWebSocketResponse=object,WSMsgType=SimpleNamespace(TEXT=1,CLOSE=2,CLOSED=3,CLOSING=4,ERROR=5))
 import pytest
 ROOT=Path(__file__).parents[1]
 node=next(n for n in ast.parse((ROOT/"custom_components/eufy_security/eufy_security_api/web_socket_client.py").read_text()).body if isinstance(n,ast.ClassDef))
