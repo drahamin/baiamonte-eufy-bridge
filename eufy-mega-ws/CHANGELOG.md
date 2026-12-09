@@ -1,3 +1,7 @@
+## 1.6.112 — HomeBase Pro snapshot diagnostics
+
+Expose redacted connection, command and media counters when a Pro RTC snapshot fails, including during timeout cleanup.
+
 ## 1.6.111 — standalone recording connection diagnostics
 
 - Give the opted-in E30 reader the bridge's known private LAN address when available. Report the failed phase without logging peer addresses, keys, or storage paths.

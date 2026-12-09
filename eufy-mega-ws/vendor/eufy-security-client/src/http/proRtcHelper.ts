@@ -12,9 +12,28 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
     let stderr = "";
     // Never copy arbitrary worker stderr (which can contain station data) into
     // public errors. Preserve only a bounded enum/numeric diagnostic summary.
+    const snapshotCounts = new Set([
+      "signalling_authorized", "relay_granted", "offer_received", "answer_sent", "ice_connected",
+      "command_open", "start_sent", "start_accepted", "start_refused", "media_packets",
+      "frames_consumed", "decoded_frames", "stop_sent",
+    ]);
+    const snapshotMarker = "Pro snapshot diagnostics: ";
     const diagnosticSummary = (): string => {
       let result = "";
       for (const line of stderr.split("\n")) {
+        if (request.mode === "snapshot") {
+          const at = line.indexOf(snapshotMarker);
+          if (at < 0) continue;
+          try {
+            const value = JSON.parse(line.slice(at + snapshotMarker.length));
+            if (value.phase !== "snapshot") continue;
+            const counts = Object.fromEntries(Object.entries(value.counts || {}).filter(([key, count]) =>
+              snapshotCounts.has(key) && typeof count === "number" &&
+              Number.isInteger(count) && count >= 0 && count <= 1000000));
+            result = "; " + snapshotMarker + JSON.stringify({ phase: "snapshot", counts });
+          } catch { /* Incomplete or unrelated stderr is not diagnostic evidence. */ }
+          continue;
+        }
         const marker = request.mode === "recording" ? "Pro recording diagnostics: " : "Native RTC diagnostics: ";
         const at = line.indexOf(marker);
         if (at < 0) continue;
@@ -64,7 +83,8 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
     processHandle.on("close", (code) => {
       if (settled) return;
       if (abortError) {
-        finish(reject, abortError);
+        finish(reject, request.mode === "snapshot" ?
+          new Error(abortError.message + diagnosticSummary()) : abortError);
         return;
       }
       if (code !== 0) {
