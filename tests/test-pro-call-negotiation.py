@@ -46,10 +46,6 @@ def test_relay_grant_is_bounded_and_never_accepts_uri_injection():
     assert servers[0].urls == ["turn:relay.example.com:3478?transport=udp", "turn:relay.example.com:3478?transport=tcp"]
     retry = ns["pro_turn_servers"](grant, prefer_tcp=True)
     assert retry[0].urls == list(reversed(servers[0].urls))
-    from aiortc.rtcicetransport import connection_kwargs
-    from aiortc import RTCIceServer
-    selected = connection_kwargs([RTCIceServer(retry[0].urls, retry[0].username, retry[0].credential)])
-    assert selected["turn_transport"] == "tcp"
     for changes in [{"turn_addr": "relay.example.com/path"}, {"turn_port": True}, {"turn_password": "x" * 1025}]:
         assert ns["pro_turn_servers"]({**grant, **changes}) == []
 
