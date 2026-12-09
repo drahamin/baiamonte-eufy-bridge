@@ -8,7 +8,7 @@ spec = importlib.util.spec_from_file_location("pro_recording", ROOT / "eufy-mega
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
-def packet(*, pts=1000, channel=7, codec=0, version=1, sealed=0, width=1920, height=1080, command=1300, data=b"\0\0\0\1\x65abc"):
+def packet(*, pts=1000, channel=7, codec=0, version=1, sealed=0, width=1920, height=1080, command=1300, stream=10, data=b"\0\0\0\1\x65abc"):
     body = bytearray(22)
     struct.pack_into("<I", body, 0, len(data))
     body[5] = codec
@@ -16,7 +16,7 @@ def packet(*, pts=1000, channel=7, codec=0, version=1, sealed=0, width=1920, hei
     if command != 1300:body = bytearray();data = b""
     head = bytearray(16);head[:4] = b"XZYH"
     struct.pack_into("<HI", head, 4, command, len(body)+len(data))
-    head[10],head[12],head[13] = version,channel,sealed
+    head[10],head[12],head[13],head[14] = version,channel,sealed,stream
     return bytes(head+body+data)
 
 def test_app_record_playback_start_and_stop_vectors():
@@ -32,7 +32,7 @@ def test_stored_playback_requires_end_and_dated_sequence():
     buffer.add(packet(pts=1000),4)
     buffer.add(packet(pts=1100),4)
     with pytest.raises(RuntimeError):buffer.result(42,7)
-    buffer.add(packet(command=1304),4)
+    buffer.add(packet(command=1303),4)
     clip=buffer.result(42,7)["recording"]
     assert clip["recordId"]==42 and clip["cameraChannel"]==7
     assert clip["durationSeconds"]==0.1 and clip["packets"]==2 and clip["fps"]==10
@@ -51,7 +51,7 @@ def test_regressing_frame_time_rejected():
 
 def test_foreign_finish_does_not_complete_recording():
     b=mod.RecordingBuffer();b.add(packet(),4);b.add(packet(pts=1100),4)
-    b.add(packet(command=1304,channel=8),4)
+    b.add(packet(command=1303,stream=11),4)
     assert not b.complete
 
 def test_frame_size_cannot_read_past_declared_payload():
@@ -135,3 +135,25 @@ def test_normal_recognition_never_starts_experimental_pro_download(source,cached
     result=asyncio.run(ns['evidence_recognition_image'](fake,'event'))
     assert len(downloads)==expected_downloads
     assert result[0] == (b'larger-frame' if expected_downloads else b'thumbnail')
+
+
+def test_file_download_end_cannot_finish_record_id_playback():
+    b=mod.RecordingBuffer();b.add(packet(),4);b.add(packet(pts=1100),4)
+    b.add(packet(command=1304),4)
+    assert not b.complete
+    b.add(packet(command=1303),2)
+    assert not b.complete
+    b.add(packet(command=1303,channel=255),4)
+    assert b.complete
+
+
+def test_preserve_declared_frame_rate_and_round_clock_jitter_fallback():
+    for declared in [0,15]:
+        b=mod.RecordingBuffer()
+        for pts in [1000,1067]:
+            p=bytearray(packet(pts=pts))
+            struct.pack_into('<H',p,24,declared)
+            b.add(bytes(p),4)
+        b.add(packet(command=1303),4)
+        # 1/0.067 is 14.925: truncating that to 14 stretches the saved clip.
+        assert b.result(42,7)['recording']['fps']==15

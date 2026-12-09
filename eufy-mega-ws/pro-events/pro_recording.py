@@ -36,6 +36,7 @@ class RecordingBuffer:
     def __init__(self):
         self.video = bytearray()
         self.codec = None
+        self.fps = None
         self.width = self.height = 0
         self.packets = 0
         self.channel = None
@@ -49,8 +50,10 @@ class RecordingBuffer:
         command, length = struct.unpack_from("<HI", frame, 4)
         if length != len(frame) - 16 or length > 4 * 1024 * 1024 + 128:
             raise ValueError("Invalid Pro recording frame length")
-        if command == 1304:
-            if self.channel is not None and frame[12] == self.channel:
+        # The app's playback thread ends on 1303 with its playback flag in
+        # header byte 14. 1304 belongs to the distinct file-download flow.
+        if command == 1303:
+            if link == 4 and self.channel is not None and frame[14] == 10:
                 self.complete = True
             return
         if command != 1300:
@@ -76,6 +79,9 @@ class RecordingBuffer:
             raise ValueError("Pro recording codec changed")
         if len(self.video) + size > MAX_RECORDING_BYTES or self.packets >= 3600:
             raise ValueError("Pro recording exceeds bounded transfer budget")
+        frame_fps = struct.unpack_from("<H", body, 8)[0]
+        if self.fps is None and 1 <= frame_fps <= 60:
+            self.fps = frame_fps
         pts = struct.unpack_from("<Q", body, 14)[0]
         if self.last_pts is not None and pts < self.last_pts:
             raise ValueError("Pro recording timestamps moved backwards")
@@ -95,4 +101,4 @@ class RecordingBuffer:
                 "recordId": record_id, "cameraChannel": camera_channel,
                 "codec": self.codec, "width": self.width, "height": self.height,
                 "packets": self.packets, "durationSeconds": duration,
-                "fps": max(1, min(60, (self.packets - 1) / duration))}}
+                "fps": self.fps or max(1, min(60, round((self.packets - 1) / duration)))}}

@@ -1,3 +1,9 @@
+## 1.6.104 — native playback completion
+
+- Match the app’s 1303 playback-finished marker and its owned playback flag; 1304 is reserved for the separate file-download flow.
+- Keep the media header’s frame rate, with a rounded timestamp-based fallback, to avoid stretching clips by truncating clock jitter.
+- Preserve the complete-transfer requirement instead of returning a truncated clip after an idle timeout.
+
 ## 1.6.103 — native stored-playback envelope and diagnostics
 
 - Use the native 1700 commandType/data envelope and matching acknowledgement for record-ID playback.
