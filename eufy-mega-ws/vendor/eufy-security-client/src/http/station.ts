@@ -1,4 +1,4 @@
-import { standaloneRecordingRoute, standaloneVideoFrames, withStandaloneRecording, type StoredCameraClip } from "./standalone-recording";
+import { standaloneRecordingFailure, standaloneRecordingRoute, standaloneVideoFrames, withStandaloneRecording, type StoredCameraClip } from "./standalone-recording";
 import { StationBusyError } from "../error";
 import { controlWriteSupported } from "./controlSupport";
 import { DatabaseReadWatchdog } from "../p2p/databaseWatchdog";
@@ -7686,8 +7686,10 @@ export class Station extends TypedEmitter<StationEvents> {
       if (!connection || !p2p_did || !member?.admin_user_id) {
         throw new Error("Standalone recording peer is not ready");
       }
+      const lan = this.mediaOptions.ipAddress || this.getLANIPAddress() || this.getIPAddress();
       return await withStandaloneRecording({
         stationSerial: serial, p2pDid: p2p_did, appConnection: connection,
+        localAddress: typeof lan === "string" && isPrivateIp(lan) ? lan : undefined,
         dskKey: await this.p2pSession.standaloneRecordingDsk(),
         accountId: member.admin_user_id,
         resolveCipherKey: async (id) =>
@@ -7724,7 +7726,7 @@ export class Station extends TypedEmitter<StationEvents> {
     } catch (error) {
       // The upstream transport may include address, account and path details in errors.
       rootHTTPLogger.info("Standalone E30 recording index unavailable", {
-        busy: error instanceof StationBusyError,
+        phase: error instanceof StationBusyError ? "busy" : standaloneRecordingFailure(error),
       });
       this.onDatabaseQueryLocal(DatabaseReturnCode.ERROR_DB_NOT_READY, []);
     }

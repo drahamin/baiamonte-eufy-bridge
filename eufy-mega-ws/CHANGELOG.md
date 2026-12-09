@@ -1,3 +1,7 @@
+## 1.6.111 — standalone recording connection diagnostics
+
+- Give the opted-in E30 reader the bridge's known private LAN address when available. Report the failed phase without logging peer addresses, keys, or storage paths.
+
 ## 1.6.110 — standalone E30 saved-recording trial
 
 - Use the upstream authenticated recording session for one explicitly configured standalone T8171 camera. Read the requested calendar day and admit playback only for a recording from that camera's validated index.
