@@ -1,6 +1,6 @@
 ## 1.6.119 — Native C31 steering trial reliability
 
-Share one authenticated command counter across the same station's native live view and steering connection. Align the opt-in steering time limits with the full connection and reply budget. Steering remains disabled by default pending verification.
+Share one authenticated command counter across the same station's native live view and steering connection. Align the opt-in steering time limits with the full connection and reply budget. Log which type of activity holds a busy Pro when it refuses a live request. Steering remains disabled by default pending verification.
 
 ## 1.6.118 — HomeBase saved recordings
 

@@ -244,7 +244,7 @@ export class Station extends TypedEmitter<StationEvents> {
   private currentDelay = 0;
   private reconnectTimeout?: NodeJS.Timeout;
   private terminating = false;
-  private proEventQueryRunning = false;
+  private proOperation?: "recording" | "live" | "stored-image" | "event-index" | "snapshot";
   private proLive?: { channel: number; stop: () => void; move?: (direction: PanTiltDirection) => Promise<void> };
   private standaloneRecordingBusy = false;
   private standaloneClips = new Map<string, { record: StoredCameraClip; expires: number }>();
@@ -7653,10 +7653,10 @@ export class Station extends TypedEmitter<StationEvents> {
     const bounds = durationMs === undefined ? {} : { durationMs, expectedFrames };
     const helper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
     if (!helper) throw new NotSupportedError("HomeBase Pro recording helper is unavailable");
-    if (this.proEventQueryRunning || this.mediaStations.size > 0 || this.isLiveStreaming(device)) {
+    if (this.proOperation || this.mediaStations.size > 0 || this.isLiveStreaming(device)) {
       throw new StationBusyError();
     }
-    this.proEventQueryRunning = true;
+    this.proOperation = "recording";
     try {
       const now = new Date();
       const response = await this.runProRequest(helper, now, now, 1,
@@ -7682,7 +7682,7 @@ export class Station extends TypedEmitter<StationEvents> {
       this.onStartDownload(device.getChannel(), { videoCodec: clip.codec === "h264" ? VideoCodec.H264 : VideoCodec.H265,
         videoFPS: clip.fps, videoWidth: clip.width, videoHeight: clip.height, audioCodec: 0 }, video, audio);
     } finally {
-      this.proEventQueryRunning = false;
+      this.proOperation = undefined;
     }
   }
 
@@ -7945,7 +7945,10 @@ export class Station extends TypedEmitter<StationEvents> {
       });
     }
     if (this.isStationHomeBasePro()) {
-      if (this.proLive) throw new StationBusyError();
+      if (this.proLive) {
+        rootHTTPLogger.info("HomeBase Pro live request deferred by active operation", { operation: "live" });
+        throw new StationBusyError();
+      }
       if (device.getModel() === "T817L") {
         this.startProLivestream(device.getChannel());
         return;
@@ -8372,8 +8375,12 @@ export class Station extends TypedEmitter<StationEvents> {
   private startProLivestream(channel: number): void {
     const helper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
     if (!helper) throw new NotSupportedError("HomeBase Pro RTC helper is unavailable");
-    if (this.proEventQueryRunning || this.mediaStations.size > 0 ||
-        this.rawStation.devices?.some((device) => this.p2pSession.isLiveStreaming(device.device_channel))) {
+    const busyOperation = this.proOperation ??
+      (this.mediaStations.size > 0 ? "camera-session" : undefined) ??
+      (this.rawStation.devices?.some((device) => this.p2pSession.isLiveStreaming(device.device_channel)) ?
+        "p2p-livestream" : undefined);
+    if (busyOperation) {
+      rootHTTPLogger.info("HomeBase Pro live request deferred by active operation", { operation: busyOperation });
       throw new StationBusyError();
     }
     const python = process.env.BAIAMONTE_PRO_EVENT_PYTHON || "python3";
@@ -8418,7 +8425,7 @@ export class Station extends TypedEmitter<StationEvents> {
       killTimer = setTimeout(() => worker.kill("SIGKILL"), 3_000);
     };
     this.proLive = { channel, stop, ...(nativePtz && { move }) };
-    this.proEventQueryRunning = true;
+    this.proOperation = "live";
     const deadline = setTimeout(stop, 122_000);
     worker.on("error", (error) => {
       rootHTTPLogger.warn("Could not run HomeBase Pro live video worker", { name: error.name });
@@ -8441,7 +8448,7 @@ export class Station extends TypedEmitter<StationEvents> {
       motion?.(false);
       video.end();
       this.proLive = undefined;
-      this.proEventQueryRunning = false;
+      this.proOperation = undefined;
       if (!announced && !stopping) {
         const marker = "Native RTC diagnostics: ";
         const line = diagnostics.split("\n").findLast((entry) => entry.includes(marker));
@@ -15914,7 +15921,7 @@ export class Station extends TypedEmitter<StationEvents> {
     if (this.isStationHomeBasePro() || Station.isStationHomeBaseProBySn(this.getSerial())) {
       const helper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
       if (!helper) throw new NotSupportedError("HomeBase Pro evidence helper is unavailable");
-      if (this.proEventQueryRunning || this.mediaStations.size > 0) {
+      if (this.proOperation || this.mediaStations.size > 0) {
         throw new StationBusyError();
       }
       if (typeof cover_path !== "string" || cover_path.length === 0 || cover_path.length > 1024 ||
@@ -15922,7 +15929,7 @@ export class Station extends TypedEmitter<StationEvents> {
           cover_path.includes("://")) {
         throw new TypeError("Invalid Pro evidence image path");
       }
-      this.proEventQueryRunning = true;
+      this.proOperation = "stored-image";
       const now = new Date();
       this.runProRequest(helper, now, now, 1, { mode: "image", file: cover_path })
         .then((response) => {
@@ -15942,7 +15949,7 @@ export class Station extends TypedEmitter<StationEvents> {
           rootHTTPLogger.warn("HomeBase Pro stored image unavailable");
           this.onImageDownload(cover_path, Buffer.alloc(0));
         })
-        .finally(() => { this.proEventQueryRunning = false; });
+        .finally(() => { this.proOperation = undefined; });
       return;
     }
     (this.imageDownloadEvidence ??= new ImageDownloadEvidence()).note(cover_path, evidence);
@@ -16022,10 +16029,10 @@ export class Station extends TypedEmitter<StationEvents> {
     }
     const helper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
     if (this.isStationHomeBasePro() && helper) {
-      if (this.proEventQueryRunning) {
+      if (this.proOperation) {
         throw new StationBusyError("A HomeBase Pro event query is already running");
       }
-      this.proEventQueryRunning = true;
+      this.proOperation = "event-index";
       this.databaseQueryAicEventsWebRtc(helper, startDate, endDate, count)
         .catch((err) => {
           rootHTTPLogger.warn("HomeBase Pro WebRTC event query unavailable", {
@@ -16036,7 +16043,7 @@ export class Station extends TypedEmitter<StationEvents> {
           failureCallback?.();
         })
         .finally(() => {
-          this.proEventQueryRunning = false;
+          this.proOperation = undefined;
         });
       return;
     }
@@ -16121,10 +16128,10 @@ export class Station extends TypedEmitter<StationEvents> {
     }
     const helper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
     if (!helper) throw new NotSupportedError("HomeBase Pro RTC helper is unavailable");
-    if (this.proEventQueryRunning || this.mediaStations.size > 0 || this.isLiveStreaming(device)) {
+    if (this.proOperation || this.mediaStations.size > 0 || this.isLiveStreaming(device)) {
       throw new StationBusyError();
     }
-    this.proEventQueryRunning = true;
+    this.proOperation = "snapshot";
     try {
       const now = new Date();
       const response = (await this.runProRequest(helper, now, now, 1, {
@@ -16153,7 +16160,7 @@ export class Station extends TypedEmitter<StationEvents> {
       }
       return { data: picture.data, mimeType: "image/jpeg", capturedAt: new Date(captured).toISOString() };
     } finally {
-      this.proEventQueryRunning = false;
+      this.proOperation = undefined;
     }
   }
 

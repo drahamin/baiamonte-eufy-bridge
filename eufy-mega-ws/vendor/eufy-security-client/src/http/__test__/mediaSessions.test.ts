@@ -271,12 +271,12 @@ describe("Wired Cam C31", () => {
       const received = jest.fn();
       station.on("image download", received);
       station.downloadImage("/stored-image.jpg");
-      expect((station as any).proEventQueryRunning).toBe(true);
+      expect((station as any).proOperation).toBe("stored-image");
       expect(() => station.downloadImage("/another.jpg")).toThrow("busy");
       await new Promise((resolve) => setImmediate(resolve));
       expect(run.mock.calls[0][4]).toEqual({ mode: "image", file: "/stored-image.jpg" });
       expect(received).toHaveBeenCalledWith(station, "/stored-image.jpg", bytes);
-      expect((station as any).proEventQueryRunning).toBe(false);
+      expect((station as any).proOperation).toBe(undefined);
       expect((station as any).p2pSession.sendCommandWithStringPayload).not.toHaveBeenCalled();
       expect(() => station.downloadImage("../config.jpg")).toThrow("Invalid Pro evidence image path");
     } finally {
