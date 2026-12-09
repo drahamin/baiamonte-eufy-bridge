@@ -1,3 +1,8 @@
+## 1.6.102 — native playback session routing
+
+- Match the current iOS app’s distinct start playback flag and stop envelope on an owned recording connection.
+- Saved video remains experimental and unadvertised pending device verification.
+
 ## 1.6.101 — guarded Pro recording playback
 
 - Add an explicit, bounded Pro record-ID playback path derived from the installed 6.1.51 app's command 6001. Stills and ordinary evidence reads keep their existing paths. Video availability is not advertised until field verification.

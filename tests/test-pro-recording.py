@@ -66,3 +66,16 @@ def test_byte_budget_is_enforced_before_extending():
 def test_thumbnails_and_live_link_cannot_become_a_recording():
     b=mod.RecordingBuffer();b.add(packet(),7);b.add(packet(command=1302),4)
     assert not b.video
+
+
+def test_native_playback_session_flag_is_not_camera_channel():
+    def build(account, command, payload, segment):
+        header = bytearray(16)
+        header[:4] = b"XZYH"
+        header[11], header[12], header[15] = segment, 255, 2
+        return header + b"bound request"
+    start = mod.recording_command(build, "account", 42, 7, 1)
+    assert start[11:16] == bytes([1, 10, 0, 10, 2])
+    stop = mod.recording_command(build, "account", 42, 7, 2, stop=True)
+    assert stop[11:16] == bytes([2, 7, 0, 0, 2])
+    assert start[16:] == stop[16:] == b"bound request"
