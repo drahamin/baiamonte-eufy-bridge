@@ -2,7 +2,7 @@ import { Station } from "../station";
 import { StationBusyError } from "../../error";
 function setup() {
   const camera = {getStationSerial: () => "pro",getChannel: () => 7};
-  const clip = {recordId:42,cameraChannel:7,codec:"h264",fps:15,width:1920,height:1080,data:Buffer.from([0,0,0,1,0x65,1]).toString("base64")};
+  const clip = {recordId:42,cameraChannel:7,codec:"h264",decodedFrames:397,fps:15,width:1920,height:1080,data:Buffer.from([0,0,0,1,0x65,1]).toString("base64")};
   const station = {getSerial:()=>"pro",isStationHomeBasePro:()=>true,isLiveStreaming:()=>false,mediaStations:new Map(),proEventQueryRunning:false,
     runProRequest:jest.fn(async()=>({data:{recording:clip}})),onStartDownload:jest.fn(),onFinishDownload:jest.fn()};
   const download = (path="pro-recording:42") => (Station.prototype as any).downloadProRecording.call(station,camera,path);
@@ -32,4 +32,23 @@ describe("Pro record-ID stored playback",()=>{
  it("releases its hardware admission after a transfer error",async()=>{
   const {station,download}=setup();station.runProRequest.mockRejectedValueOnce(new Error("no media"));await expect(download()).rejects.toThrow("no media");expect(station.proEventQueryRunning).toBe(false);
  });
+
+it("carries retained recording bounds and rejects unbounded metadata", async () => {
+  process.env.BAIAMONTE_PRO_EVENT_HELPER = "/test/helper.py";
+  const {station,download} = setup();
+  await download("pro-recording:42:26391:397");
+  expect(station.runProRequest).toHaveBeenCalledWith("/test/helper.py",expect.any(Date),expect.any(Date),1,
+    {mode:"recording",cameraChannel:7,recordId:42,durationMs:26391,expectedFrames:397});
+  for (const path of ["pro-recording:42:120001:397","pro-recording:42:5000:1","pro-recording:42:5000:3601"])
+    await expect(download(path)).rejects.toThrow();
+});
+
+it("does not publish a clip which failed full decode validation", async () => {
+  process.env.BAIAMONTE_PRO_EVENT_HELPER = "/test/helper.py";
+  const {clip,station,download}=setup();
+  clip.decodedFrames=0;
+  await expect(download()).rejects.toThrow("Invalid Pro recording response");
+  expect(station.onStartDownload).not.toHaveBeenCalled();
+});
+
 });

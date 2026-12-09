@@ -1159,6 +1159,37 @@ def recording_protocol():
     return module
 
 
+class RecordingConnectionUnavailable(RuntimeError):
+    """An owned recording call ended before any playback command was sent."""
+
+
+async def wait_for_recording(collector):
+    # Match the app player's bounded startup wait instead of spending the full
+    # recording deadline on a peer which never opens its command channel.
+    for _ in range(100):
+        if collector.done.is_set():
+            return
+        if collector.start_sent:
+            break
+        await asyncio.sleep(0.25)
+    if not collector.start_sent and not collector.done.is_set():
+        collector.error = RecordingConnectionUnavailable("Stored-recording connection did not open")
+        collector.done.set()
+    await collector.done.wait()
+
+
+async def run_recording_with_recovery(config):
+    try:
+        return await run(config)
+    except RecordingConnectionUnavailable:
+        # run() has already closed its owned signalling/peer before raising.
+        # Never repeat a sent, refused, or partly received playback request.
+        log("Retrying stored-recording connection before command dispatch")
+        await asyncio.sleep(1)
+        result = await run(config)
+        return {**result, "recordingConnectionRetries": 1}
+
+
 class RecordingCollector(EventCollector):
     """One stored event on an owned, serialized playback call; never a live view."""
     def __init__(self, config, oracle):
@@ -1170,12 +1201,15 @@ class RecordingCollector(EventCollector):
         self.channel = config.get("cameraChannel")
         if type(self.channel) is not int or not 0 <= self.channel <= 254:
             raise ValueError("Invalid Pro recording channel")
-        self.buffer = RecordingBuffer()
+        self.buffer = RecordingBuffer(duration_ms=config.get("durationMs"), expected_frames=config.get("expectedFrames"))
+        self.metadata_finish_task = None
+        self.decoded_frames = None
         self.media_packets_seen = 0
         self.phase = "recording"
         self.start_sent = self.start_accepted = self.start_refused = self.stop_sent = False
         self.start_segment = 0
         self.ack_error = 0
+        self.end_markers = self.end_flag = self.end_link = self.end_channel = 0
 
     def send_initial(self):
         recording_command = recording_protocol().recording_command
@@ -1202,12 +1236,32 @@ class RecordingCollector(EventCollector):
         if self.done.is_set() or not self.start_accepted:
             return
         try:
+            if len(frame) >= 16 and struct.unpack_from("<H", frame, 4)[0] == 1303:
+                self.end_markers += 1
+                self.end_flag, self.end_link, self.end_channel = frame[14], link, frame[12]
             previous = len(self.buffer.profiles)
             self.buffer.add(frame, link)
             if len(self.buffer.profiles) > previous:
                 log("RTC recording media profile: " + str(sorted(self.buffer.profiles)[-1]))
             if self.buffer.complete:
                 self.done.set()
+            elif self.buffer.metadata_complete() and self.metadata_finish_task is None:
+                async def finish_retained_recording():
+                    # Let already-delivered trailing frames drain before ending
+                    # this owned playback, as the app's duration finish fallback.
+                    await asyncio.sleep(0.75)
+                    if self.done.is_set():
+                        return
+                    try:
+                        self.stop()
+                    except (BrokenPipeError, ConnectionError, RuntimeError):
+                        pass
+                    try:
+                        self.buffer.mark_metadata_complete()
+                    except ValueError as exc:
+                        self.error = exc
+                    self.done.set()
+                self.metadata_finish_task = asyncio.create_task(finish_retained_recording())
         except (ValueError, RuntimeError) as exc:
             self.error = exc
             log("RTC recording media rejected: " + str(exc))
@@ -1221,8 +1275,16 @@ class RecordingCollector(EventCollector):
         self.oracle.send(recording_command(self.record_id,
                                            self.channel, self.next_segment(), stop=True))
 
+    def validate(self):
+        self.decoded_frames = recording_protocol().validate_recording(
+            self.buffer.video, self.buffer.codec, len(self.buffer.frame_timestamps), self.buffer.expected_frames)
+
     def result(self):
-        return self.buffer.result(self.record_id, self.channel)
+        result = self.buffer.result(self.record_id, self.channel)
+        if self.decoded_frames is None:
+            raise RuntimeError("Stored recording decode validation is missing")
+        result["recording"]["decodedFrames"] = self.decoded_frames
+        return result
 
 
 async def sign_token(url: str, headers: dict[str, str]) -> str:
@@ -1534,7 +1596,7 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
                     collector.done.set()
             receiver.add_done_callback(signalling_finished)
             try:
-                await asyncio.wait_for(collector.done.wait(), timeout=110 if config.get("mode") == "recording" else 55)
+                await asyncio.wait_for(wait_for_recording(collector) if isinstance(collector, RecordingCollector) else collector.done.wait(), timeout=110 if config.get("mode") == "recording" else 55)
             finally:
                 receiver.cancel()
                 await asyncio.gather(receiver, return_exceptions=True)
@@ -1563,11 +1625,20 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
                 f"refused={int(collector.start_refused)}, media={collector.media_packets_seen}, "
                 f"frames={collector.media_frames}, image={int(collector.image is not None)}, stop={int(collector.stop_sent)}")
         if isinstance(collector, RecordingCollector):
+            if collector.metadata_finish_task is not None:
+                collector.metadata_finish_task.cancel()
+                await asyncio.gather(collector.metadata_finish_task, return_exceptions=True)
             log("Pro recording diagnostics: " + json.dumps({"phase": "recording", "counts": {
                 "start_sent": int(collector.start_sent), "start_accepted": int(collector.start_accepted),
                 "start_refused": int(collector.start_refused), "stop_sent": int(collector.stop_sent),
                 "media_packets": collector.buffer.packets, "complete": int(collector.buffer.complete),
                 "ack_error": collector.ack_error, "frames_consumed": collector.media_packets_seen,
+                "distinct_frames": len(collector.buffer.frame_timestamps),
+                "expected_frames": collector.buffer.expected_frames or 0,
+                "expected_duration_ms": collector.buffer.expected_duration_ms or 0,
+                "observed_span_ms": min(1000000, (collector.buffer.last_pts or 0) - (collector.buffer.first_pts or 0)),
+                "end_markers": collector.end_markers, "end_flag": collector.end_flag,
+                "end_link": collector.end_link, "end_channel": collector.end_channel,
                 "command_open": int(command_open), "ice_connected": int(peer.connectionState == "connected"),
                 **({"media_link": profile[0], "media_version": profile[1], "media_sign": profile[3],
                     "media_codec": profile[4], "media_width": profile[5], "media_height": profile[6]}
@@ -1594,9 +1665,21 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
         await peer.close()
         await oracle.close()
     if collector.error:
+        transient_connection_errors = {
+            "HomeBase Pro WebRTC connection closed",
+            "HomeBase Pro ended the call before its command channel opened",
+            "HomeBase Pro signalling connection closed",
+        }
+        if (isinstance(collector, RecordingCollector) and not collector.start_sent
+                and str(collector.error) in transient_connection_errors):
+            raise RecordingConnectionUnavailable("Stored-recording connection closed before dispatch") from None
         raise collector.error
-    if isinstance(collector, (SnapshotCollector, RecordingCollector)):
-        return {"data": collector.result(), "liveStreamsStarted": int(collector.start_sent and isinstance(collector, SnapshotCollector))}
+    if isinstance(collector, RecordingCollector):
+        # The peer and its owned session are already closed before decoding.
+        await asyncio.to_thread(collector.validate)
+        return {"data": collector.result(), "liveStreamsStarted": 0}
+    if isinstance(collector, SnapshotCollector):
+        return {"data": collector.result(), "liveStreamsStarted": int(collector.start_sent)}
     return {
         "data": collector.result(),
         "liveStreamsStarted": 0,
@@ -1632,7 +1715,9 @@ async def run_with_native(config: dict[str, Any]) -> dict[str, Any]:
     mode = os.environ.get("BAIAMONTE_PRO_RTC_TRANSPORT", "web")
     if mode not in {"web", "auto", "native"}:
         raise ValueError("Unsupported Pro RTC transport")
-    if config.get("mode") in {"snapshot", "recording"}:
+    if config.get("mode") == "recording":
+        return await run_recording_with_recovery(config)
+    if config.get("mode") == "snapshot":
         return await run(config)
     if mode != "web" and config.get("nativeRtc"):
         import sys

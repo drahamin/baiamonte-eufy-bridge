@@ -1,5 +1,8 @@
-## 1.6.105 — retain initial stored video frames
+## 1.6.105 — retained-bound playback completion and recovery
 
+- Use retained event duration and distinct frame counts when the Pro omits a finish notification, and require full bounded decoding before returning video.
+- Companion 9.6.75 shares simultaneous reads of one event and remuxes HEVC with hvc1/fast-start metadata and a bounded process lifetime.
+- Bound a recording’s command-channel startup to 25 seconds and retry one closed, unsent connection after owned cleanup; never retry sent, refused or partially received playback.
 - Follow the app’s playback receiver for both 1300 and 1302 video packets, preserving the first decoder/key frame instead of treating it as a thumbnail.
 - Continue rejecting image bytes without a valid bounded media header and refusing live-link packets as saved video.
 
