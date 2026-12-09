@@ -1,5 +1,6 @@
 /** Bounded PRIV1 control worker. Native metadata and stored images only; no live start commands. */
 import readline from "node:readline";
+import { openC31Media } from "./native_c31_live.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -63,6 +64,7 @@ function report() {
 const MAX = 16 * 1024 * 1024;
 let signal,
   channel,
+  closeNativeLive,
   initialized = false,
   ready = false,
   pending = 0,
@@ -79,6 +81,7 @@ function finish(code = 0) {
   report();
   process.exitCode = code;
   try {
+    closeNativeLive?.();
     channel?.close();
   } catch {}
   try {
@@ -172,6 +175,22 @@ async function initialize(c) {
   signal.once("login", () => {
     phase = "ice";
     report();
+    if (c.mode === "live") {
+      closeNativeLive = openC31Media(signal, c, {
+        count: (kind) => {
+          if (!diagnosticKinds.has(kind) && !["native_live_start", "native_live_video"].includes(kind)) return;
+          counts[kind] = Math.min(1000000, (counts[kind] || 0) + 1);
+          if (kind === "ice_connected") {
+            phase = "connected";
+            report();
+            output({ event: "ready" });
+          }
+        },
+        video: (frame) => output({ event: "video", codec: frame.codec, data: frame.data.toString("base64") }),
+        fail: () => finish(1),
+      });
+      return;
+    }
     const version =
       Number(String(c.nativeRtc.main_sw_version || "").replace(/\./g, "")) || 0;
     channel = priv1(signal, {

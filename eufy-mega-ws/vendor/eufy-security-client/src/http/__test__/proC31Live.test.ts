@@ -10,7 +10,7 @@ it("holds the Pro slot through close and publishes video only after a valid work
   process.env.BAIAMONTE_PRO_EVENT_HELPER = "/helper.py";
   const child = Object.assign(new EventEmitter(), {
     stdout: Object.assign(new EventEmitter(), { pause: jest.fn(), resume: jest.fn() }),
-    stderr: { resume: jest.fn() },
+    stderr: new EventEmitter(),
     stdin: Object.assign(new EventEmitter(), { end: jest.fn() }),
     kill: jest.fn(),
   });
@@ -47,5 +47,43 @@ it("holds the Pro slot through close and publishes video only after a valid work
   } finally {
     if (previousHelper === undefined) delete process.env.BAIAMONTE_PRO_EVENT_HELPER;
     else process.env.BAIAMONTE_PRO_EVENT_HELPER = previousHelper;
+  }
+});
+
+it("passes only the station's authenticated native record to the opted-in C31 worker", async () => {
+  const previousHelper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
+  const previousNative = process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE;
+  process.env.BAIAMONTE_PRO_EVENT_HELPER = "/helper.py";
+  process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE = "1";
+  const child = Object.assign(new EventEmitter(), {
+    stdout: new EventEmitter(),
+    stderr: new EventEmitter(),
+    stdin: Object.assign(new EventEmitter(), { end: jest.fn() }),
+    kill: jest.fn(),
+  });
+  jest.mocked(spawn).mockReturnValue(child as never);
+  const nativeRtc = { p2p_did: "synthetic" };
+  const getNativeRtcRecord = jest.fn(async () => nativeRtc);
+  const station = {
+    rawStation: { devices: [], member: { admin_user_id: "account" } },
+    getSerial: () => "T9000TEST",
+    api: { getCountry: () => "IT", getNativeRtcRecord },
+    mediaStations: new Map(),
+    onStopLivestream: jest.fn(),
+  };
+  const start = (Station.prototype as unknown as { startProLivestream(channel: number): void }).startProLivestream;
+  try {
+    start.call(station, 12);
+    await Promise.resolve();
+    expect(getNativeRtcRecord).toHaveBeenCalledWith("T9000TEST");
+    expect(JSON.parse(child.stdin.end.mock.calls[0][0])).toMatchObject({
+      nativeLive: true, nativeRtc, cameraModel: "T817L", cameraChannel: 12, stationSn: "T9000TEST",
+    });
+  } finally {
+    child.emit("close", 0);
+    if (previousHelper === undefined) delete process.env.BAIAMONTE_PRO_EVENT_HELPER;
+    else process.env.BAIAMONTE_PRO_EVENT_HELPER = previousHelper;
+    if (previousNative === undefined) delete process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE;
+    else process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE = previousNative;
   }
 });

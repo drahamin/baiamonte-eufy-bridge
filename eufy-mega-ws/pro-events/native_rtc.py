@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import struct
+import sys
 from pathlib import Path
 
 class NativeOracle:
@@ -22,7 +23,7 @@ class NativeOracle:
         self.write({"operation":"initialize", "config":self.config})
         waiting = [asyncio.create_task(self.ready.wait()), asyncio.create_task(self.failure.wait())]
         try:
-            await asyncio.wait(waiting, timeout=30 if os.environ.get("BAIAMONTE_PRO_RTC_TRANSPORT")=="native" else 10, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait(waiting, timeout=23 if self.config.get("mode") == "live" else 30 if os.environ.get("BAIAMONTE_PRO_RTC_TRANSPORT")=="native" else 10, return_when=asyncio.FIRST_COMPLETED)
             if not self.ready.is_set() or self.failure.is_set():
                 raise RuntimeError(f"Native RTC control connection unavailable ({self.failure_phase})")
         finally:
@@ -34,13 +35,21 @@ class NativeOracle:
                 m=json.loads(line)
                 if m.get("event")=="diagnostics":
                     phase=m.get("phase")
-                    allowed={"datagram","kcp_input","kcp_rejected","link_message","link_rejected","bare_wrtc","wrapped_wrtc","frame","ack","notify","auth_rejected","frame_magic_rejected","zstd_frame","ice_peer_rejected","compressed_rejected","call_answered","ice_connected","ack_success","query_ack_rejected","roster_ack_rejected","image_ack_rejected","table_reply","image_reply","wrapped_notify","other_notify","candidate_rejected","remote_candidate","ice_datagram","ice_auth_rejected","ice_request","ice_response","turn_dns_failed","turn_failed","turn_allocated","local_host","local_srflx","local_relay","trying","turn_offered","candidate_signalled","table_forwarded","ice_role_conflict","ice_role_changed","ice_error","ice_response_mismatch","peer_controlling","peer_controlled","ice_buffer_ready","ice_buffer_short"}
+                    allowed={"datagram","kcp_input","kcp_rejected","link_message","link_rejected","bare_wrtc","wrapped_wrtc","frame","ack","notify","auth_rejected","frame_magic_rejected","zstd_frame","ice_peer_rejected","compressed_rejected","call_answered","ice_connected","ack_success","query_ack_rejected","roster_ack_rejected","image_ack_rejected","table_reply","image_reply","wrapped_notify","other_notify","candidate_rejected","remote_candidate","ice_datagram","ice_auth_rejected","ice_request","ice_response","turn_dns_failed","turn_failed","turn_allocated","local_host","local_srflx","local_relay","trying","turn_offered","candidate_signalled","table_forwarded","ice_role_conflict","ice_role_changed","ice_error","ice_response_mismatch","peer_controlling","peer_controlled","ice_buffer_ready","ice_buffer_short","native_live_start","native_live_video"}
                     self.diagnostics={"phase":phase if phase in {"inputs","login","ice","connected"} else "unknown", "counts":{k:v for k,v in (m.get("counts") or {}).items() if k in allowed and type(v) is int and 0<=v<=1000000}}
                 elif m.get("event")=="ready": self.ready.set()
                 elif m.get("event")=="failure":
                     phase=m.get("phase")
                     self.failure_phase=phase if phase in {"inputs","login","ice","closed","command"} else "connection"
                     self.failure.set()
+                elif m.get("event") == "video" and self.config.get("mode") == "live":
+                    codec = m.get("codec")
+                    if codec not in {"h264", "h265"}:
+                        raise ValueError("Unknown native video codec")
+                    frame = base64.b64decode(m["data"], validate=True)
+                    if not frame or len(frame) > 4 * 1024 * 1024:
+                        raise ValueError("Invalid native video unit")
+                    await self.frames.put((codec, frame))
                 elif m.get("event")=="frame":
                     frame=base64.b64decode(m["data"], validate=True)
                     if len(frame)>16*1024*1024: raise ValueError("Native frame too large")
@@ -122,3 +131,69 @@ async def run_native(config, helper):
         await oracle.close()
         oracle.diagnostics["counts"].update(local_counts)
         helper.log("Native RTC diagnostics: "+json.dumps(oracle.diagnostics, separators=(",",":")))
+
+
+class NativeVideoOutput:
+    """Publish Annex B only after one real frame has supplied valid dimensions."""
+    def __init__(self):
+        self.codec = None
+        self.decoder = None
+        self.pending = bytearray()
+        self.started = False
+
+    def write(self, codec, data):
+        import av
+
+        if self.started:
+            if codec != self.codec:
+                raise ValueError("Native live video changed codec")
+            sys.stdout.buffer.write(data)
+            sys.stdout.buffer.flush()
+            return
+        if codec != self.codec:
+            self.pending.clear()
+            self.codec = codec
+            self.decoder = av.CodecContext.create("hevc" if codec == "h265" else "h264", "r")
+            self.decoder.thread_count = 1
+        self.pending.extend(data)
+        if len(self.pending) > 4 * 1024 * 1024:
+            raise RuntimeError("Native live video exceeded its first-frame budget")
+        try:
+            frames = self.decoder.decode(av.Packet(data))
+        except av.FFmpegError:
+            return
+        if not frames:
+            return
+        frame = frames[0]
+        if not 16 <= frame.width <= 4096 or not 16 <= frame.height <= 4096 or frame.width * frame.height > 4096 * 2160:
+            raise ValueError("Invalid native video dimensions")
+        sys.stdout.buffer.write(struct.pack("<4sBHH", b"PRLV", int(codec == "h265"), frame.width, frame.height))
+        sys.stdout.buffer.write(self.pending)
+        sys.stdout.buffer.flush()
+        self.pending.clear()
+        self.started = True
+
+
+async def run_native_live(config, helper):
+    oracle = NativeOracle(config)
+    video = NativeVideoOutput()
+    try:
+        async with asyncio.timeout(33):
+            await oracle.start()
+            while not video.started:
+                codec, data = await asyncio.wait_for(oracle.frames.get(), timeout=12)
+                video.write(codec, data)
+        async with asyncio.timeout(55):
+            while True:
+                try:
+                    codec, data = await asyncio.wait_for(oracle.frames.get(), timeout=5)
+                except asyncio.TimeoutError:
+                    break
+                video.write(codec, data)
+    except asyncio.TimeoutError:
+        if not video.started:
+            raise RuntimeError("Native RTC delivered no decodable live frame") from None
+    finally:
+        await oracle.close()
+        helper.log("Native RTC diagnostics: " + json.dumps(oracle.diagnostics, separators=(",", ":")))
+    return {}
