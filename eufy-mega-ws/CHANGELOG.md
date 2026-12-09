@@ -1,3 +1,8 @@
+## 1.6.107 — allow complete CPU video validation
+
+- Allow up to 30 seconds for single-thread whole-recording decoding. Main Parking decoded 390 valid frames before the former 12-second limit expired.
+- Keep frame-count, byte, resolution, chronology and decoded-completeness checks; failed or partial clips remain unavailable.
+
 ## 1.6.106 — app frame-progress completion and packet decoding
 
 - Use the app's frame-count completion fallback instead of treating the event start/end window as exact video duration. Still require full decode and bounded, chronological media timestamps.
