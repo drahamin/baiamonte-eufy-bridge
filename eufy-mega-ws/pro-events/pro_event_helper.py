@@ -1279,6 +1279,10 @@ class RecordingCollector(EventCollector):
         protocol = recording_protocol()
         diagnostics = {
             "decode_attempted": 1, "decoded_frames": 0, "decode_error": 0,
+            "media_packets": self.buffer.packets, "distinct_frames": len(self.buffer.frame_timestamps),
+            "expected_frames": self.buffer.expected_frames or 0,
+            "expected_duration_ms": self.buffer.expected_duration_ms or 0,
+            "complete": int(self.buffer.complete),
             "first_pts_ms": self.buffer.first_pts if 0 <= (self.buffer.first_pts or 0) <= 120000 else 0,
             "pts_absolute": int((self.buffer.first_pts or 0) > 120000),
             **protocol.nal_counts(self.buffer.video, self.buffer.codec),

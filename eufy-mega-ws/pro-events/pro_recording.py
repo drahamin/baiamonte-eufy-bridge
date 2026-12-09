@@ -171,7 +171,7 @@ def validate_recording(video, codec, packets, expected_frames=None, *, packet_si
     stage = 1
     def count(frame):
         nonlocal decoded
-        if (time.monotonic() - started > 30 or decoded >= 3600
+        if (time.monotonic() - started > 45 or decoded >= 3600
                 or frame.width <= 0 or frame.height <= 0 or frame.width * frame.height > 4096 * 2160):
             raise RecordingDecodeError(4, decoded)
         decoded += 1
