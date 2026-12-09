@@ -16,7 +16,12 @@ def recording_command(build, account, record_id, channel, segment, *, stop=False
     if type(channel) is not int or not 0 <= channel <= 254:
         raise ValueError("Invalid Pro recording camera channel")
     frame = bytearray(build(account, 6001, recording_payload(record_id, stop=stop), segment))
-    frame[12] = channel
+    # Native 6.1.51: start's iValue=100 allocates a playback flag (10..250)
+    # into both XZYH channel and stream fields. Every helper owns one fresh
+    # RTC connection, so its first playback allocation is 10. Stop iValue=103
+    # follows the normal camera-channel envelope without allocating a new flag.
+    frame[12] = channel if stop else 10
+    frame[14] = 0 if stop else 10
     return bytes(frame)
 
 
