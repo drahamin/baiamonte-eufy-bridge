@@ -49,8 +49,10 @@ class RecordingBuffer:
         command, length = struct.unpack_from("<HI", frame, 4)
         if length != len(frame) - 16 or length > 4 * 1024 * 1024 + 128:
             raise ValueError("Invalid Pro recording frame length")
-        if command == 1304:
-            if self.channel is not None and frame[12] == self.channel:
+        # The app's playback thread ends on 1303 with its playback flag in
+        # header byte 14. 1304 belongs to the distinct file-download flow.
+        if command == 1303:
+            if link == 4 and self.channel is not None and frame[14] == 10:
                 self.complete = True
             return
         if command != 1300:
