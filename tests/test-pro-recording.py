@@ -145,3 +145,15 @@ def test_file_download_end_cannot_finish_record_id_playback():
     assert not b.complete
     b.add(packet(command=1303,channel=255),4)
     assert b.complete
+
+
+def test_preserve_declared_frame_rate_and_round_clock_jitter_fallback():
+    for declared in [0,15]:
+        b=mod.RecordingBuffer()
+        for pts in [1000,1067]:
+            p=bytearray(packet(pts=pts))
+            struct.pack_into('<H',p,24,declared)
+            b.add(bytes(p),4)
+        b.add(packet(command=1303),4)
+        # 1/0.067 is 14.925: truncating that to 14 stretches the saved clip.
+        assert b.result(42,7)['recording']['fps']==15
