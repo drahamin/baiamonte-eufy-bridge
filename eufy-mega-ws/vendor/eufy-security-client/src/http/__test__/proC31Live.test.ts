@@ -23,13 +23,13 @@ it("holds the Pro slot through close and publishes video only after a valid work
     mediaStations: new Map(),
     onStartLivestream: started,
     onStopLivestream: jest.fn(),
-    proEventQueryRunning: false,
+    proOperation: undefined as string | undefined,
     proLive: undefined as { channel: number; stop: () => void } | undefined,
   };
   const start = (Station.prototype as unknown as { startProLivestream(channel: number): void }).startProLivestream;
   try {
     start.call(station, 7);
-    expect(station.proEventQueryRunning).toBe(true);
+    expect(station.proOperation).toBe("live");
     expect(() => start.call(station, 8)).toThrow("busy");
     const header = Buffer.from([80, 82, 76, 86, 1, 64, 0, 48, 0]);
     child.stdout.emit("data", header.subarray(0, 5));
@@ -40,9 +40,9 @@ it("holds the Pro slot through close and publishes video only after a valid work
     expect(started.mock.calls[0][2].read()).toEqual(video);
     station.proLive?.stop();
     expect(child.kill).toHaveBeenCalledWith("SIGTERM");
-    expect(station.proEventQueryRunning).toBe(true);
+    expect(station.proOperation).toBe("live");
     child.emit("close", 0);
-    expect(station.proEventQueryRunning).toBe(false);
+    expect(station.proOperation).toBe(undefined);
     expect(station.onStopLivestream).toHaveBeenCalledWith(7);
   } finally {
     if (previousHelper === undefined) delete process.env.BAIAMONTE_PRO_EVENT_HELPER;

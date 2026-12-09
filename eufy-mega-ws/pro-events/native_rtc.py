@@ -194,7 +194,7 @@ async def relay_c31_motion(oracle, video, helper):
                 continue
             oracle.write({"operation": "ptz", "direction": int(line[:1])})
             try:
-                status = await asyncio.wait_for(oracle.motion.get(), 25)
+                status = await asyncio.wait_for(oracle.motion.get(), 30)
             except asyncio.TimeoutError:
                 helper.log("C31 PTZ result: unconfirmed")
                 return  # No further requests after an ambiguous reply.

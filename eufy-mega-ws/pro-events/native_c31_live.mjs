@@ -6,7 +6,7 @@ import { mediaGcm, RtcPmLiveStream } from "./native-rtc/transport/rtc/pm-live.js
 
 import { c31MediaCommands, c31MotionCommand } from "./native_rtc_protocol.mjs";
 
-export function openC31Media(signal, config, { connected, count, video, fail }) {
+export function openC31Media(signal, config, counter, { connected, count, video, fail }) {
   const commands = c31MediaCommands(config);
   const sn = config.stationSn;
   const version = Number(String(config.nativeRtc.main_sw_version || "").replace(/\./g, "")) || 0;
@@ -16,7 +16,7 @@ export function openC31Media(signal, config, { connected, count, video, fail }) 
   let disposed = false;
   const stream = new RtcPmLiveStream(agent, {
     call, gcm: mediaGcm(sn, version), cmdGcm: cmdGcm(sn, version),
-    counter: { word: 0x01020304 },
+    counter,
     start: commands.start, stop: commands.stop,
   });
   const onAnswer = (id) => { if (id === call.uuid) count("call_answered"); };
@@ -47,7 +47,7 @@ export function openC31Media(signal, config, { connected, count, video, fail }) 
 }
 
 /** Send the app's single-step rotate over PRIV1 on the media call's authenticated signal client. */
-export function createC31Motion(signal, config) {
+export function createC31Motion(signal, config, counter) {
   c31MediaCommands(config); // Validate station and camera binding before opening a control channel.
   const sn = config.stationSn;
   const channel = config.cameraChannel;
@@ -60,7 +60,7 @@ export function createC31Motion(signal, config) {
       const request = c31MotionCommand(channel, direction);
       control ??= priv1(signal, {
         sn, version, flag: kcpMulti(sn, config.nativeRtc.webrtc_sdk_version) ? 3 : 0,
-        counter: { word: 0x01020304 },
+        counter,
       });
       const start = Date.now();
       while (!control.connected && !closed && Date.now() - start < 8000)

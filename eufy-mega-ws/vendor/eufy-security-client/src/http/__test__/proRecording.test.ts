@@ -3,7 +3,7 @@ import { StationBusyError } from "../../error";
 function setup() {
   const camera = {getStationSerial: () => "pro",getChannel: () => 7};
   const clip = {recordId:42,cameraChannel:7,codec:"h264",decodedFrames:397,fps:15,width:1920,height:1080,data:Buffer.from([0,0,0,1,0x65,1]).toString("base64")};
-  const station = {getSerial:()=>"pro",isStationHomeBasePro:()=>true,isLiveStreaming:()=>false,mediaStations:new Map(),proEventQueryRunning:false,
+  const station = {getSerial:()=>"pro",isStationHomeBasePro:()=>true,isLiveStreaming:()=>false,mediaStations:new Map(),proOperation:undefined as string | undefined,
     runProRequest:jest.fn(async()=>({data:{recording:clip}})),onStartDownload:jest.fn(),onFinishDownload:jest.fn()};
   const download = (path="pro-recording:42") => (Station.prototype as any).downloadProRecording.call(station,camera,path);
   return {station,camera,clip,download};
@@ -16,21 +16,21 @@ describe("Pro record-ID stored playback",()=>{
   const {station,download}=setup();await download();
   expect(station.runProRequest).toHaveBeenCalledWith("/test/helper.py",expect.any(Date),expect.any(Date),1,{mode:"recording",cameraChannel:7,recordId:42});
   expect(station.onStartDownload).toHaveBeenCalledTimes(1);
-  expect(station.proEventQueryRunning).toBe(false);
+  expect(station.proOperation).toBe(undefined);
  });
  it.each(["/guessed/file.mp4","pro-recording:0","pro-recording:-1","pro-recording:9007199254740992","pro-recording:42/../43"])("rejects malformed or guessed locators %s",async path=>{
   const {station,download}=setup();await expect(download(path)).rejects.toThrow();expect(station.runProRequest).not.toHaveBeenCalled();
  });
  it("leaves an existing Pro operation intact",async()=>{
-  const {station,download}=setup();station.proEventQueryRunning=true;
-  await expect(download()).rejects.toThrow(StationBusyError);expect(station.proEventQueryRunning).toBe(true);expect(station.runProRequest).not.toHaveBeenCalled();
+  const {station,download}=setup();station.proOperation="event-index";
+  await expect(download()).rejects.toThrow(StationBusyError);expect(station.proOperation).toBe("event-index");expect(station.runProRequest).not.toHaveBeenCalled();
  });
  it.each(["recordId","cameraChannel"])("does not publish data for a different %s",async key=>{
   const {station,clip,download}=setup();(clip as any)[key]=99;
-  await expect(download()).rejects.toThrow("Invalid Pro recording response");expect(station.onStartDownload).not.toHaveBeenCalled();expect(station.proEventQueryRunning).toBe(false);
+  await expect(download()).rejects.toThrow("Invalid Pro recording response");expect(station.onStartDownload).not.toHaveBeenCalled();expect(station.proOperation).toBe(undefined);
  });
  it("releases its hardware admission after a transfer error",async()=>{
-  const {station,download}=setup();station.runProRequest.mockRejectedValueOnce(new Error("no media"));await expect(download()).rejects.toThrow("no media");expect(station.proEventQueryRunning).toBe(false);
+  const {station,download}=setup();station.runProRequest.mockRejectedValueOnce(new Error("no media"));await expect(download()).rejects.toThrow("no media");expect(station.proOperation).toBe(undefined);
  });
 
 it("carries retained recording bounds and rejects unbounded metadata", async () => {

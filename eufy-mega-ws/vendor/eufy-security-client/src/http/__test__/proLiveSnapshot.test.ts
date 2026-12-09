@@ -19,7 +19,7 @@ function setup() {
     isStationHomeBasePro: () => true,
     isLiveStreaming: jest.fn(() => false),
     mediaStations: new Map(),
-    proEventQueryRunning: false,
+    proOperation: undefined as string | undefined,
     runProRequest: jest.fn(async () => validPicture()),
   };
   const capture = (device: Device = camera) =>
@@ -43,7 +43,7 @@ describe("explicit Pro RTC still", () => {
       mode: "snapshot",
       cameraChannel: 7,
     });
-    expect(station.proEventQueryRunning).toBe(false);
+    expect(station.proOperation).toBe(undefined);
   });
   it("enables RTC offer recovery only on the exact C31 model", async () => {
     const { camera, station, capture } = setup();
@@ -68,9 +68,9 @@ describe("explicit Pro RTC still", () => {
     station.isLiveStreaming.mockReturnValue(true);
     await expect(capture()).rejects.toThrow("busy");
     station.isLiveStreaming.mockReturnValue(false);
-    station.proEventQueryRunning = true;
+    station.proOperation = "event-index";
     await expect(capture()).rejects.toThrow("busy");
-    expect(station.proEventQueryRunning).toBe(true);
+    expect(station.proOperation).toBe("event-index");
     expect(station.runProRequest).not.toHaveBeenCalled();
   });
   it("serializes captures until the first worker finishes", async () => {
@@ -87,13 +87,13 @@ describe("explicit Pro RTC still", () => {
     finish(validPicture());
     await first;
     expect(station.runProRequest).toHaveBeenCalledTimes(1);
-    expect(station.proEventQueryRunning).toBe(false);
+    expect(station.proOperation).toBe(undefined);
   });
   it("releases the station after failed workers and rejects old or non-image output", async () => {
     const { station, capture } = setup();
     station.runProRequest.mockRejectedValueOnce(new Error("worker failed"));
     await expect(capture()).rejects.toThrow("worker failed");
-    expect(station.proEventQueryRunning).toBe(false);
+    expect(station.proOperation).toBe(undefined);
     const old = validPicture();
     old.data.snapshot.capturedAt = "2024-01-01T00:00:00Z";
     station.runProRequest.mockResolvedValueOnce(old);
@@ -102,6 +102,6 @@ describe("explicit Pro RTC still", () => {
     bad.data.snapshot.data = Buffer.from("not jpeg").toString("base64");
     station.runProRequest.mockResolvedValueOnce(bad);
     await expect(capture()).rejects.toThrow("validation");
-    expect(station.proEventQueryRunning).toBe(false);
+    expect(station.proOperation).toBe(undefined);
   });
 });
