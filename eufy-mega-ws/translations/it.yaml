@@ -50,6 +50,9 @@ configuration:
   pro_c31_native_live:
     name: Video in diretta nativo C31 su HomeBase Pro
     description: Usa RTC nativo per i flussi T817L aperti manualmente su HomeBase Pro.
+  pro_c31_native_ptz:
+    name: Prova panoramica e inclinazione native C31
+    description: Consente spostamenti per passo durante la visione nativa in diretta della C31.
   pro_rtc_transport:
     name: Pro RTC transport
     description: Web keeps the established path. Auto tries native read-only control with a bounded web fallback. Native is for connection testing; explicit live stills continue through Web.

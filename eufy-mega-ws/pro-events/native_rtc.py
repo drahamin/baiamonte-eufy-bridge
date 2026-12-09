@@ -16,6 +16,7 @@ class NativeOracle:
         self.failure = asyncio.Event()
         self.failure_phase = "connection"
         self.tasks = []
+        self.motion = asyncio.Queue(maxsize=1)
         self.diagnostics = {"phase":"inputs", "counts":{}}
     async def start(self):
         self.process = await asyncio.create_subprocess_exec(os.environ.get("NODE", "node"), str(Path(__file__).with_name("native_rtc_worker.mjs")), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=24*1024*1024)
@@ -42,6 +43,10 @@ class NativeOracle:
                     phase=m.get("phase")
                     self.failure_phase=phase if phase in {"inputs","login","ice","closed","command"} else "connection"
                     self.failure.set()
+                elif m.get("event") == "ptz" and self.config.get("nativePtz") is True:
+                    status = m.get("status")
+                    if status in {"accepted", "busy", "unconfirmed"} and not self.motion.full():
+                        self.motion.put_nowait(status)
                 elif m.get("event") == "video" and self.config.get("mode") == "live":
                     codec = m.get("codec")
                     if codec not in {"h264", "h265"}:
@@ -178,15 +183,40 @@ class NativeVideoOutput:
         self.started = True
 
 
+async def relay_c31_motion(oracle, video, helper):
+    loop = asyncio.get_running_loop()
+    reader = asyncio.StreamReader(limit=128)
+    transport, _ = await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer)
+    try:
+        async for line in reader:
+            if len(line) != 2 or line[0] not in b"1234" or not video.started:
+                helper.log("C31 PTZ result: unconfirmed")
+                continue
+            oracle.write({"operation": "ptz", "direction": int(line[:1])})
+            try:
+                status = await asyncio.wait_for(oracle.motion.get(), 25)
+            except asyncio.TimeoutError:
+                helper.log("C31 PTZ result: unconfirmed")
+                return  # No further requests after an ambiguous reply.
+            helper.log(f"C31 PTZ result: {status}")
+            if status != "accepted":
+                return
+    finally:
+        transport.close()
+
+
 async def run_native_live(config, helper):
     oracle = NativeOracle(config)
     video = NativeVideoOutput()
+    motion = None
     try:
         async with asyncio.timeout(33):
             await oracle.start()
             while not video.started:
                 codec, data = await asyncio.wait_for(oracle.frames.get(), timeout=12)
                 video.write(codec, data)
+        if config.get("nativePtz") is True:
+            motion = asyncio.create_task(relay_c31_motion(oracle, video, helper))
         async with asyncio.timeout(55):
             while True:
                 try:
@@ -198,6 +228,9 @@ async def run_native_live(config, helper):
         if not video.started:
             raise RuntimeError("Native RTC delivered no decodable live frame") from None
     finally:
+        if motion is not None:
+            motion.cancel()
+            await asyncio.gather(motion, return_exceptions=True)
         await oracle.close()
         oracle.diagnostics["counts"].update(
             live_units_to_decoder=video.units_seen,

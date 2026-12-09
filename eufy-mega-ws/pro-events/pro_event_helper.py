@@ -1912,8 +1912,10 @@ async def run_with_native(config: dict[str, Any]) -> dict[str, Any]:
     return {**result, "transport": "web", "transportMode": mode, "webFallbackUsed": mode == "auto"}
 
 
-async def main() -> None:
-    config = json.load(sys.stdin)
+async def main(*, control: bool = False) -> None:
+    config = json.loads(sys.stdin.buffer.readline(65536)) if control else json.load(sys.stdin)
+    if bool(config.get("nativePtz")) != control:
+        raise ValueError("Invalid native live control input")
     # Budget includes discovery, signing and ICE; leave time for peer/SCTP
     # cleanup before the parent's 60-second hard deadline.
     task = asyncio.current_task()
@@ -1957,7 +1959,7 @@ if __name__ == "__main__":
         elif sys.argv[1:] == ["--native-selftest"]:
             assert load_native_runner().__name__ == "run_native"
         else:
-            asyncio.run(main())
+            asyncio.run(main(control=sys.argv[1:] == ["--native-live-control"]))
     except Exception as error:
         log(type(error).__name__)
         raise SystemExit(1) from error

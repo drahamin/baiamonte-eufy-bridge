@@ -50,6 +50,9 @@ configuration:
   pro_c31_native_live:
     name: Natives C31-Livebild auf HomeBase Pro
     description: Verwendet natives RTC für manuell gestartete T817L-Livestreams auf einer HomeBase Pro.
+  pro_c31_native_ptz:
+    name: Test für natives Schwenken und Neigen der C31
+    description: Erlaubt einzelne Richtungsschritte während eines nativen C31-Livestreams.
   pro_rtc_transport:
     name: Pro RTC transport
     description: Web keeps the established path. Auto tries native read-only control with a bounded web fallback. Native is for connection testing; explicit live stills continue through Web.

@@ -58,3 +58,18 @@ test("native C31 PM uses the exact app profile on the requested camera channel",
     assert.throws(() => c31MediaCommands({ ...cfg, ...mismatch }));
   }
 });
+
+import { c31MotionCommand } from "../eufy-mega-ws/pro-events/native_rtc_protocol.mjs";
+
+test("native C31 PTZ issues a single camera-addressed step and rejects sweep", () => {
+  for (const direction of [1, 2, 3, 4]) {
+    const frame = c31MotionCommand(8, direction);
+    assert.equal(frame.cmd, 1700);
+    assert.equal(frame.channel, 8);
+    assert.deepEqual(JSON.parse(frame.body), {
+      commandType: 6030, data: { cmd_type: 1, rotate_type: direction, zoom: 1 },
+    });
+  }
+  for (const d of [0, 5, "1", null]) assert.throws(() => c31MotionCommand(8, d));
+  assert.throws(() => c31MotionCommand(255, 1));
+});

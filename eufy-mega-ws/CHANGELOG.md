@@ -1,3 +1,7 @@
+## 1.6.117 — Optional native C31 pan and tilt trial
+
+Add a default-off, one-step native direction control trial for a T817L already delivering live video on its HomeBase Pro. Use the camera channel over the native control connection and await its acknowledgement. Whole sweeps and automatic retries are excluded.
+
 ## 1.6.116 — Native C31 readiness handoff
 
 Deliver the native media connection-ready event independently from diagnostic filtering, so Home Assistant can consume received video units. Include bounded decoder counts in failure diagnostics.

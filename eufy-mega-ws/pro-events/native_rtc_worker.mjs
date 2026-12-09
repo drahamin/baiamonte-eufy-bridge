@@ -1,6 +1,6 @@
 /** Bounded PRIV1 control worker. Native metadata and stored images only; no live start commands. */
 import readline from "node:readline";
-import { openC31Media } from "./native_c31_live.mjs";
+import { createC31Motion, openC31Media } from "./native_c31_live.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -65,6 +65,8 @@ const MAX = 16 * 1024 * 1024;
 let signal,
   channel,
   closeNativeLive,
+  nativeMotion,
+  nativeMotionPending = false,
   initialized = false,
   ready = false,
   pending = 0,
@@ -176,7 +178,18 @@ async function initialize(c) {
     phase = "ice";
     report();
     if (c.mode === "live") {
-      closeNativeLive = openC31Media(signal, c, {
+      if (c.nativePtz === true) {
+        const { move, close } = createC31Motion(signal, c);
+        nativeMotion = move;
+        const closeMedia = openC31Media(signal, c, mediaCallbacks());
+        closeNativeLive = () => { close(); closeMedia(); };
+      } else {
+        closeNativeLive = openC31Media(signal, c, mediaCallbacks());
+      }
+      return;
+    }
+    function mediaCallbacks() {
+      return {
         connected: () => {
           counts.ice_connected = 1;
           phase = "connected";
@@ -189,8 +202,7 @@ async function initialize(c) {
         },
         video: (frame) => output({ event: "video", codec: frame.codec, data: frame.data.toString("base64") }),
         fail: () => finish(1),
-      });
-      return;
+      };
     }
     const version =
       Number(String(c.nativeRtc.main_sw_version || "").replace(/\./g, "")) || 0;
@@ -315,6 +327,17 @@ input.on("line", (line) => {
       output({ event: "failure", phase });
       finish(1);
     });
+  else if (m.operation === "ptz" && nativeMotion) {
+    if (nativeMotionPending) {
+      output({ event: "ptz", status: "busy" });
+      return;
+    }
+    nativeMotionPending = true;
+    void nativeMotion(m.direction)
+      .then(() => output({ event: "ptz", status: "accepted" }))
+      .catch(() => output({ event: "ptz", status: "unconfirmed" }))
+      .finally(() => { nativeMotionPending = false; });
+  }
   else if (m.operation === "send") command(m);
   else if (m.operation === "close") finish();
   else finish(1);

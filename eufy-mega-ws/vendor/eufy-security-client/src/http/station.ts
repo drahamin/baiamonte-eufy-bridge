@@ -245,7 +245,7 @@ export class Station extends TypedEmitter<StationEvents> {
   private reconnectTimeout?: NodeJS.Timeout;
   private terminating = false;
   private proEventQueryRunning = false;
-  private proLive?: { channel: number; stop: () => void };
+  private proLive?: { channel: number; stop: () => void; move?: (direction: PanTiltDirection) => Promise<void> };
   private standaloneRecordingBusy = false;
   private standaloneClips = new Map<string, { record: StoredCameraClip; expires: number }>();
   private mediaOnly = false;
@@ -2580,7 +2580,7 @@ export class Station extends TypedEmitter<StationEvents> {
     );
   }
 
-  public panAndTilt(device: Device, direction: PanTiltDirection, command = 1): void {
+  public panAndTilt(device: Device, direction: PanTiltDirection, command = 1): void | Promise<void> {
     const commandData: CommandData = {
       name: CommandName.DevicePanAndTilt,
       value: direction,
@@ -2614,6 +2614,17 @@ export class Station extends TypedEmitter<StationEvents> {
           commandValue: commandData.value,
         },
       });
+    }
+
+    if (this.isStationHomeBasePro() && device.getModel() === "T817L") {
+      const media = this.proLive;
+      if (!media?.move || media.channel !== device.getChannel()) {
+        throw new NotSupportedError("C31 pan and tilt require this camera's active native live view");
+      }
+      if (![PanTiltDirection.LEFT, PanTiltDirection.RIGHT, PanTiltDirection.UP, PanTiltDirection.DOWN].includes(direction)) {
+        throw new InvalidCommandValueError("C31 native control supports one direction at a time");
+      }
+      return media.move(direction);
     }
 
     // S380 video owns an independent per-camera connection. Use that already
@@ -8366,22 +8377,47 @@ export class Station extends TypedEmitter<StationEvents> {
       throw new StationBusyError();
     }
     const python = process.env.BAIAMONTE_PRO_EVENT_PYTHON || "python3";
-    const worker: ChildProcessWithoutNullStreams = spawn(python, [helper], { stdio: "pipe" });
-    const video = new PassThrough();
     const nativeLive = process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE === "1";
+    const nativePtz = nativeLive && process.env.BAIAMONTE_PRO_C31_NATIVE_PTZ === "1";
+    const worker: ChildProcessWithoutNullStreams = spawn(python, [helper, ...(nativePtz ? ["--native-live-control"] : [])], { stdio: "pipe" });
+    const video = new PassThrough();
     let metadataHeader = Buffer.alloc(0);
     let diagnostics = "";
     let announced = false;
     let stopping = false;
     let killTimer: ReturnType<typeof setTimeout> | undefined;
+    let motion: ((accepted: boolean) => void) | undefined;
+    let motionUnconfirmed = false;
+    let controlLine = "";
+    const move = (direction: PanTiltDirection): Promise<void> => {
+      if (!announced || stopping || motionUnconfirmed) {
+        return Promise.reject(new NotSupportedError("C31 live control is unavailable"));
+      }
+      if (motion) return Promise.reject(new StationBusyError());
+      return new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => motion?.(false), 27_000);
+        motion = (accepted) => {
+          clearTimeout(timer);
+          motion = undefined;
+          if (accepted) resolve();
+          else {
+            motionUnconfirmed = true;
+            reject(new Error("C31 native pan or tilt was not confirmed"));
+          }
+        };
+        worker.stdin.write(direction.toString() + "\n");
+      });
+    };
     const stop = (): void => {
       if (stopping) return;
       stopping = true;
+      motion?.(false);
+      if (nativePtz) worker.stdin.end();
       worker.stdout.resume();
       worker.kill("SIGTERM");
       killTimer = setTimeout(() => worker.kill("SIGKILL"), 3_000);
     };
-    this.proLive = { channel, stop };
+    this.proLive = { channel, stop, ...(nativePtz && { move }) };
     this.proEventQueryRunning = true;
     const deadline = setTimeout(stop, 122_000);
     worker.on("error", (error) => {
@@ -8389,11 +8425,20 @@ export class Station extends TypedEmitter<StationEvents> {
     });
     worker.stdin.on("error", stop);
     worker.stderr.on("data", (chunk: Buffer) => {
-      diagnostics = (diagnostics + chunk.toString("utf8")).slice(-8192);
+      const message = chunk.toString("utf8");
+      diagnostics = (diagnostics + message).slice(-8192);
+      if (!nativePtz) return;
+      const lines = (controlLine + message).split("\n");
+      controlLine = (lines.pop() ?? "").slice(-128);
+      for (const line of lines) {
+        const reply = line.match(/^\[pro-events\] C31 PTZ result: (accepted|busy|unconfirmed)$/);
+        if (reply) motion?.(reply[1] === "accepted");
+      }
     });
     worker.on("close", (code) => {
       clearTimeout(deadline);
       if (killTimer) clearTimeout(killTimer);
+      motion?.(false);
       video.end();
       this.proLive = undefined;
       this.proEventQueryRunning = false;
@@ -8454,7 +8499,10 @@ export class Station extends TypedEmitter<StationEvents> {
       return;
     }
     void this.api.getNativeRtcRecord(this.getSerial()).then((nativeRtc) => {
-      if (!stopping) worker.stdin.end(JSON.stringify({ ...request, nativeLive, nativeRtc, cameraModel: "T817L" }));
+      if (stopping) return;
+      const config = JSON.stringify({ ...request, nativeLive, nativeRtc, nativePtz, cameraModel: "T817L" });
+      if (nativePtz) worker.stdin.write(config + "\n");
+      else worker.stdin.end(config);
     }).catch(() => {
       rootHTTPLogger.warn("Could not resolve the HomeBase Pro native live route");
       stop();
