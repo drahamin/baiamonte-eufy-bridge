@@ -61,10 +61,44 @@ it("uses an S380 station history page for saved events, leaving explicit filters
       },
     },
   });
+  expect(() => station.databaseQueryLocal(["SYNTHETIC_CHILD"], start, end, 1)).toThrow("busy");
+  clearTimeout(station.s380HistoryRead.timer);
+  station.s380HistoryRead = undefined;
   station.databaseQueryLocal(["SYNTHETIC_CHILD"], start, end, 1);
   const legacy = station.p2pSession.sendCommandWithStringPayload.mock.calls[1][0];
   expect(legacy.channel).toBe(0);
   expect(JSON.parse(legacy.value).payload.payload).toMatchObject({
     start_time: "20261208000000", device_info: [{ device_sn: "SYNTHETIC_CHILD" }], event_type: 1,
   });
+});
+
+it("tries the alternate S380 hub table once and emits unavailable when both reads are silent", () => {
+  jest.useFakeTimers();
+  const station = Object.create(Station.prototype) as any;
+  station.rawStation = { station_sn: "T8030SYNTHETIC", device_type: 18, member: { admin_user_id: "synthetic-account" } };
+  station.getModel = () => "T8030";
+  station.hasCommand = () => true;
+  station.isConnected = () => true;
+  station.emit = jest.fn();
+  station.p2pSession = { sendCommandWithStringPayload: jest.fn() };
+  try {
+    const start = new Date(2026, 11, 8);
+    const end = new Date(2026, 11, 9);
+    station.databaseQueryLocal(["SYNTHETIC_CHILD"], start, end);
+    expect(station.p2pSession.sendCommandWithStringPayload).toHaveBeenCalledTimes(1);
+    jest.advanceTimersByTime(10_000);
+    const [request] = station.p2pSession.sendCommandWithStringPayload.mock.calls[1];
+    expect(request.channel).toBe(255);
+    const alternate = JSON.parse(request.value);
+    expect(alternate.payload).toMatchObject({
+      cmd: 10011, table: "history_record_info",
+      payload: { start_date: "20261208", end_date: "20261209", start_time: "0", res_unzip: 1 },
+    });
+    expect(alternate.payload.transaction).not.toBe(JSON.parse(station.p2pSession.sendCommandWithStringPayload.mock.calls[0][0].value).payload.transaction);
+    jest.advanceTimersByTime(16_000);
+    expect(station.p2pSession.sendCommandWithStringPayload).toHaveBeenCalledTimes(2);
+    expect(station.emit).toHaveBeenCalledWith("database query local", station, -1100, []);
+  } finally {
+    jest.useRealTimers();
+  }
 });

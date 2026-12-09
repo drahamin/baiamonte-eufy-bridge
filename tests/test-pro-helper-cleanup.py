@@ -53,7 +53,8 @@ def test_pro_hangup_before_command_channel_fails_without_waiting_for_deadline():
                 return "synthetic-hangup"
         collector = SimpleNamespace(error=None, done=asyncio.Event())
         namespace = dict(websocket=Socket(), parse_signal=lambda raw: ({"action": 3, "dataType": "hangup"}, None),
-                         command_open=False, signalling_mode="scall", collector=collector, log=lambda text: None)
+                         command_open=False, signalling_mode="scall", collector=collector, log=lambda text: None,
+                         RecordingCollector=type("RecordingCollector", (), {}))
         exec(compile(ast.Module(body=[wrapper], type_ignores=[]), str(PATH), "exec"), namespace)
         await namespace["exercise_receiver"]()
         assert collector.done.is_set()

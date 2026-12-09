@@ -251,6 +251,7 @@ export class Station extends TypedEmitter<StationEvents> {
   private mediaOnly = false;
   private mediaStations = new Map<number, Station>();
   private databaseReadWatchdog?: DatabaseReadWatchdog;
+  private s380HistoryRead?: { primary: string; fallback: string; timer: NodeJS.Timeout };
   private mediaStartupTimers = new Map<number, NodeJS.Timeout>();
   private mediaOptions: { ipAddress?: string; enableEmbeddedPKCS1Support: boolean };
   private mediaStreamTimeouts: StreamTimeoutOptions = {};
@@ -359,7 +360,17 @@ export class Station extends TypedEmitter<StationEvents> {
     this.p2pSession.on("database query aic events", (returnCode, data) =>
       this.onDatabaseQueryAicEvents(returnCode, data)
     );
-    this.p2pSession.on("database query local", (returnCode, data) => this.onDatabaseQueryLocal(returnCode, data));
+    this.p2pSession.on("database query local", (returnCode, data, transaction, combined) => {
+      const read = this.s380HistoryRead;
+      if (read) {
+        if (combined ? String(transaction) !== read.fallback :
+          transaction != null && String(transaction) !== read.primary) return;
+        if (returnCode !== 0 && !combined) return; // Let the bounded alternate request try the hub.
+        clearTimeout(read.timer);
+        this.s380HistoryRead = undefined;
+      } else if (combined) return; // Unsolicited or expired combined history.
+      this.onDatabaseQueryLocal(returnCode, data);
+    });
     this.p2pSession.on("database query by date", (returnCode, data) => this.onDatabaseQueryByDate(returnCode, data));
     this.p2pSession.on("database count by date", (returnCode, data) => this.onDatabaseCountByDate(returnCode, data));
     this.p2pSession.on("database delete", (returnCode, failedIds) => this.onDatabaseDelete(returnCode, failedIds));
@@ -1141,6 +1152,8 @@ export class Station extends TypedEmitter<StationEvents> {
   }
 
   public close(): void {
+    if (this.s380HistoryRead) clearTimeout(this.s380HistoryRead.timer);
+    this.s380HistoryRead = undefined;
     this.databaseReadWatchdog?.reset();
     this.terminating = true;
     this.proLive?.stop();
@@ -16241,7 +16254,51 @@ export class Station extends TypedEmitter<StationEvents> {
     // existing request for callers that explicitly select event or storage filters.
     const s380History = this.getModel() === "T8030" && eventType === 0 &&
       detectionType === 0 && storageType === FilterStorageType.NONE;
+    if (this.s380HistoryRead) throw new StationBusyError();
     const channel = this.isStationHomeBasePro() || s380History ? Station.CHANNEL : 0;
+    const transaction = String(Date.now());
+    if (s380History) {
+      const fallback = String(Date.now() + 1);
+      const sendFallback = () => {
+        if (!this.s380HistoryRead || this.s380HistoryRead.primary !== transaction) return;
+        if (this.isConnected()) {
+          rootHTTPLogger.info("Retrying S380 saved history on the hub table route");
+          this.p2pSession.sendCommandWithStringPayload(
+            {
+              commandType: CommandType.CMD_SET_PAYLOAD,
+              channel,
+              value: JSON.stringify({
+                account_id: this.rawStation.member.admin_user_id,
+                cmd: CommandType.CMD_DATABASE,
+                mChannel: channel,
+                mValue3: 0,
+                payload: {
+                  cmd: CommandType.CMD_DATABASE_QUERY_COMBINATION_WITH_AI,
+                  table: "history_record_info",
+                  transaction: fallback,
+                  payload: {
+                    count: 100, start_date: format(startDate, "YYYYMMDD"), end_date: format(endDate, "YYYYMMDD"),
+                    start_id: 0, end_id: 1, flag: 0, need_ai: 1, res_unzip: 1,
+                    update_time: "0", start_time: "0", alarm_id: "",
+                  },
+                },
+              }),
+            },
+            { command: commandData }
+          );
+        }
+        if (!this.s380HistoryRead || this.s380HistoryRead.primary !== transaction) return;
+        this.s380HistoryRead.timer = setTimeout(() => {
+          this.s380HistoryRead = undefined;
+          rootHTTPLogger.info("S380 saved history did not answer", { stationConnected: this.isConnected() });
+          this.emit("database query local", this, DatabaseReturnCode.ERROR_DB_NOT_READY, []);
+        }, 16_000);
+        this.s380HistoryRead.timer.unref?.();
+      };
+      const timer = setTimeout(sendFallback, 10_000);
+      timer.unref?.();
+      this.s380HistoryRead = { primary: transaction, fallback, timer };
+    }
     // The standalone T8171/T817L app route also uses a zero cursor for a date-filtered read.
     // Protocol corroboration: mscodemonkey/eufy-mega-security first-party-ppcs.ts.
     const standaloneZeroCursor = ["T8171", "T817L"].includes(this.getModel()) &&
@@ -16286,7 +16343,7 @@ export class Station extends TypedEmitter<StationEvents> {
               ai_type: 0,
             },
             table: "history_record_info",
-            transaction: `${new Date().getTime()}`,
+            transaction,
           },
         }),
         channel,

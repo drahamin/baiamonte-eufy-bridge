@@ -106,3 +106,20 @@ describe("negotiated cipher-0 stored-image reads", () => {
     }
   );
 });
+
+it("routes an S380 station history response and distinguishes a real empty table from missing data", () => {
+  const p = protocol();
+  p.rawStation.station_sn = "T8030TEST";
+  const receive = (data: unknown) => p.handleData({
+    dataType: P2PDataType.DATA, commandId: CommandType.CMD_DATABASE,
+    channel: 255, signCode: 0, type: 0,
+    data: Buffer.from(JSON.stringify({
+      cmd: CommandType.CMD_DATABASE_QUERY_COMBINATION_WITH_AI,
+      table: "history_record_info", transaction: "synthetic", mIntRet: 0, data,
+    })),
+  });
+  receive([{ table_name: "history_record_info", payload: [] }]);
+  expect(p.emit).toHaveBeenCalledWith("database query local", 0, [], "synthetic", true);
+  receive([]);
+  expect(p.emit).toHaveBeenCalledWith("database query local", -1100, [], "synthetic", true);
+});
