@@ -1,3 +1,7 @@
+## Companion 9.6.70
+
+- Request the required response when refreshing S380 storage from the Security panel. The bridge remains at 1.6.99.
+
 ## 1.6.99
 
 - Propagate validated native/Web read outcomes, recovery usage, timing and AI-query status into the Home Assistant recording/roster interface. Pro diagnostic entities expose the last evidence route and successful read time without names, face IDs, credentials or network endpoints.

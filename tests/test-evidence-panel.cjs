@@ -121,7 +121,7 @@ test("protected media refuses external, encoded traversal and unexpected routes"
 test("storage refresh remains single-flight across HA renders", async () => {
  const panel=new Panel();let release,calls=0;
  panel.shadowRoot={querySelector(){return null;}};
- panel._hass={callService(){calls++;return new Promise(r=>{release=r;});}};
+ panel._hass={callWS(message){assert.equal(message.type,"call_service");assert.equal(message.service,"refresh_homebase_storage");assert.equal(message.return_response,true);calls++;return new Promise(r=>{release=r;});}};
  const button={disabled:false};const pending=panel.refreshStorage(button);
  await panel.refreshStorage({disabled:false});assert.equal(calls,1);assert.equal(panel._storageRefreshing,true);
  release();await pending;assert.equal(panel._storageRefreshing,false);assert.equal(button.disabled,false);
