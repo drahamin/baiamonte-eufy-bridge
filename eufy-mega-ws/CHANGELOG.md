@@ -1,3 +1,8 @@
+## 1.6.109 — standalone recording-index cursor
+
+- Use the app-compatible zero recording cursor only for standalone T8171/T817L reads filtered to the camera's own serial. Preserve HomeBase and other camera queries.
+- Corroborated against the MIT-licensed mscodemonkey/eufy-mega-security standalone recording reader; no camera control settings or live streams change.
+
 ## 1.6.108 — complete longer saved-clip validation
 
 - Allow up to 45 seconds for bounded single-thread software decoding. A 55-second recording decoded 757 valid frames before the former 30-second budget expired.
