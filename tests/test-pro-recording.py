@@ -13,7 +13,7 @@ def packet(*, pts=1000, channel=7, codec=0, version=1, sealed=0, width=1920, hei
     struct.pack_into("<I", body, 0, len(data))
     body[5] = codec
     struct.pack_into("<HHQ", body, 10, width, height, pts)
-    if command != 1300:body = bytearray();data = b""
+    if command not in {1300,1302}:body = bytearray();data = b""
     head = bytearray(16);head[:4] = b"XZYH"
     struct.pack_into("<HI", head, 4, command, len(body)+len(data))
     head[10],head[12],head[13],head[14] = version,channel,sealed,stream
@@ -63,8 +63,9 @@ def test_byte_budget_is_enforced_before_extending():
     with pytest.raises(ValueError):b.add(packet(),4)
     assert len(b.video)==mod.MAX_RECORDING_BYTES
 
-def test_thumbnails_and_live_link_cannot_become_a_recording():
-    b=mod.RecordingBuffer();b.add(packet(),7);b.add(packet(command=1302),4)
+def test_live_link_cannot_become_a_recording():
+    b=mod.RecordingBuffer()
+    for link in [2,5,7]:b.add(packet(),link)
     assert not b.video
 
 
@@ -157,3 +158,206 @@ def test_preserve_declared_frame_rate_and_round_clock_jitter_fallback():
         b.add(packet(command=1303),4)
         # 1/0.067 is 14.925: truncating that to 14 stretches the saved clip.
         assert b.result(42,7)['recording']['fps']==15
+
+
+def test_initial_1302_video_frame_is_not_lost_as_a_thumbnail():
+    b=mod.RecordingBuffer()
+    b.add(packet(command=1302,pts=1000),4)
+    b.add(packet(pts=1100),4)
+    b.add(packet(command=1303),4)
+    assert b.result(42,7)['recording']['packets']==2
+
+
+def test_image_bytes_without_a_media_header_are_never_video():
+    body=b'\xff\xd8\xffjpg'
+    header=bytearray(16);header[:4]=b'XZYH'
+    struct.pack_into('<HI',header,4,1302,len(body))
+    b=mod.RecordingBuffer();b.add(bytes(header)+body,4)
+    assert not b.video
+    b.add(packet(command=1302,data=body),4)
+    assert not b.video
+
+
+def test_unknown_initial_video_layout_cannot_be_silently_dropped():
+    with pytest.raises(ValueError):
+        mod.RecordingBuffer().add(packet(command=1302,data=b'unknown encoded video'),4)
+
+
+def recording_recovery_functions(**extra):
+    import ast
+    import asyncio
+    helper=ROOT/'eufy-mega-ws/pro-events/pro_event_helper.py'
+    tree=ast.parse(helper.read_text())
+    names={'RecordingConnectionUnavailable','wait_for_recording','run_recording_with_recovery'}
+    nodes=[n for n in tree.body if isinstance(n,(ast.ClassDef,ast.AsyncFunctionDef)) and n.name in names]
+    ns={'asyncio':asyncio,'log':lambda text:None,**extra}
+    exec(compile(ast.Module(body=nodes,type_ignores=[]),str(helper),'exec'),ns)
+    return ns
+
+
+def test_unopened_recording_connection_has_a_25_second_startup_budget():
+    import asyncio
+    from types import SimpleNamespace
+    waits=[]
+    async def sleep(seconds):waits.append(seconds)
+    ns=recording_recovery_functions(asyncio=SimpleNamespace(sleep=sleep))
+    collector=SimpleNamespace(start_sent=False,error=None,done=asyncio.Event())
+    asyncio.run(ns['wait_for_recording'](collector))
+    assert sum(waits)==25 and collector.done.is_set()
+    assert isinstance(collector.error,ns['RecordingConnectionUnavailable'])
+
+
+def test_connection_retry_happens_after_cleanup_and_only_once():
+    import asyncio
+    calls=[]
+    ns=recording_recovery_functions()
+    async def sleep(_):pass
+    async def run(config):
+        calls.append('attempt')
+        if calls.count('attempt')==1:
+            calls.append('closed-owned-peer')
+            raise ns['RecordingConnectionUnavailable']('closed before dispatch')
+        assert calls==['attempt','closed-owned-peer','attempt']
+        return {'data':{'clip':'synthetic'},'liveStreamsStarted':0}
+    ns['run']=run
+    from types import SimpleNamespace
+    ns['asyncio']=SimpleNamespace(sleep=sleep)
+    result=asyncio.run(ns['run_recording_with_recovery']({}))
+    assert result['recordingConnectionRetries']==1 and result['liveStreamsStarted']==0
+    calls.clear()
+    async def always_closed(_):
+        calls.append('attempt')
+        raise ns['RecordingConnectionUnavailable']('closed before dispatch')
+    ns['run']=always_closed
+    with pytest.raises(ns['RecordingConnectionUnavailable']):asyncio.run(ns['run_recording_with_recovery']({}))
+    assert calls==['attempt','attempt']
+
+
+@pytest.mark.parametrize('reason',['refused playback','authentication denied','partial transfer'])
+def test_admitted_refused_or_auth_failed_playback_is_never_retried(reason):
+    import asyncio
+    calls=[]
+    async def run(_):calls.append('attempt');raise RuntimeError(reason)
+    ns=recording_recovery_functions(run=run)
+    with pytest.raises(RuntimeError,match=reason):asyncio.run(ns['run_recording_with_recovery']({}))
+    assert calls==['attempt']
+
+
+@pytest.mark.parametrize('duration,frames',[(None,4),(300,None),(True,4),(300,True),(0,4),(120001,4),(300,1),(300,3601)])
+def test_retained_completion_bounds_must_be_valid(duration,frames):
+    with pytest.raises(ValueError):mod.RecordingBuffer(duration_ms=duration,expected_frames=frames)
+
+
+def test_complete_retained_frame_count_and_timing_can_finish_without_a_notification():
+    b=mod.RecordingBuffer(duration_ms=300,expected_frames=4)
+    b.add(packet(pts=1000),4);b.add(packet(pts=1100),4)
+    assert not b.metadata_complete()
+    with pytest.raises(ValueError):b.mark_metadata_complete()
+    b.add(packet(pts=1200),4);b.add(packet(pts=1300),4)
+    b.mark_metadata_complete()
+    assert b.result(42,7)['recording']['packets']==4
+
+
+def test_time_alone_or_frame_count_alone_cannot_complete_a_clip():
+    b=mod.RecordingBuffer(duration_ms=1000,expected_frames=16)
+    b.add(packet(pts=1000),4);b.add(packet(pts=2000),4)
+    assert not b.metadata_complete()
+    for _ in range(14):b.add(packet(pts=2000),4)
+    assert not b.metadata_complete()  # Repeated packets cannot fabricate frames.
+    c=mod.RecordingBuffer(duration_ms=1000,expected_frames=16)
+    for i in range(16):c.add(packet(pts=1000+i),4)
+    assert not c.metadata_complete()
+
+
+def test_real_synthetic_video_must_decode_all_declared_frames():
+    raw=(ROOT/'eufy-mega-ws/pro-events/fixtures/pro-still.hevc').read_bytes()
+    assert mod.validate_recording(raw,'hevc',3,3)==3
+    with pytest.raises(ValueError):mod.validate_recording(raw,'hevc',20,20)
+    with pytest.raises(ValueError):mod.validate_recording(b'not a video','hevc',2,2)
+
+
+def coordinator_method(name, **extra):
+    import ast
+    import asyncio
+    helper=ROOT/'custom_components/eufy_security/coordinator.py'
+    tree=ast.parse(helper.read_text())
+    node=next(n for n in ast.walk(tree) if isinstance(n,ast.AsyncFunctionDef) and n.name==name)
+    ns={'asyncio':asyncio,**extra}
+    exec(compile(ast.Module(body=[node],type_ignores=[]),str(helper),'exec'),ns)
+    return ns[name]
+
+
+def test_concurrent_recording_readers_share_one_bound_transfer():
+    import asyncio
+    from types import SimpleNamespace
+    downloads=[]
+    async def exercise():
+        async def download(path,cipher):
+            downloads.append((path,cipher))
+            await asyncio.sleep(0)
+            return {'video':b'video','audio':b'','metadata':{}}
+        async def remux(*args):await asyncio.sleep(0);return b'mp4'
+        camera=SimpleNamespace(properties={'stationSerialNumber':'owned-station'},download_recording=download)
+        history={'record_id':42,'start_utc':1000,'end_utc':27391,'frame_num':397}
+        fake=SimpleNamespace(_evidence_video_cache={},_evidence=lambda _:('aic',{'device_sn':'owned-camera','history':history}),
+            devices={'owned-camera':camera},stations={'owned-station':SimpleNamespace(model='T9000')},
+            _pro_evidence_lock=asyncio.Lock(),_remux_recording=remux)
+        read=coordinator_method('evidence_video')
+        assert await asyncio.gather(read(fake,'event'),read(fake,'event'))==[b'mp4',b'mp4']
+    asyncio.run(exercise())
+    assert downloads==[('pro-recording:42:26391:397',None)]
+
+
+@pytest.mark.parametrize('frames',[True,None,1,3601])
+def test_missing_or_forged_retained_frame_bounds_never_reach_the_camera(frames):
+    import asyncio
+    from types import SimpleNamespace
+    downloads=[]
+    async def download(*args):downloads.append(args)
+    history={'record_id':42,'start_utc':1000,'end_utc':27391,'frame_num':frames}
+    camera=SimpleNamespace(properties={'stationSerialNumber':'owned-station'},download_recording=download)
+    fake=SimpleNamespace(_evidence_video_cache={},_evidence=lambda _:('aic',{'device_sn':'owned-camera','history':history}),
+        devices={'owned-camera':camera},stations={'owned-station':SimpleNamespace(model='T9000')})
+    with pytest.raises(ValueError):asyncio.run(coordinator_method('evidence_video')(fake,'event'))
+    assert downloads==[]
+
+
+def test_real_hevc_remux_is_decodable_and_tagged_for_apple_playback(tmp_path):
+    import asyncio,io,os,shutil,tempfile
+    import av
+    from types import SimpleNamespace
+    if shutil.which('ffmpeg') is None:pytest.skip('ffmpeg unavailable')
+    raw=(ROOT/'eufy-mega-ws/pro-events/fixtures/pro-still.hevc').read_bytes()
+    fake=SimpleNamespace(hass=SimpleNamespace(config=SimpleNamespace(path=lambda *_:str(tmp_path))),
+        _write_bytes=lambda path,data:Path(path).write_bytes(data),_read_bytes=lambda path:Path(path).read_bytes())
+    remux=coordinator_method('_remux_recording',os=os,shutil=shutil,tempfile=tempfile)
+    result=asyncio.run(remux(fake,raw,b'',{'videoCodec':'H265','videoFPS':15}))
+    with av.open(io.BytesIO(result)) as container:
+        assert container.streams.video[0].codec_context.codec_tag=='hvc1'
+        assert sum(1 for _ in container.decode(video=0))==3
+    assert result.index(b'moov')<result.index(b'mdat')
+    assert not list(tmp_path.iterdir())
+
+
+def test_retained_completion_drains_trailing_frame_then_stops_only_owned_playback():
+    import ast,asyncio,json
+    from types import SimpleNamespace
+    helper=ROOT/'eufy-mega-ws/pro-events/pro_event_helper.py'
+    node=next(n for n in ast.parse(helper.read_text()).body if isinstance(n,ast.ClassDef) and n.name=='RecordingCollector')
+    sent=[]
+    class Parent:
+        def __init__(self,config,oracle):self.oracle=oracle;self.done=asyncio.Event();self.error=None
+        def next_segment(self):return 7
+    async def exercise():
+        async def sleep(_):await asyncio.sleep(0)
+        ns={'EventCollector':Parent,'recording_protocol':lambda:mod,'struct':struct,'log':lambda text:None,
+            'asyncio':SimpleNamespace(sleep=sleep,create_task=asyncio.create_task)}
+        exec(compile(ast.Module(body=[node],type_ignores=[]),str(helper),'exec'),ns)
+        c=ns['RecordingCollector']({'recordId':42,'cameraChannel':7,'durationMs':300,'expectedFrames':4},SimpleNamespace(send=sent.append))
+        c.start_sent=c.start_accepted=True
+        for pts in [1000,1100,1200,1300]:await c.add_media(packet(pts=pts),4)
+        await c.metadata_finish_task
+        assert c.done.is_set() and c.buffer.complete and c.buffer.packets==4 and c.stop_sent
+    asyncio.run(exercise())
+    assert len(sent)==1
+    assert json.loads(sent[0][16:])=={'commandType':6001,'data':{'cmd':3,'play_speed':1,'play_type':1,'record_id':42}}

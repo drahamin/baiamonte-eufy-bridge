@@ -7625,9 +7625,14 @@ export class Station extends TypedEmitter<StationEvents> {
   }
 
   private async downloadProRecording(device: Device, path: string): Promise<void> {
-    const match = /^pro-recording:([1-9][0-9]{0,15})$/.exec(path);
+    const match = /^pro-recording:([1-9][0-9]{0,15})(?::([1-9][0-9]{0,5}):([1-9][0-9]{0,3}))?$/.exec(path);
     const recordId = match ? Number(match[1]) : NaN;
     if (!Number.isSafeInteger(recordId)) throw new TypeError("Invalid Pro recording identifier");
+    const durationMs = match?.[2] ? Number(match[2]) : undefined;
+    const expectedFrames = match?.[3] ? Number(match[3]) : undefined;
+    if (durationMs !== undefined && (durationMs > 120000 || expectedFrames! < 2 || expectedFrames! > 3600))
+      throw new TypeError("Invalid retained Pro recording bounds");
+    const bounds = durationMs === undefined ? {} : { durationMs, expectedFrames };
     const helper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
     if (!helper) throw new NotSupportedError("HomeBase Pro recording helper is unavailable");
     if (this.proEventQueryRunning || this.mediaStations.size > 0 || this.isLiveStreaming(device)) {
@@ -7637,9 +7642,11 @@ export class Station extends TypedEmitter<StationEvents> {
     try {
       const now = new Date();
       const response = await this.runProRequest(helper, now, now, 1,
-        { mode: "recording", cameraChannel: device.getChannel(), recordId });
+        { mode: "recording", cameraChannel: device.getChannel(), recordId, ...bounds });
       const clip = (response as { data?: { recording?: Record<string, unknown> } })?.data?.recording;
       if (!clip || clip.recordId !== recordId || clip.cameraChannel !== device.getChannel() ||
+          typeof clip.decodedFrames !== "number" || !Number.isInteger(clip.decodedFrames) || clip.decodedFrames < 2 || clip.decodedFrames > 3600 ||
+          (expectedFrames !== undefined && clip.decodedFrames < expectedFrames - 2) ||
           typeof clip.data !== "string" || clip.data.length > 11_184_816 ||
           !/^[A-Za-z0-9+/]+={0,2}$/.test(clip.data) || !["h264", "hevc"].includes(String(clip.codec)) ||
           typeof clip.fps !== "number" || clip.fps < 1 || clip.fps > 60 ||
@@ -15899,7 +15906,7 @@ export class Station extends TypedEmitter<StationEvents> {
     startDate: Date,
     endDate: Date,
     count: number,
-    extra: { mode?: "snapshot" | "image" | "recording"; cameraChannel?: number; file?: string; recordId?: number } = {}
+    extra: { mode?: "snapshot" | "image" | "recording"; cameraChannel?: number; file?: string; recordId?: number; durationMs?: number; expectedFrames?: number } = {}
   ): Promise<unknown> {
     const python = process.env.BAIAMONTE_PRO_EVENT_PYTHON || "python3";
     const persistentPath = process.env.BAIAMONTE_PERSISTENT_FILE || "/data/persistent.json";

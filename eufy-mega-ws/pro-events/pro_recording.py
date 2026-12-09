@@ -33,7 +33,13 @@ def recording_command(record_id, channel, segment, *, stop=False):
 
 
 class RecordingBuffer:
-    def __init__(self):
+    def __init__(self, *, duration_ms=None, expected_frames=None):
+        if duration_ms is not None or expected_frames is not None:
+            if (type(duration_ms) is not int or not 1 <= duration_ms <= 120000
+                    or type(expected_frames) is not int or not 2 <= expected_frames <= 3600):
+                raise ValueError("Invalid retained recording bounds")
+        self.expected_duration_ms = duration_ms
+        self.expected_frames = expected_frames
         self.video = bytearray()
         self.codec = None
         self.fps = None
@@ -41,11 +47,12 @@ class RecordingBuffer:
         self.packets = 0
         self.channel = None
         self.first_pts = self.last_pts = None
+        self.frame_timestamps = set()
         self.complete = False
         self.profiles = set()
 
     def add(self, frame, link):
-        if link not in {2, 4, 5} or len(frame) < 16 or frame[:4] != b"XZYH":
+        if link != 4 or len(frame) < 16 or frame[:4] != b"XZYH":
             return
         command, length = struct.unpack_from("<HI", frame, 4)
         if length != len(frame) - 16 or length > 4 * 1024 * 1024 + 128:
@@ -56,13 +63,22 @@ class RecordingBuffer:
             if link == 4 and self.channel is not None and frame[14] == 10:
                 self.complete = True
             return
-        if command != 1300:
+        # The app's playback receiver sends both 1300 and 1302 through its
+        # video parser. 1302 may carry the initial/key video frame on this link.
+        if command not in {1300, 1302}:
             return
         if len(frame) < 38:
+            if command == 1302:
+                return  # A preview without a video header is not video.
             raise ValueError("Short Pro recording media header")
         body = frame[16:]
         size = struct.unpack_from("<I", body)[0]
         width, height = struct.unpack_from("<HH", body, 10)
+        if command == 1302 and (body[5] not in {0, 1} or size != len(body) - 22):
+            return
+        media = body[22:]
+        if command == 1302 and media.startswith((b"\xff\xd8\xff", b"\x89PNG", b"RIFF")):
+            return
         profile = (link, frame[10], frame[12], frame[13], body[5], width, height)
         self.profiles.add(profile)
         # Unknown/encrypted layouts must never be mistaken for decoded video.
@@ -70,6 +86,8 @@ class RecordingBuffer:
             raise ValueError("Unsupported Pro recording media encoding")
         if body[5] not in {0, 1} or size != len(body) - 22 or not size:
             raise ValueError("Unsupported Pro recording media layout")
+        if command == 1302 and not media.startswith((b"\0\0\1", b"\0\0\0\1")):
+            raise ValueError("Unsupported initial Pro video layout")
         if not 0 < width <= 4096 or not 0 < height <= 4096 or width * height > 4096 * 2160:
             raise ValueError("Pro recording dimensions exceed limit")
         codec = "h264" if body[5] == 0 else "hevc"
@@ -87,9 +105,25 @@ class RecordingBuffer:
             raise ValueError("Pro recording timestamps moved backwards")
         self.first_pts = pts if self.first_pts is None else self.first_pts
         self.last_pts = pts
+        self.frame_timestamps.add(pts)
         self.channel, self.codec, self.width, self.height = frame[12], codec, width, height
         self.video.extend(body[22:])
         self.packets += 1
+
+    def metadata_complete(self):
+        if self.expected_frames is None or self.first_pts is None or self.last_pts is None:
+            return False
+        # Some indexes count their preview/start entry. Require all but that
+        # one entry plus the declared time span, never merely an idle timeout.
+        tolerance = max(150, 2 * self.expected_duration_ms / self.expected_frames)
+        span = self.last_pts - self.first_pts
+        return (len(self.frame_timestamps) >= self.expected_frames - 1
+                and self.expected_duration_ms - tolerance <= span <= self.expected_duration_ms + 1000)
+
+    def mark_metadata_complete(self):
+        if not self.metadata_complete():
+            raise ValueError("Stored recording did not reach its retained bounds")
+        self.complete = True
 
     def result(self, record_id, camera_channel):
         if not self.complete or self.packets < 2 or not self.video:
@@ -101,4 +135,28 @@ class RecordingBuffer:
                 "recordId": record_id, "cameraChannel": camera_channel,
                 "codec": self.codec, "width": self.width, "height": self.height,
                 "packets": self.packets, "durationSeconds": duration,
-                "fps": self.fps or max(1, min(60, round((self.packets - 1) / duration)))}}
+                "fps": self.fps or max(1, min(60, round((len(self.frame_timestamps) - 1) / duration)))}}
+
+
+def validate_recording(video, codec, packets, expected_frames=None):
+    """Decode the whole bounded elementary stream; a late keyframe is not a full clip."""
+    import io
+    import time
+    import av
+    started = time.monotonic()
+    decoded = 0
+    try:
+        with av.open(io.BytesIO(video), format=codec) as container:
+            container.streams.video[0].codec_context.thread_count = 1
+            for frame in container.decode(video=0):
+                if (time.monotonic() - started > 12 or decoded >= 3600
+                        or frame.width <= 0 or frame.height <= 0
+                        or frame.width * frame.height > 4096 * 2160):
+                    raise ValueError("Stored video decoding exceeded its budget")
+                decoded += 1
+        required = max(2, packets - 2, (expected_frames or 0) - 2)
+        if decoded < required:
+            raise ValueError("Stored video is missing decodable frames")
+    except Exception as exc:
+        raise ValueError("Stored recording did not pass full decode validation") from exc
+    return decoded

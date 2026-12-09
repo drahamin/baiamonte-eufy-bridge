@@ -1578,23 +1578,34 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         if source == "aic" and station is not None and station.model == "T9000":
             record_id = history.get("record_id") or history.get("recordId")
             if isinstance(record_id, int) and not isinstance(record_id, bool) and 0 < record_id <= 9007199254740991:
-                path = f"pro-recording:{record_id}"
+                first, last = history.get("start_utc"), history.get("end_utc")
+                frames = history.get("frame_num")
+                if (type(first) is not int or type(last) is not int or not 1 <= last - first <= 120000
+                        or type(frames) is not int or not 2 <= frames <= 3600):
+                    raise ValueError("This stored event lacks bounded recording metadata")
+                # These bounds come from this authenticated retained event, not
+                # caller arguments or a guessed filesystem path.
+                path = f"pro-recording:{record_id}:{last - first}:{frames}"
         if camera is None or not path or not hasattr(camera, "download_recording"):
             raise ValueError("This event has no downloadable HomeBase recording")
         # One Pro playback/control session at a time; request identity comes only
         # from this authenticated event's retained record, never a caller-supplied ID.
         async with self._pro_evidence_lock:
+            # A browser and recognition may request the same event together.
+            # Keep the cache write in this admission so they share one transfer.
+            if event_id in self._evidence_video_cache:
+                return self._evidence_video_cache[event_id]
             downloaded = await camera.download_recording(path, cipher_id)
-        video = downloaded.get("video", b"")
-        if not video:
-            raise ValueError("HomeBase returned an empty recording")
-        mp4 = await self._remux_recording(
-            video, downloaded.get("audio", b""), downloaded.get("metadata", {})
-        )
-        self._evidence_video_cache[event_id] = mp4
-        while len(self._evidence_video_cache) > 4:
-            self._evidence_video_cache.pop(next(iter(self._evidence_video_cache)))
-        return mp4
+            video = downloaded.get("video", b"")
+            if not video:
+                raise ValueError("HomeBase returned an empty recording")
+            mp4 = await self._remux_recording(
+                video, downloaded.get("audio", b""), downloaded.get("metadata", {})
+            )
+            self._evidence_video_cache[event_id] = mp4
+            while len(self._evidence_video_cache) > 4:
+                self._evidence_video_cache.pop(next(iter(self._evidence_video_cache)))
+            return mp4
 
     async def evidence_recognition_image(self, event_id: str) -> tuple[bytes, str]:
         """Return the best stored event still without opening a live stream."""
@@ -1716,11 +1727,20 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             if audio and audio_codec == "AAC":
                 await asyncio.to_thread(self._write_bytes, audio_file, audio)
                 command.extend(["-f", "aac", "-i", audio_file, "-c:a", "copy"])
-            command.extend(["-c:v", "copy", "-movflags", "+faststart", output_file])
+            command.extend(["-c:v", "copy"])
+            if video_format == "hevc":
+                command.extend(["-tag:v", "hvc1"])
+            command.extend(["-movflags", "+faststart", output_file])
             process = await asyncio.create_subprocess_exec(
                 *command, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
             )
-            _, stderr = await process.communicate()
+            try:
+                _, stderr = await asyncio.wait_for(process.communicate(), timeout=30)
+            except BaseException:
+                if process.returncode is None:
+                    process.kill()
+                    await process.communicate()
+                raise
             if process.returncode != 0:
                 detail = stderr.decode(errors="replace")[-300:]
                 raise RuntimeError(f"ffmpeg could not remux this recording: {detail}")
