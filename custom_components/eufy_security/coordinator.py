@@ -393,6 +393,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                     return [], None, None
                 commands = set(station.commands or [])
                 aic_warning = None
+                aic_busy = False
                 if {"database_query_aic_events", "stationDatabaseQueryAicEvents"} & commands:
                     try:
                         # The Pro helper has a 60-second outer budget. Do not
@@ -452,6 +453,14 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                         asyncio.TimeoutError,
                     ) as exc:
                         aic_warning = f"{station.model} AIC: {type(exc).__name__}"
+                    except FailedCommandException as exc:
+                        aic_busy = getattr(exc, "error_code", None) == "station_busy"
+                        aic_warning = (
+                            f"{station.model} AIC: HomeBase busy; retry shortly"
+                            if aic_busy else f"{station.model} AIC: {type(exc).__name__}"
+                        )
+                        if not aic_busy:
+                            _LOGGER.warning("HomeBase %s AIC command unavailable: %s", station.model, type(exc).__name__)
                     except Exception as exc:
                         _LOGGER.warning(
                             "HomeBase %s AIC evidence index unavailable: %s",
@@ -462,7 +471,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                 if aic_warning:
                     cached = self._homebase_rosters.setdefault(station.serial_no, {"people": [], "status": "not_returned"})
                     if cached is not None:
-                        cached["last_attempt_status"] = "unavailable"
+                        cached["last_attempt_status"] = "busy" if aic_busy else "unavailable"
                         notify = getattr(station, "notify_state_update", None)
                         if callable(notify): notify()
                 if source == "latest":

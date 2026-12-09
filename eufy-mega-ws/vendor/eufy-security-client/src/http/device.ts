@@ -25,6 +25,7 @@ import {
   DeviceVehicleDetectedProperty,
   HB3DetectionTypes,
   DevicePersonDetectedProperty,
+  DevicePersonNameProperty,
   DeviceMotionDetectedProperty,
   DevicePetDetectedProperty,
   DeviceSoundDetectedProperty,
@@ -3109,6 +3110,18 @@ export class Camera extends Device {
 
   static async getInstance(api: HTTPApi, device: DeviceListResponse, deviceConfig: DeviceConfig): Promise<Camera> {
     return new Camera(api, device, deviceConfig);
+  }
+
+  public getPropertiesMetadata(hidden = false): IndexedProperty {
+    // These three transient states are owned and initialized by Camera itself,
+    // including models that use a generic hardware catalog. Supply missing
+    // read-only metadata so native detection callbacks can complete normally.
+    return {
+      [PropertyName.DeviceMotionDetected]: DeviceMotionDetectedProperty,
+      [PropertyName.DevicePersonDetected]: DevicePersonDetectedProperty,
+      [PropertyName.DevicePersonName]: DevicePersonNameProperty,
+      ...super.getPropertiesMetadata(hidden),
+    };
   }
 
   public getStateChannel(): string {

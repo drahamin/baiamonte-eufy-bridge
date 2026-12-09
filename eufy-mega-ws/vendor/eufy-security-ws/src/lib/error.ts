@@ -5,6 +5,7 @@ export enum ErrorCode {
   invalidLanguageCode = "invalid_language_code",
   stationNotFound = "station_not_found",
   stationNotConnected = "station_not_connected",
+  stationBusy = "station_busy",
   stationConnectionTimeout = "station_connection_timeout",
   deviceNotFound = "device_not_found",
   deviceWrongStation = "device_wrong_station",

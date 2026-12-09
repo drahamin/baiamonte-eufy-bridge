@@ -167,8 +167,9 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
     const lastRead = Date.parse(station.last_read_at || station.roster_updated_at || "");
     const when = Number.isFinite(lastRead) ? ` · last successful read ${esc(new Date(lastRead).toLocaleString())}` : "";
     const warning = station.last_attempt_status === "unavailable" ? '<p class="error" role="status">The latest read failed. Previously loaded people and the last successful read are retained.</p>' : "";
+    const busy = station.last_attempt_status === "busy" ? '<p class="sub" role="status">HomeBase is busy with another operation. The previous successful read is retained; retry shortly.</p>' : "";
     const roster = connector.roster_status === "not_returned" ? '<p class="sub">The latest read did not return a face roster. Any retained roster keeps its original read time.</p>' : "";
-    return `<p class="sub connector-read">${route}${recovery}${duration}${when}</p>${warning}${roster}`;
+    return `<p class="sub connector-read">${route}${recovery}${duration}${when}</p>${warning}${busy}${roster}`;
   }
 
   recordMediaMarkup(record) {

@@ -9,6 +9,22 @@ from aiohttp import web
 from homeassistant.components.http import KEY_HASS, HomeAssistantView
 from homeassistant.core import HomeAssistant
 
+from .eufy_security_api.exceptions import FailedCommandException, WebSocketConnectionException
+
+
+def bridge_media_error(error):
+    """Give expected bridge failures explicit HTTP outcomes without leaking payloads."""
+    if isinstance(error, FailedCommandException):
+        code = error.error_code
+        if code == "station_busy":
+            return web.HTTPConflict(text="HomeBase is busy; retry shortly", headers={"Retry-After": "5"})
+        if code in {"station_not_connected", "station_connection_timeout"}:
+            return web.HTTPServiceUnavailable(text="HomeBase is currently unreachable", headers={"Retry-After": "30"})
+        if code == "device_not_supported":
+            return web.HTTPBadRequest(text="HomeBase does not support this media request")
+        return web.HTTPBadGateway(text="HomeBase media request failed")
+    return web.HTTPServiceUnavailable(text="Security bridge is currently unavailable", headers={"Retry-After": "30"})
+
 
 class EvidenceThumbnailView(HomeAssistantView):
     """Serve an indexed HomeBase thumbnail to authenticated HA users."""
@@ -27,6 +43,8 @@ class EvidenceThumbnailView(HomeAssistantView):
             ).evidence_thumbnail(event_id)
         except KeyError as exc:
             raise web.HTTPNotFound(text="Search for the event again") from exc
+        except (FailedCommandException, WebSocketConnectionException) as exc:
+            raise bridge_media_error(exc) from exc
         except (ValueError, RuntimeError, asyncio.TimeoutError) as exc:
             raise web.HTTPBadRequest(text=str(exc)) from exc
         return web.Response(
@@ -53,6 +71,8 @@ class EvidenceVideoView(HomeAssistantView):
             ).evidence_video(event_id)
         except KeyError as exc:
             raise web.HTTPNotFound(text="Search for the event again") from exc
+        except (FailedCommandException, WebSocketConnectionException) as exc:
+            raise bridge_media_error(exc) from exc
         except RuntimeError as exc:
             raise web.HTTPConflict(text=str(exc)) from exc
         except (ValueError, asyncio.TimeoutError) as exc:
@@ -101,6 +121,8 @@ class EvidenceRecognitionImageView(HomeAssistantView):
             ).evidence_recognition_image(event_id)
         except KeyError as exc:
             raise web.HTTPNotFound(text="Search for the event again") from exc
+        except (FailedCommandException, WebSocketConnectionException) as exc:
+            raise bridge_media_error(exc) from exc
         except (ValueError, RuntimeError, asyncio.TimeoutError) as exc:
             raise web.HTTPBadRequest(text=str(exc)) from exc
         return web.Response(
@@ -132,6 +154,8 @@ class EvidenceAIImageView(HomeAssistantView):
             ).evidence_ai_image(event_id, int(index))
         except KeyError as exc:
             raise web.HTTPNotFound(text="Search for the event again") from exc
+        except (FailedCommandException, WebSocketConnectionException) as exc:
+            raise bridge_media_error(exc) from exc
         except (
             ValueError,
             RuntimeError,

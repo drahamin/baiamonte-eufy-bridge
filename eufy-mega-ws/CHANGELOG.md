@@ -1,3 +1,9 @@
+## 1.6.100 / Companion 9.6.72
+
+- Supply the read-only metadata for the motion/person/name transient states that every Camera instance already owns. Generic catalogs no longer throw InvalidPropertyError or skip native detection callbacks for these fields. Existing model metadata and hardware controls stay authoritative.
+- Return explicit station_busy for refused concurrent Pro recording/image/still requests. The HA diagnostics and panel distinguish a busy read from a failed connection and retain the previous roster and read time.
+- Return actionable authenticated media HTTP responses for bridge-busy, disconnected and unsupported-command outcomes instead of unhandled server errors. Unknown failures and real connection timeouts remain visible.
+
 ## Companion 9.6.71
 
 - Reap receive/event workers and close owned sockets before reconnecting. Late callbacks from a prior connection cannot clear the replacement connection; failed setup also cleans up its tasks.
