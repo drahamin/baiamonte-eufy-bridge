@@ -1,3 +1,9 @@
+## 1.6.106 — saved-video packet decoding
+
+- Preserve the app's original video packet boundaries during whole-recording decode validation and flush delayed decoder frames.
+- Report bounded numeric decode, parameter-set and timestamp-origin diagnostics without logging media, identifiers or credentials.
+- Keep incomplete recordings unavailable; no live video or camera settings are changed.
+
 ## 1.6.105 — retained-bound playback completion and recovery
 
 - Use retained event duration and distinct frame counts when the Pro omits a finish notification, and require full bounded decoding before returning video.

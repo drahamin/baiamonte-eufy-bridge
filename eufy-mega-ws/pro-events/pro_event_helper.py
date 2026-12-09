@@ -1276,8 +1276,23 @@ class RecordingCollector(EventCollector):
                                            self.channel, self.next_segment(), stop=True))
 
     def validate(self):
-        self.decoded_frames = recording_protocol().validate_recording(
-            self.buffer.video, self.buffer.codec, len(self.buffer.frame_timestamps), self.buffer.expected_frames)
+        protocol = recording_protocol()
+        diagnostics = {
+            "decode_attempted": 1, "decoded_frames": 0, "decode_error": 0,
+            "first_pts_ms": self.buffer.first_pts if 0 <= (self.buffer.first_pts or 0) <= 120000 else 0,
+            "pts_absolute": int((self.buffer.first_pts or 0) > 120000),
+            **protocol.nal_counts(self.buffer.video, self.buffer.codec),
+        }
+        try:
+            self.decoded_frames = protocol.validate_recording(
+                self.buffer.video, self.buffer.codec, len(self.buffer.frame_timestamps), self.buffer.expected_frames,
+                packet_sizes=self.buffer.packet_sizes)
+            diagnostics["decoded_frames"] = self.decoded_frames
+        except protocol.RecordingDecodeError as error:
+            diagnostics.update(decoded_frames=error.decoded, decode_error=error.code)
+            raise
+        finally:
+            log("Pro recording diagnostics: " + json.dumps({"phase": "recording", "counts": diagnostics}))
 
     def result(self):
         result = self.buffer.result(self.record_id, self.channel)
@@ -1632,6 +1647,9 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
                 "start_sent": int(collector.start_sent), "start_accepted": int(collector.start_accepted),
                 "start_refused": int(collector.start_refused), "stop_sent": int(collector.stop_sent),
                 "media_packets": collector.buffer.packets, "complete": int(collector.buffer.complete),
+                "session_error": int(collector.error is not None),
+                "first_pts_ms": collector.buffer.first_pts if 0 <= (collector.buffer.first_pts or 0) <= 120000 else 0,
+                "pts_absolute": int((collector.buffer.first_pts or 0) > 120000),
                 "ack_error": collector.ack_error, "frames_consumed": collector.media_packets_seen,
                 "distinct_frames": len(collector.buffer.frame_timestamps),
                 "expected_frames": collector.buffer.expected_frames or 0,

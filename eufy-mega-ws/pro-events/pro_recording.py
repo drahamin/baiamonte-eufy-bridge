@@ -45,6 +45,7 @@ class RecordingBuffer:
         self.fps = None
         self.width = self.height = 0
         self.packets = 0
+        self.packet_sizes = []
         self.channel = None
         self.first_pts = self.last_pts = None
         self.frame_timestamps = set()
@@ -107,6 +108,7 @@ class RecordingBuffer:
         self.last_pts = pts
         self.frame_timestamps.add(pts)
         self.channel, self.codec, self.width, self.height = frame[12], codec, width, height
+        self.packet_sizes.append(size)
         self.video.extend(body[22:])
         self.packets += 1
 
@@ -138,25 +140,63 @@ class RecordingBuffer:
                 "fps": self.fps or max(1, min(60, round((len(self.frame_timestamps) - 1) / duration)))}}
 
 
-def validate_recording(video, codec, packets, expected_frames=None):
-    """Decode the whole bounded elementary stream; a late keyframe is not a full clip."""
+class RecordingDecodeError(ValueError):
+    def __init__(self, code, decoded):
+        super().__init__("Stored recording did not pass full decode validation")
+        self.code, self.decoded = code, decoded
+
+
+def nal_counts(video, codec):
+    import re
+    types = []
+    for match in re.finditer(b"\\x00\\x00(?:\\x00)?\\x01(.)", video, re.DOTALL):
+        byte = match.group(1)[0]
+        types.append((byte >> 1) & 63 if codec == "hevc" else byte & 31)
+    return {"nal_vps": types.count(32) if codec == "hevc" else 0,
+            "nal_sps": types.count(33 if codec == "hevc" else 7),
+            "nal_pps": types.count(34 if codec == "hevc" else 8),
+            "nal_keyframes": sum(t in ({16,17,18,19,20,21} if codec == "hevc" else {5}) for t in types)}
+
+
+def validate_recording(video, codec, packets, expected_frames=None, *, packet_sizes=None):
+    """Decode every original app frame, including delayed decoder output."""
     import io
     import time
     import av
     started = time.monotonic()
     decoded = 0
+    stage = 1
+    def count(frame):
+        nonlocal decoded
+        if (time.monotonic() - started > 12 or decoded >= 3600
+                or frame.width <= 0 or frame.height <= 0 or frame.width * frame.height > 4096 * 2160):
+            raise RecordingDecodeError(4, decoded)
+        decoded += 1
     try:
-        with av.open(io.BytesIO(video), format=codec) as container:
-            container.streams.video[0].codec_context.thread_count = 1
-            for frame in container.decode(video=0):
-                if (time.monotonic() - started > 12 or decoded >= 3600
-                        or frame.width <= 0 or frame.height <= 0
-                        or frame.width * frame.height > 4096 * 2160):
-                    raise ValueError("Stored video decoding exceeded its budget")
-                decoded += 1
-        required = max(2, packets - 2, (expected_frames or 0) - 2)
-        if decoded < required:
-            raise ValueError("Stored video is missing decodable frames")
-    except Exception as exc:
-        raise ValueError("Stored recording did not pass full decode validation") from exc
+        if packet_sizes is not None:
+            if (not packet_sizes or len(packet_sizes) > 3600 or sum(packet_sizes) != len(video)
+                    or any(type(size) is not int or size <= 0 for size in packet_sizes)):
+                raise RecordingDecodeError(5, decoded)
+            decoder = av.CodecContext.create(codec, "r")
+            decoder.thread_count = 1
+            offset = 0
+            stage = 2
+            for size in packet_sizes:
+                for frame in decoder.decode(av.Packet(bytes(video[offset:offset + size]))):
+                    count(frame)
+                offset += size
+            for frame in decoder.decode(None):
+                count(frame)
+        else:
+            with av.open(io.BytesIO(video), format=codec) as container:
+                container.streams.video[0].codec_context.thread_count = 1
+                stage = 2
+                for frame in container.decode(video=0):
+                    count(frame)
+        if decoded < max(2, packets - 2, (expected_frames or 0) - 2):
+            raise RecordingDecodeError(3, decoded)
+    except RecordingDecodeError:
+        raise
+    except Exception:
+        raise RecordingDecodeError(stage, decoded) from None
     return decoded
