@@ -13,7 +13,7 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
     // Never copy arbitrary worker stderr (which can contain station data) into
     // public errors. Preserve only a bounded enum/numeric diagnostic summary.
     const snapshotCounts = new Set([
-      "signalling_authorized", "relay_granted", "offer_received", "answer_sent", "ice_connected",
+      "signalling_authorized", "relay_granted", "relay_tcp_preferred", "offer_received", "answer_sent", "ice_connected",
       "command_open", "start_sent", "start_accepted", "start_refused", "media_packets",
       "frames_consumed", "decoded_frames", "stop_sent",
     ]);
