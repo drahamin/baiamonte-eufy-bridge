@@ -1175,6 +1175,7 @@ class RecordingCollector(EventCollector):
         self.phase = "recording"
         self.start_sent = self.start_accepted = self.start_refused = self.stop_sent = False
         self.start_segment = 0
+        self.ack_error = 0
 
     def send_initial(self):
         recording_command = recording_protocol().recording_command
@@ -1188,7 +1189,9 @@ class RecordingCollector(EventCollector):
             return
         if struct.unpack_from("<H", frame, 4)[0] != 1350:
             return
-        if struct.unpack_from("<i", frame, 16)[0] != 0:
+        result = struct.unpack_from("<i", frame, 16)[0]
+        if result != 0:
+            self.ack_error = min(abs(result), 1_000_000)
             self.start_refused = True
             self.error = RuntimeError("HomeBase Pro refused stored recording playback")
             self.done.set()
@@ -1365,7 +1368,8 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
                 continue
             if isinstance(collector, (SnapshotCollector, RecordingCollector)):
                 collector.add_ack(frame, link)
-                if link == 5 and struct.unpack_from("<H", frame, 4)[0] == 1300:
+                media_links = {2, 4, 5} if isinstance(collector, RecordingCollector) else {5}
+                if link in media_links and struct.unpack_from("<H", frame, 4)[0] == 1300:
                     collector.media_packets_seen += 1
                 if not collector.done.is_set():
                     await collector.add_media(frame, link)
@@ -1561,7 +1565,12 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
             log("Pro recording diagnostics: " + json.dumps({"phase": "recording", "counts": {
                 "start_sent": int(collector.start_sent), "start_accepted": int(collector.start_accepted),
                 "start_refused": int(collector.start_refused), "stop_sent": int(collector.stop_sent),
-                "media_packets": collector.buffer.packets, "complete": int(collector.buffer.complete)}}))
+                "media_packets": collector.buffer.packets, "complete": int(collector.buffer.complete),
+                "ack_error": collector.ack_error, "frames_consumed": collector.media_packets_seen,
+                "command_open": int(command_open), "ice_connected": int(peer.connectionState == "connected"),
+                **({"media_link": profile[0], "media_version": profile[1], "media_sign": profile[3],
+                    "media_codec": profile[4], "media_width": profile[5], "media_height": profile[6]}
+                   if (profile := next(iter(collector.buffer.profiles), None)) is not None else {})}}))
         # Fixed local state only: no station IDs, URLs, tokens or SDP in diagnostics.
         phase = collector.phase if collector.phase in {"roster", "initial", "filters", "combined_ai", "event_people", "thumbnails", "snapshot", "images", "recording"} else "unknown"
         peer_state = peer.connectionState if peer.connectionState in {"new", "connecting", "connected", "disconnected", "failed", "closed"} else "unknown"

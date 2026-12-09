@@ -1,3 +1,8 @@
+## 1.6.103 — bounded recording diagnostics
+
+- Preserve numeric refusal, connection and media-format diagnostics for explicit Pro saved-clip tests. Private worker output and recording identifiers remain excluded.
+- Count stored media on its download/playback links separately from accepted video packets.
+
 ## 1.6.102 — native playback session routing
 
 - Match the current iOS app’s distinct start playback flag and stop envelope on an owned recording connection.
