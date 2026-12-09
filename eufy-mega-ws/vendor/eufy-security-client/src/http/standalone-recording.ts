@@ -30,6 +30,21 @@ export function standaloneRecordingRoute(model: string, serial: string, devices:
   return model === "T8171" && devices.length === 1 && devices[0] === serial;
 }
 
+export function standaloneRecordingFailure(error: unknown): string {
+  if (!(error instanceof Error)) return "unknown";
+  if (error.name === "PpcsLookupTimeoutError" || error.message === "PPCS camera lookup timed out") return "peer_lookup";
+  if (error.message.startsWith("Key negotiation unavailable:") || error.message.includes("level-two control key")) {
+    return "control_key";
+  }
+  if (error.message === "Standalone recording peer is not ready") return "peer_inventory";
+  if (error.message === "Standalone recording connection key is unavailable") return "connection_key";
+  if (error.message.startsWith("Camera recording history")) return "index_reply";
+  if (error.message.includes("Camera recording") && /time.?out|timed out/i.test(error.message)) return "index_timeout";
+  if (error instanceof SyntaxError) return "invalid_date_or_reply";
+  if ((error as NodeJS.ErrnoException).code === "MODULE_NOT_FOUND") return "reader_module";
+  return "other";
+}
+
 export async function withStandaloneRecording<T>(
   peer: RecordingPeer,
   read: (session: RecordingSession, signal: AbortSignal) => Promise<T>,
