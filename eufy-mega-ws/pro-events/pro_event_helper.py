@@ -1209,7 +1209,7 @@ class LiveCollector(SnapshotCollector):
 
 
 async def wait_for_live_view(collector, has_offer, has_relay):
-    startup = asyncio.create_task(wait_for_snapshot_offer(collector, has_offer, has_relay))
+    startup = asyncio.create_task(wait_for_c31_connection(collector, has_offer, has_relay))
     first_frame = asyncio.create_task(collector.first_frame.wait())
     try:
         completed, _ = await asyncio.wait({startup, first_frame}, timeout=27, return_when=asyncio.FIRST_COMPLETED)
@@ -1241,25 +1241,26 @@ class RecordingConnectionUnavailable(RuntimeError):
     """An owned recording call ended before any playback command was sent."""
 
 
-class SnapshotOfferUnavailable(RuntimeError):
-    """A relay was granted but no offer reached the worker before dispatch."""
+class C31ConnectionUnavailable(RuntimeError):
+    """The relay was granted, but the RTC command could not be dispatched."""
 
 
-async def wait_for_snapshot_offer(collector, has_offer, has_relay) -> None:
+async def wait_for_c31_connection(collector, has_offer, has_relay) -> None:
     try:
         await asyncio.wait_for(collector.done.wait(), timeout=14)
     except asyncio.TimeoutError:
-        if has_relay() and not has_offer() and not collector.start_sent:
-            raise SnapshotOfferUnavailable("HomeBase Pro did not offer an RTC session") from None
+        if has_relay() and not collector.start_sent:
+            reason = "command channel did not open" if has_offer() else "session offer did not arrive"
+            raise C31ConnectionUnavailable(f"HomeBase Pro RTC {reason}") from None
         await collector.done.wait()
 
 
 async def run_c31_snapshot(config, signalling_mode):
     try:
         return await run(config, signalling_mode=signalling_mode)
-    except SnapshotOfferUnavailable:
+    except C31ConnectionUnavailable:
         # The prior worker has released its own signed call in run()'s finally.
-        # A received offer or any dispatched live command prohibits retry.
+        # Dispatch of a live command prohibits retry, even without a reply.
         await asyncio.sleep(1)
         return await run(config, signalling_mode="scall" if signalling_mode == "call" else "call")
 
@@ -1729,7 +1730,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 elif isinstance(collector, LiveCollector):
                     await wait_for_live_view(collector, lambda: offer_received, lambda: relay_granted)
                 elif config.get("c31OfferRecovery") is True and isinstance(collector, SnapshotCollector):
-                    await wait_for_snapshot_offer(collector, lambda: offer_received, lambda: relay_granted)
+                    await wait_for_c31_connection(collector, lambda: offer_received, lambda: relay_granted)
                 else:
                     await collector.done.wait()
             finally:

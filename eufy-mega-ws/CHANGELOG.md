@@ -1,6 +1,6 @@
 ## 1.6.113 — Wired Cam C31 live video on HomeBase Pro
 
-Accept both Pro RTC signalling envelopes. For the T817L, retry the alternate call exchange once if the first relay grant produces no offer before command dispatch. Explicit C31 live viewing uses the Pro RTC video slot and opens only after a validated decoded frame.
+Accept both Pro RTC signalling envelopes. For the T817L, retry the alternate call exchange once if the RTC command channel does not open after a relay grant. Explicit C31 live viewing uses the Pro RTC video slot and opens only after a validated decoded frame.
 
 ## 1.6.112 — HomeBase Pro snapshot diagnostics
 

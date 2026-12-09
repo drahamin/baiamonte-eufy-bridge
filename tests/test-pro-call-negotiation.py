@@ -87,19 +87,19 @@ def test_pro_call_info_accepts_full_and_compact_envelopes():
     assert info({"status": 100}) == (None, None)
 
 
-def test_c31_retry_switches_exchange_only_for_missing_offer():
+def test_c31_retry_switches_exchange_only_before_dispatch():
     async def exercise():
         calls = []
         async def run(config, *, signalling_mode):
             calls.append(signalling_mode)
             if len(calls) == 1:
-                raise ns["SnapshotOfferUnavailable"]("relay granted")
+                raise ns["C31ConnectionUnavailable"]("relay granted")
             return {"snapshot": "verified"}
         async def recover_delay(seconds):
             assert seconds == 1
 
         ns = {"run": run, "asyncio": SimpleNamespace(sleep=recover_delay)}
-        names = {"run_c31_snapshot", "SnapshotOfferUnavailable"}
+        names = {"run_c31_snapshot", "C31ConnectionUnavailable"}
         nodes = [node for node in TREE.body if getattr(node, "name", None) in names]
         exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PATH), "exec"), ns)
         assert await ns["run_c31_snapshot"]({}, "call") == {"snapshot": "verified"}
@@ -113,4 +113,26 @@ def test_c31_retry_switches_exchange_only_for_missing_offer():
         with pytest.raises(RuntimeError, match="media did not arrive"):
             await ns["run_c31_snapshot"]({}, "call")
         assert calls == ["call"]
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("has_offer", [False, True])
+def test_relay_timeout_without_dispatch_can_retry_both_connection_stages(has_offer):
+    async def exercise():
+        async def expire(awaitable, *, timeout):
+            assert timeout == 14
+            awaitable.close()
+            raise asyncio.TimeoutError
+        ns = {"asyncio": SimpleNamespace(wait_for=expire, TimeoutError=asyncio.TimeoutError)}
+        names = {"wait_for_c31_connection", "C31ConnectionUnavailable"}
+        nodes = [node for node in TREE.body if getattr(node, "name", None) in names]
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PATH), "exec"), ns)
+        done = asyncio.Event()
+        collector = SimpleNamespace(done=done, start_sent=False)
+        reason = "command channel" if has_offer else "session offer"
+        with pytest.raises(ns["C31ConnectionUnavailable"], match=reason):
+            await ns["wait_for_c31_connection"](collector, lambda: has_offer, lambda: True)
+        collector.start_sent = True
+        done.set()
+        await ns["wait_for_c31_connection"](collector, lambda: has_offer, lambda: True)
     asyncio.run(exercise())
