@@ -8395,7 +8395,7 @@ export class Station extends TypedEmitter<StationEvents> {
       }
       if (motion) return Promise.reject(new StationBusyError());
       return new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => motion?.(false), 27_000);
+        const timer = setTimeout(() => motion?.(false), 32_000);
         motion = (accepted) => {
           clearTimeout(timer);
           motion = undefined;

@@ -80,6 +80,7 @@ function finish(code = 0) {
   if (closing) return;
   closing = true;
   clearInterval(diagnosticTimer);
+  clearTimeout(watchdog);
   report();
   process.exitCode = code;
   try {
@@ -104,7 +105,7 @@ process.on("unhandledRejection", () => {
 });
 const diagnosticTimer = setInterval(report, 1000);
 diagnosticTimer.unref();
-const watchdog = setTimeout(() => finish(1), 52000);
+let watchdog = setTimeout(() => finish(1), 52000);
 watchdog.unref();
 function cacheScope(c, host, domain, user) {
   return createHash("sha256")
@@ -178,13 +179,19 @@ async function initialize(c) {
     phase = "ice";
     report();
     if (c.mode === "live") {
+      // The station uses the same GCM command counter for the active PM
+      // media call and its authenticated PRIV1 control channel.
+      const counter = { word: 0x01020304 };
       if (c.nativePtz === true) {
-        const { move, close } = createC31Motion(signal, c);
+        clearTimeout(watchdog);
+        watchdog = setTimeout(() => finish(1), 95000);
+        watchdog.unref();
+        const { move, close } = createC31Motion(signal, c, counter);
         nativeMotion = move;
-        const closeMedia = openC31Media(signal, c, mediaCallbacks());
+        const closeMedia = openC31Media(signal, c, counter, mediaCallbacks());
         closeNativeLive = () => { close(); closeMedia(); };
       } else {
-        closeNativeLive = openC31Media(signal, c, mediaCallbacks());
+        closeNativeLive = openC31Media(signal, c, counter, mediaCallbacks());
       }
       return;
     }
