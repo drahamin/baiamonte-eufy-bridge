@@ -8426,7 +8426,7 @@ export class Station extends TypedEmitter<StationEvents> {
     };
     this.proLive = { channel, stop, ...(nativePtz && { move }) };
     this.proOperation = "live";
-    const deadline = setTimeout(stop, 122_000);
+    const deadline = setTimeout(stop, nativePtz ? 154_000 : 122_000);
     worker.on("error", (error) => {
       rootHTTPLogger.warn("Could not run HomeBase Pro live video worker", { name: error.name });
     });

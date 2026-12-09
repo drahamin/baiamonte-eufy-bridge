@@ -50,15 +50,18 @@ it("holds the Pro slot through close and publishes video only after a valid work
   }
 });
 
-it("passes only the station's authenticated native record to the opted-in C31 worker", async () => {
+it.each([false, true])("binds the authenticated C31 worker and scopes the longer deadline to steering=%s", async (steering) => {
   const previousHelper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
   const previousNative = process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE;
+  const previousPtz = process.env.BAIAMONTE_PRO_C31_NATIVE_PTZ;
+  const timer = jest.spyOn(global, "setTimeout");
+  process.env.BAIAMONTE_PRO_C31_NATIVE_PTZ = steering ? "1" : "0";
   process.env.BAIAMONTE_PRO_EVENT_HELPER = "/helper.py";
   process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE = "1";
   const child = Object.assign(new EventEmitter(), {
     stdout: new EventEmitter(),
     stderr: new EventEmitter(),
-    stdin: Object.assign(new EventEmitter(), { end: jest.fn() }),
+    stdin: Object.assign(new EventEmitter(), { end: jest.fn(), write: jest.fn() }),
     kill: jest.fn(),
   });
   jest.mocked(spawn).mockReturnValue(child as never);
@@ -76,11 +79,16 @@ it("passes only the station's authenticated native record to the opted-in C31 wo
     start.call(station, 12);
     await Promise.resolve();
     expect(getNativeRtcRecord).toHaveBeenCalledWith("T9000TEST");
-    expect(JSON.parse(child.stdin.end.mock.calls[0][0])).toMatchObject({
-      nativeLive: true, nativeRtc, cameraModel: "T817L", cameraChannel: 12, stationSn: "T9000TEST",
+    expect(timer).toHaveBeenCalledWith(expect.any(Function), steering ? 154_000 : 122_000);
+    const config = steering ? child.stdin.write : child.stdin.end;
+    expect(JSON.parse(config.mock.calls[0][0])).toMatchObject({
+      nativeLive: true, nativePtz: steering, nativeRtc, cameraModel: "T817L", cameraChannel: 12, stationSn: "T9000TEST",
     });
   } finally {
     child.emit("close", 0);
+    timer.mockRestore();
+    if (previousPtz === undefined) delete process.env.BAIAMONTE_PRO_C31_NATIVE_PTZ;
+    else process.env.BAIAMONTE_PRO_C31_NATIVE_PTZ = previousPtz;
     if (previousHelper === undefined) delete process.env.BAIAMONTE_PRO_EVENT_HELPER;
     else process.env.BAIAMONTE_PRO_EVENT_HELPER = previousHelper;
     if (previousNative === undefined) delete process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE;

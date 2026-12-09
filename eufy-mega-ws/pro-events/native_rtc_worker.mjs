@@ -184,7 +184,7 @@ async function initialize(c) {
       const counter = { word: 0x01020304 };
       if (c.nativePtz === true) {
         clearTimeout(watchdog);
-        watchdog = setTimeout(() => finish(1), 95000);
+        watchdog = setTimeout(() => finish(1), 142000);
         watchdog.unref();
         const { move, close } = createC31Motion(signal, c, counter);
         nativeMotion = move;
