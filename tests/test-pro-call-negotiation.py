@@ -12,7 +12,7 @@ TREE = ast.parse(PATH.read_text())
 
 def namespace():
     ns = {"Any": object, "json": json, "re": re, "RTCIceServer": lambda **kw: SimpleNamespace(**kw)}
-    names = {"offer_sdp", "pro_offer_sdp", "pro_turn_servers", "pro_application_section"}
+    names = {"offer_sdp", "pro_offer_sdp", "pro_turn_servers", "pro_application_section", "pro_call_info"}
     nodes = [n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name in names]
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PATH), "exec"), ns)
     return ns
@@ -75,4 +75,64 @@ def test_acceptance_is_acknowledged_before_the_hub_offers():
         await ns["receiver_scope"]()
         assert sent == ["ack"]
         assert rtc_config.iceServers[0].username == "user"
+    asyncio.run(exercise())
+
+
+def test_pro_call_info_accepts_full_and_compact_envelopes():
+    info = namespace()["pro_call_info"]
+    assert info({"sdp": FULL}) == (FULL, None)
+    assert info({"format": "SDP", "value": {"ice": {}}}) == ({"ice": {}}, None)
+    assert info({"format": "CANDIDATE", "value": "candidate:one"}) == (None, "candidate:one")
+    assert info({"candidate": "candidate:two"}) == (None, "candidate:two")
+    assert info({"status": 100}) == (None, None)
+
+
+def test_c31_retry_switches_exchange_only_before_dispatch():
+    async def exercise():
+        calls = []
+        async def run(config, *, signalling_mode):
+            calls.append(signalling_mode)
+            if len(calls) == 1:
+                raise ns["C31ConnectionUnavailable"]("relay granted")
+            return {"snapshot": "verified"}
+        async def recover_delay(seconds):
+            assert seconds == 1
+
+        ns = {"run": run, "asyncio": SimpleNamespace(sleep=recover_delay)}
+        names = {"run_c31_snapshot", "C31ConnectionUnavailable"}
+        nodes = [node for node in TREE.body if getattr(node, "name", None) in names]
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PATH), "exec"), ns)
+        assert await ns["run_c31_snapshot"]({}, "call") == {"snapshot": "verified"}
+        assert calls == ["call", "scall"]
+
+        async def no_media(config, *, signalling_mode):
+            calls.append(signalling_mode)
+            raise RuntimeError("media did not arrive after start")
+        ns["run"] = no_media
+        calls.clear()
+        with pytest.raises(RuntimeError, match="media did not arrive"):
+            await ns["run_c31_snapshot"]({}, "call")
+        assert calls == ["call"]
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("has_offer", [False, True])
+def test_relay_timeout_without_dispatch_can_retry_both_connection_stages(has_offer):
+    async def exercise():
+        async def expire(awaitable, *, timeout):
+            assert timeout == 14
+            awaitable.close()
+            raise asyncio.TimeoutError
+        ns = {"asyncio": SimpleNamespace(wait_for=expire, TimeoutError=asyncio.TimeoutError)}
+        names = {"wait_for_c31_connection", "C31ConnectionUnavailable"}
+        nodes = [node for node in TREE.body if getattr(node, "name", None) in names]
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PATH), "exec"), ns)
+        done = asyncio.Event()
+        collector = SimpleNamespace(done=done, start_sent=False)
+        reason = "command channel" if has_offer else "session offer"
+        with pytest.raises(ns["C31ConnectionUnavailable"], match=reason):
+            await ns["wait_for_c31_connection"](collector, lambda: has_offer, lambda: True)
+        collector.start_sent = True
+        done.set()
+        await ns["wait_for_c31_connection"](collector, lambda: has_offer, lambda: True)
     asyncio.run(exercise())

@@ -3,7 +3,8 @@ import { StationBusyError } from "../error";
 import { controlWriteSupported } from "./controlSupport";
 import { DatabaseReadWatchdog } from "../p2p/databaseWatchdog";
 import { TypedEmitter } from "tiny-typed-emitter";
-import { Readable } from "stream";
+import { ChildProcessWithoutNullStreams, spawn } from "child_process";
+import { PassThrough, Readable } from "stream";
 import { runProRtcHelper } from "./proRtcHelper";
 const { format } = require("date-and-time");
 
@@ -167,6 +168,7 @@ import {
   SmartSafeCommandCode,
   SmartSafeShakeAlarmEvent,
   TFCardStatus,
+  AudioCodec,
   VideoCodec,
   WatermarkSetting1,
   WatermarkSetting2,
@@ -243,6 +245,7 @@ export class Station extends TypedEmitter<StationEvents> {
   private reconnectTimeout?: NodeJS.Timeout;
   private terminating = false;
   private proEventQueryRunning = false;
+  private proLive?: { channel: number; stop: () => void };
   private standaloneRecordingBusy = false;
   private standaloneClips = new Map<string, { record: StoredCameraClip; expires: number }>();
   private mediaOnly = false;
@@ -1140,6 +1143,7 @@ export class Station extends TypedEmitter<StationEvents> {
   public close(): void {
     this.databaseReadWatchdog?.reset();
     this.terminating = true;
+    this.proLive?.stop();
     for (const channel of this.mediaStations.keys()) this.releaseMediaStation(channel);
     if (this.reconnectTimeout) {
       clearTimeout(this.reconnectTimeout);
@@ -7929,6 +7933,13 @@ export class Station extends TypedEmitter<StationEvents> {
         },
       });
     }
+    if (this.isStationHomeBasePro()) {
+      if (this.proLive) throw new StationBusyError();
+      if (device.getModel() === "T817L") {
+        this.startProLivestream(device.getChannel());
+        return;
+      }
+    }
     if (!this.mediaOnly && this.isStationHomeBase3()) {
       this.startDedicatedLivestream(device, videoCodec);
       return;
@@ -8302,6 +8313,10 @@ export class Station extends TypedEmitter<StationEvents> {
         },
       });
     }
+    if (this.proLive?.channel === device.getChannel()) {
+      this.proLive.stop();
+      return;
+    }
     const media = this.mediaStations.get(device.getChannel());
     if (media) {
       // Closing this camera's connection also cancels an unacknowledged start.
@@ -8338,7 +8353,89 @@ export class Station extends TypedEmitter<StationEvents> {
 
   public isLiveStreaming(device: Device): boolean {
     if (device.getStationSerial() !== this.getSerial()) return false;
-    return this.mediaStations.has(device.getChannel()) || this.p2pSession.isLiveStreaming(device.getChannel());
+    return this.proLive?.channel === device.getChannel() || this.mediaStations.has(device.getChannel()) ||
+      this.p2pSession.isLiveStreaming(device.getChannel());
+  }
+
+  /** The Pro serves one camera on an explicit RTC play slot. */
+  private startProLivestream(channel: number): void {
+    const helper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
+    if (!helper) throw new NotSupportedError("HomeBase Pro RTC helper is unavailable");
+    if (this.proEventQueryRunning || this.mediaStations.size > 0 ||
+        this.rawStation.devices?.some((device) => this.p2pSession.isLiveStreaming(device.device_channel))) {
+      throw new StationBusyError();
+    }
+    const python = process.env.BAIAMONTE_PRO_EVENT_PYTHON || "python3";
+    const worker: ChildProcessWithoutNullStreams = spawn(python, [helper], { stdio: "pipe" });
+    const video = new PassThrough();
+    let metadataHeader = Buffer.alloc(0);
+    let announced = false;
+    let stopping = false;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    const stop = (): void => {
+      if (stopping) return;
+      stopping = true;
+      worker.stdout.resume();
+      worker.kill("SIGTERM");
+      killTimer = setTimeout(() => worker.kill("SIGKILL"), 3_000);
+    };
+    this.proLive = { channel, stop };
+    this.proEventQueryRunning = true;
+    const deadline = setTimeout(stop, 122_000);
+    worker.on("error", (error) => {
+      rootHTTPLogger.warn("Could not run HomeBase Pro live video worker", { name: error.name });
+    });
+    worker.stdin.on("error", stop);
+    worker.stderr.resume();
+    worker.on("close", (code) => {
+      clearTimeout(deadline);
+      if (killTimer) clearTimeout(killTimer);
+      video.end();
+      this.proLive = undefined;
+      this.proEventQueryRunning = false;
+      if (!announced && !stopping) {
+        rootHTTPLogger.warn("HomeBase Pro live worker closed without a decodable frame", { code });
+      }
+      this.onStopLivestream(channel);
+    });
+    worker.stdout.on("data", (chunk: Buffer) => {
+      if (stopping) return;
+      if (!announced) {
+        const take = Math.min(9 - metadataHeader.length, chunk.length);
+        metadataHeader = Buffer.concat([metadataHeader, chunk.subarray(0, take)]);
+        if (metadataHeader.length < 9) return;
+        const codec = metadataHeader[4];
+        const width = metadataHeader.readUInt16LE(5);
+        const height = metadataHeader.readUInt16LE(7);
+        if (metadataHeader.toString("ascii", 0, 4) !== "PRLV" || (codec !== 0 && codec !== 1) ||
+            width < 16 || height < 16 || width > 4096 || height > 4096 || width * height > 4096 * 2160) {
+          stop();
+          return;
+        }
+        chunk = chunk.subarray(take);
+        announced = true;
+        this.onStartLivestream(channel, {
+          videoCodec: codec === 0 ? VideoCodec.H264 : VideoCodec.H265,
+          videoWidth: width,
+          videoHeight: height,
+          videoFPS: 15,
+          audioCodec: AudioCodec.NONE,
+        }, video, Readable.from([]));
+      }
+      if (chunk.length && !video.write(chunk)) {
+        worker.stdout.pause();
+        video.once("drain", () => worker.stdout.resume());
+      }
+    });
+    worker.stdin.end(JSON.stringify({
+      persistentPath: process.env.BAIAMONTE_PERSISTENT_FILE || "/data/persistent.json",
+      stationSn: this.getSerial(),
+      accountId: this.rawStation.member.admin_user_id,
+      region: this.api.getCountry(),
+      mode: "live",
+      cameraChannel: channel,
+      c31OfferRecovery: true,
+    }));
   }
 
   /** S380 media must not reuse a control session that can remain bound to a sibling camera. */
@@ -15962,6 +16059,7 @@ export class Station extends TypedEmitter<StationEvents> {
       const response = (await this.runProRequest(helper, now, now, 1, {
         mode: "snapshot",
         cameraChannel: device.getChannel(),
+        ...(device.getModel() === "T817L" ? { c31OfferRecovery: true } : {}),
       })) as { data?: { snapshot?: { data?: unknown; mimeType?: unknown; capturedAt?: unknown } } };
       const picture = response?.data?.snapshot;
       if (
@@ -15993,7 +16091,7 @@ export class Station extends TypedEmitter<StationEvents> {
     startDate: Date,
     endDate: Date,
     count: number,
-    extra: { mode?: "snapshot" | "image" | "recording"; cameraChannel?: number; file?: string; recordId?: number; durationMs?: number; expectedFrames?: number } = {}
+    extra: { mode?: "snapshot" | "image" | "recording"; cameraChannel?: number; c31OfferRecovery?: true; file?: string; recordId?: number; durationMs?: number; expectedFrames?: number } = {}
   ): Promise<unknown> {
     const python = process.env.BAIAMONTE_PRO_EVENT_PYTHON || "python3";
     const persistentPath = process.env.BAIAMONTE_PERSISTENT_FILE || "/data/persistent.json";

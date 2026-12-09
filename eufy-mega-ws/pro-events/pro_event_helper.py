@@ -346,6 +346,17 @@ def parse_signal(raw: str | bytes) -> tuple[Any, Any]:
     return inner, data
 
 
+def pro_call_info(data: dict[str, Any]) -> tuple[Any, Any]:
+    """Normalize the two SDP and candidate envelopes accepted by the upstream RTC SDK."""
+    if data.get("format") == "CANDIDATE":
+        return None, data.get("value")
+    if data.get("candidate") is not None:
+        return None, data["candidate"]
+    if data.get("format") == "SDP":
+        return data.get("value") or data.get("sdp"), None
+    return data.get("sdp"), None
+
+
 def offer_sdp(ice: dict[str, str], setup: str) -> str:
     fingerprint = ":".join(
         ice["fingerprint"][index : index + 2]
@@ -1150,6 +1161,73 @@ class SnapshotCollector(EventCollector):
                              "mimeType": "image/jpeg", "capturedAt": self.captured_at}}
 
 
+class LiveCollector(SnapshotCollector):
+    """Explicit, bounded Pro video on the same play slot as a still capture."""
+
+    def __init__(self, config, oracle):
+        super().__init__({**config, "startSeconds": 0, "endSeconds": 0, "count": 1}, oracle)
+        self.first_frame = asyncio.Event()
+        self.pending = bytearray()
+        self.video_profile = None
+
+    async def add_media(self, frame, link):
+        if self.done.is_set() or not self.start_sent:
+            return
+        media = parse_live_media(frame, link)
+        if media is None:
+            return
+        codec = frame[21]
+        width, height = struct.unpack_from("<HH", frame, 26)
+        if width < 16 or height < 16:
+            return
+        profile = (codec, width, height)
+        self.media_frames += 1
+        if self.first_frame.is_set():
+            if profile != self.video_profile:
+                self.error = RuntimeError("HomeBase Pro changed the live video profile")
+                self.done.set()
+                return
+            sys.stdout.buffer.write(media)
+            sys.stdout.buffer.flush()
+            return
+        if self.video_profile != profile:
+            self.pending.clear()
+            self.video_profile = profile
+        self.pending.extend(media)
+        if len(self.pending) > 4 * 1024 * 1024 or self.media_frames > 120:
+            self.error = RuntimeError("HomeBase Pro live video startup exceeded its frame budget")
+            self.done.set()
+            return
+        codec_name = "h264" if codec == 0 else "hevc"
+        # Reuse the decodable-frame check before handing the stream to HA.
+        if await asyncio.to_thread(self._decode, media, codec_name):
+            sys.stdout.buffer.write(struct.pack("<4sBHH", b"PRLV", codec, width, height))
+            sys.stdout.buffer.write(self.pending)
+            sys.stdout.buffer.flush()
+            self.pending.clear()
+            self.first_frame.set()
+
+
+async def wait_for_live_view(collector, has_offer, has_relay):
+    startup = asyncio.create_task(wait_for_c31_connection(collector, has_offer, has_relay))
+    first_frame = asyncio.create_task(collector.first_frame.wait())
+    try:
+        completed, _ = await asyncio.wait({startup, first_frame}, timeout=27, return_when=asyncio.FIRST_COMPLETED)
+        if startup in completed:
+            await startup
+            return
+        if first_frame not in completed:
+            raise RuntimeError("HomeBase Pro live video did not deliver a decodable frame")
+        try:
+            await asyncio.wait_for(collector.done.wait(), timeout=60)
+        except asyncio.TimeoutError:
+            pass
+    finally:
+        for task in (startup, first_frame):
+            task.cancel()
+        await asyncio.gather(startup, first_frame, return_exceptions=True)
+
+
 def recording_protocol():
     import importlib.util
     from pathlib import Path
@@ -1161,6 +1239,30 @@ def recording_protocol():
 
 class RecordingConnectionUnavailable(RuntimeError):
     """An owned recording call ended before any playback command was sent."""
+
+
+class C31ConnectionUnavailable(RuntimeError):
+    """The relay was granted, but the RTC command could not be dispatched."""
+
+
+async def wait_for_c31_connection(collector, has_offer, has_relay) -> None:
+    try:
+        await asyncio.wait_for(collector.done.wait(), timeout=14)
+    except asyncio.TimeoutError:
+        if has_relay() and not collector.start_sent:
+            reason = "command channel did not open" if has_offer() else "session offer did not arrive"
+            raise C31ConnectionUnavailable(f"HomeBase Pro RTC {reason}") from None
+        await collector.done.wait()
+
+
+async def run_c31_snapshot(config, signalling_mode):
+    try:
+        return await run(config, signalling_mode=signalling_mode)
+    except C31ConnectionUnavailable:
+        # The prior worker has released its own signed call in run()'s finally.
+        # Dispatch of a live command prohibits retry, even without a reply.
+        await asyncio.sleep(1)
+        return await run(config, signalling_mode="scall" if signalling_mode == "call" else "call")
 
 
 async def wait_for_recording(collector):
@@ -1322,8 +1424,8 @@ async def sign_token(url: str, headers: dict[str, str]) -> str:
             return token
 
 
-async def run(config: dict[str, Any]) -> dict[str, Any]:
-    signalling_mode = os.environ.get("BAIAMONTE_PRO_SIGNALING_MODE", "scall")
+async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> dict[str, Any]:
+    signalling_mode = signalling_mode or os.environ.get("BAIAMONTE_PRO_SIGNALING_MODE", "scall")
     if signalling_mode not in {"scall", "call"}:
         raise ValueError("Unsupported Pro signalling mode")
     persistent_path = config.get("persistentPath")
@@ -1357,6 +1459,7 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
     oracle = Oracle()
     # Validate capture mode and codec availability before starting a worker.
     collector = (RecordingCollector(config, oracle) if config.get("mode") == "recording" else
+                 LiveCollector(config, oracle) if config.get("mode") == "live" else
                  SnapshotCollector(config, oracle) if config.get("mode") == "snapshot" else
                  ImageCollector(config, oracle) if config.get("mode") == "image" else EventCollector(config, oracle))
     try:
@@ -1560,11 +1663,14 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
                             collector.error = RuntimeError("HomeBase Pro RTC session is busy or timed out")
                             collector.done.set()
                             return
-                        if data.get("format") == "SDP" and not answered:
+                        if inner.get("dataType") != "info" and data.get("format") not in {"SDP", "CANDIDATE"}:
+                            continue
+                        offer, candidate = pro_call_info(data)
+                        if offer and not answered:
                             offer_received = True
                             log("RTC offer received")
                             answered = True
-                            remote_sdp, full_offer = pro_offer_sdp(data["value"])
+                            remote_sdp, full_offer = pro_offer_sdp(offer)
                             mid, mline_index = pro_application_section(remote_sdp)
                             remote_description.update(mid=mid, index=mline_index)
                             await peer.setRemoteDescription(RTCSessionDescription(sdp=remote_sdp, type="offer"))
@@ -1604,13 +1710,11 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
                                 await add_candidate(candidate)
                             pending_candidates.clear()
                             heartbeat = asyncio.create_task(heartbeat_loop())
-                        elif data.get("format") == "CANDIDATE":
-                            candidate = data.get("value")
-                            if isinstance(candidate, str):
-                                if not answered or peer.remoteDescription is None:
-                                    pending_candidates.append(candidate)
-                                else:
-                                    await add_candidate(candidate)
+                        elif isinstance(candidate, str) and candidate.startswith("candidate:") and len(candidate) <= 4096:
+                            if answered and peer.remoteDescription is not None:
+                                await add_candidate(candidate)
+                            elif len(pending_candidates) < 64:
+                                pending_candidates.append(candidate)
 
             receiver = asyncio.create_task(receive_signals())
             def signalling_finished(task: asyncio.Task) -> None:
@@ -1621,7 +1725,14 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
                     collector.done.set()
             receiver.add_done_callback(signalling_finished)
             try:
-                await asyncio.wait_for(wait_for_recording(collector) if isinstance(collector, RecordingCollector) else collector.done.wait(), timeout=110 if config.get("mode") == "recording" else 55)
+                if isinstance(collector, RecordingCollector):
+                    await asyncio.wait_for(wait_for_recording(collector), timeout=110)
+                elif isinstance(collector, LiveCollector):
+                    await wait_for_live_view(collector, lambda: offer_received, lambda: relay_granted)
+                elif config.get("c31OfferRecovery") is True and isinstance(collector, SnapshotCollector):
+                    await wait_for_c31_connection(collector, lambda: offer_received, lambda: relay_granted)
+                else:
+                    await collector.done.wait()
             finally:
                 receiver.cancel()
                 await asyncio.gather(receiver, return_exceptions=True)
@@ -1658,7 +1769,7 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
                     "start_refused": int(collector.start_refused),
                     "media_packets": collector.media_packets_seen,
                     "frames_consumed": collector.media_frames,
-                    "decoded_frames": int(collector.image is not None),
+                    "decoded_frames": int(collector.first_frame.is_set() if isinstance(collector, LiveCollector) else collector.image is not None),
                     "stop_sent": int(collector.stop_sent),
                 }}))
         if isinstance(collector, RecordingCollector):
@@ -1718,6 +1829,10 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
         # The peer and its owned session are already closed before decoding.
         await asyncio.to_thread(collector.validate)
         return {"data": collector.result(), "liveStreamsStarted": 0}
+    if isinstance(collector, LiveCollector):
+        if not collector.first_frame.is_set():
+            raise RuntimeError("HomeBase Pro did not deliver live video")
+        return {}
     if isinstance(collector, SnapshotCollector):
         return {"data": collector.result(), "liveStreamsStarted": int(collector.start_sent)}
     return {
@@ -1757,7 +1872,9 @@ async def run_with_native(config: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("Unsupported Pro RTC transport")
     if config.get("mode") == "recording":
         return await run_recording_with_recovery(config)
-    if config.get("mode") == "snapshot":
+    if config.get("mode") in {"snapshot", "live"}:
+        if config.get("mode") == "live" or config.get("c31OfferRecovery") is True:
+            return await run_c31_snapshot(config, os.environ.get("BAIAMONTE_PRO_SIGNALING_MODE", "scall"))
         return await run(config)
     if mode != "web" and config.get("nativeRtc"):
         import sys
@@ -1789,11 +1906,12 @@ async def main() -> None:
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGTERM, task.cancel)
     try:
-        result = await asyncio.wait_for(run_with_native(config), timeout=118 if config.get("mode") == "recording" else 50)
+        result = await asyncio.wait_for(run_with_native(config), timeout=118 if config.get("mode") in {"recording", "live"} else 50)
     finally:
         loop.remove_signal_handler(signal.SIGTERM)
-    json.dump(result, sys.stdout, separators=(",", ":"))
-    sys.stdout.write("\n")
+    if config.get("mode") != "live":
+        json.dump(result, sys.stdout, separators=(",", ":"))
+        sys.stdout.write("\n")
 
 
 def codec_selftest() -> None:
