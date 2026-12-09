@@ -15967,6 +15967,12 @@ export class Station extends TypedEmitter<StationEvents> {
     // The Professional app sends database reads on the station channel (255). Older HomeBases
     // retain their proven channel-0 wire shape.
     const channel = this.isStationHomeBasePro() ? Station.CHANNEL : 0;
+    // The standalone T8171/T817L app route uses a zero cursor even for a
+    // date-filtered read. A date-valued cursor can return no index. Keep all
+    // HomeBase and unverified camera routes on their established wire shape.
+    // Protocol corroboration: mscodemonkey/eufy-mega-security first-party-ppcs.ts.
+    const standaloneZeroCursor = ["T8171", "T817L"].includes(this.getModel()) &&
+      serialNumbers.length === 1 && serialNumbers[0] === this.getSerial();
     this.databaseReadWatchdog?.begin();
     this.p2pSession.sendCommandWithStringPayload(
       {
@@ -15987,7 +15993,7 @@ export class Station extends TypedEmitter<StationEvents> {
               flag: 0,
               res_unzip: 1,
               start_date: format(startDate, "YYYYMMDD"),
-              start_time: `${format(startDate, "YYYYMMDD")}000000`,
+              start_time: standaloneZeroCursor ? "0" : `${format(startDate, "YYYYMMDD")}000000`,
               storage_cloud:
                 storageType === FilterStorageType.NONE ||
                 (storageType !== FilterStorageType.LOCAL && storageType !== FilterStorageType.CLOUD)
