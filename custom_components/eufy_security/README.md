@@ -44,3 +44,7 @@ account index until its separate local record protocol is directly observed and 
 Automatic snapshot freshness is owned by Security for its complete current camera inventory. After event-cover recovery, the existing maintenance worker may take at most three old stills sequentially per 30-minute pass, with five-second gaps. It starts recovery after 18 hours to give the current inventory headroom before pictures become a day old. Failed attempts back off for two hours; user streams, busy Pro sessions, disconnected devices and retired registrations are skipped. Full-quality pixels and actual capture timestamps are retained.
 
 Version 9.6.66 keeps direct still capture open for its full bounded packet budget, preserves a final complete access unit at timeout, and continues past damaged pre-keyframe packets. Decoder access is synchronized, pixels remain capped, and failed captures retain the previous image and timestamp.
+
+## HomeBase Pro saved clips
+
+With bridge 1.6.107 or newer, finalized Pro AIC records can be retrieved by retained record ID without a guessed storage path. This path is video-only and bounded to 120 seconds, 3,600 declared frames and an 8 MiB encoded transfer; the complete stream must decode before an MP4 is returned. An advertised recording is available on request, subject to the Pro connection and these limits. The companion serializes requests and caches four converted clips. It never opens live video to read a saved recording.

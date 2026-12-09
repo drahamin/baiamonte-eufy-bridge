@@ -36,6 +36,7 @@ from .model import Config
 from .native_connector import connector_info
 from .evidence import (
     aic_ai_details,
+    aic_recording_bounds,
     aic_thumbnail_sources,
     cloud_ai_details,
     combined_event_person_names,
@@ -1576,16 +1577,13 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         camera = self.devices.get(device_serial)
         station = self.stations.get(camera.properties.get("stationSerialNumber")) if camera else None
         if source == "aic" and station is not None and station.model == "T9000":
-            record_id = history.get("record_id") or history.get("recordId")
-            if isinstance(record_id, int) and not isinstance(record_id, bool) and 0 < record_id <= 9007199254740991:
-                first, last = history.get("start_utc"), history.get("end_utc")
-                frames = history.get("frame_num")
-                if (type(first) is not int or type(last) is not int or not 1 <= last - first <= 120000
-                        or type(frames) is not int or not 2 <= frames <= 3600):
-                    raise ValueError("This stored event lacks bounded recording metadata")
-                # These bounds come from this authenticated retained event, not
-                # caller arguments or a guessed filesystem path.
-                path = f"pro-recording:{record_id}:{last - first}:{frames}"
+            bounds = aic_recording_bounds(history)
+            if bounds is None:
+                raise ValueError("This stored event lacks finalized, bounded recording metadata")
+            # These bounds come from this authenticated retained event, not
+            # caller arguments or a guessed filesystem path.
+            record_id, duration, frames = bounds
+            path = f"pro-recording:{record_id}:{duration}:{frames}"
         if camera is None or not path or not hasattr(camera, "download_recording"):
             raise ValueError("This event has no downloadable HomeBase recording")
         # One Pro playback/control session at a time; request identity comes only

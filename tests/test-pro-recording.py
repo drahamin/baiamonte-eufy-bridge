@@ -282,7 +282,10 @@ def coordinator_method(name, **extra):
     helper=ROOT/'custom_components/eufy_security/coordinator.py'
     tree=ast.parse(helper.read_text())
     node=next(n for n in ast.walk(tree) if isinstance(n,ast.AsyncFunctionDef) and n.name==name)
-    ns={'asyncio':asyncio,**extra}
+    evidence_spec = importlib.util.spec_from_file_location("recording_evidence", ROOT/'custom_components/eufy_security/evidence.py')
+    evidence = importlib.util.module_from_spec(evidence_spec)
+    evidence_spec.loader.exec_module(evidence)
+    ns={'asyncio':asyncio,'aic_recording_bounds':evidence.aic_recording_bounds,**extra}
     exec(compile(ast.Module(body=[node],type_ignores=[]),str(helper),'exec'),ns)
     return ns[name]
 
@@ -298,7 +301,7 @@ def test_concurrent_recording_readers_share_one_bound_transfer():
             return {'video':b'video','audio':b'','metadata':{}}
         async def remux(*args):await asyncio.sleep(0);return b'mp4'
         camera=SimpleNamespace(properties={'stationSerialNumber':'owned-station'},download_recording=download)
-        history={'record_id':42,'start_utc':1000,'end_utc':27391,'frame_num':397}
+        history={'write_status':1,'record_id':42,'start_utc':1000,'end_utc':27391,'frame_num':397}
         fake=SimpleNamespace(_evidence_video_cache={},_evidence=lambda _:('aic',{'device_sn':'owned-camera','history':history}),
             devices={'owned-camera':camera},stations={'owned-station':SimpleNamespace(model='T9000')},
             _pro_evidence_lock=asyncio.Lock(),_remux_recording=remux)
@@ -314,7 +317,7 @@ def test_missing_or_forged_retained_frame_bounds_never_reach_the_camera(frames):
     from types import SimpleNamespace
     downloads=[]
     async def download(*args):downloads.append(args)
-    history={'record_id':42,'start_utc':1000,'end_utc':27391,'frame_num':frames}
+    history={'write_status':1,'record_id':42,'start_utc':1000,'end_utc':27391,'frame_num':frames}
     camera=SimpleNamespace(properties={'stationSerialNumber':'owned-station'},download_recording=download)
     fake=SimpleNamespace(_evidence_video_cache={},_evidence=lambda _:('aic',{'device_sn':'owned-camera','history':history}),
         devices={'owned-camera':camera},stations={'owned-station':SimpleNamespace(model='T9000')})
@@ -387,3 +390,11 @@ def test_app_frame_progress_accepts_doorbell_video_shorter_than_event_window():
     for index in range(246):
         insufficient.add(packet(pts=1000 + index * 67), 4)
     assert not insufficient.metadata_complete()
+
+
+@pytest.mark.parametrize('changes,available', [({},True),({'write_status':0},False),({'write_status':True},False),({'record_id':True},False),({'frame_num':None},False),({'frame_num':3601},False),({'end_utc':999999},False)])
+def test_only_finalized_bounded_recordings_advertise_video_without_a_guessed_path(changes, available):
+    spec = importlib.util.spec_from_file_location('bounded_evidence', ROOT/'custom_components/eufy_security/evidence.py')
+    evidence = importlib.util.module_from_spec(spec);spec.loader.exec_module(evidence)
+    history = {'write_status':1,'record_id':42,'start_utc':1000,'end_utc':27391,'frame_num':397,**changes}
+    assert evidence.normalize_aic_event({'history':history})['has_video'] is available
