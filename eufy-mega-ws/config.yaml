@@ -2,7 +2,7 @@ name: Baiamonte eufy Bridge
 description: >-
   Baiamonte-branded Schema-21 bridge and dashboard for eufy devices, using Mega
   authentication and discovery with safe compatibility coverage and native P2P control.
-version: "1.6.109"
+version: "1.6.110"
 slug: baiamonte_eufy_bridge
 url: https://github.com/drahamin/baiamonte-eufy-bridge
 init: false
@@ -32,6 +32,7 @@ options:
   pro_session_compatibility: false
   pro_signalling_mode: scall
   pro_rtc_transport: web
+  standalone_recording_camera: ""
   ipv4first: false
   event_duration: 10
   snapshot_cache: true
@@ -49,6 +50,7 @@ schema:
   pro_session_compatibility: bool
   pro_signalling_mode: list(scall|call)
   pro_rtc_transport: list(web|auto|native)
+  standalone_recording_camera: str?
   ipv4first: bool
   event_duration: int(1,3600)
   snapshot_cache: bool

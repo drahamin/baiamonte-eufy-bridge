@@ -4961,6 +4961,17 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
     return this.energySavingDevice;
   }
 
+  /** Borrow the current authenticated DSK for an owned recording session. */
+  public async standaloneRecordingDsk(): Promise<string> {
+    if (!this.dskKey || !this.dskExpiration || this.dskExpiration.getTime() <= Date.now()) {
+      await this.getDSKKeys();
+    }
+    if (!this.dskKey || !this.dskExpiration || this.dskExpiration.getTime() <= Date.now()) {
+      throw new Error("Standalone recording connection key is unavailable");
+    }
+    return this.dskKey;
+  }
+
   private async getDSKKeys(): Promise<void> {
     if (this.api.isConnected()) {
       try {
