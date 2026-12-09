@@ -1369,7 +1369,8 @@ async def run(config: dict[str, Any]) -> dict[str, Any]:
             if isinstance(collector, (SnapshotCollector, RecordingCollector)):
                 collector.add_ack(frame, link)
                 media_links = {2, 4, 5} if isinstance(collector, RecordingCollector) else {5}
-                if link in media_links and struct.unpack_from("<H", frame, 4)[0] == 1300:
+                media_commands = {1300, 1302} if isinstance(collector, RecordingCollector) else {1300}
+                if link in media_links and struct.unpack_from("<H", frame, 4)[0] in media_commands:
                     collector.media_packets_seen += 1
                 if not collector.done.is_set():
                     await collector.add_media(frame, link)

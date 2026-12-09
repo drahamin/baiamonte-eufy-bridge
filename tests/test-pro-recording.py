@@ -13,7 +13,7 @@ def packet(*, pts=1000, channel=7, codec=0, version=1, sealed=0, width=1920, hei
     struct.pack_into("<I", body, 0, len(data))
     body[5] = codec
     struct.pack_into("<HHQ", body, 10, width, height, pts)
-    if command != 1300:body = bytearray();data = b""
+    if command not in {1300,1302}:body = bytearray();data = b""
     head = bytearray(16);head[:4] = b"XZYH"
     struct.pack_into("<HI", head, 4, command, len(body)+len(data))
     head[10],head[12],head[13],head[14] = version,channel,sealed,stream
@@ -63,8 +63,9 @@ def test_byte_budget_is_enforced_before_extending():
     with pytest.raises(ValueError):b.add(packet(),4)
     assert len(b.video)==mod.MAX_RECORDING_BYTES
 
-def test_thumbnails_and_live_link_cannot_become_a_recording():
-    b=mod.RecordingBuffer();b.add(packet(),7);b.add(packet(command=1302),4)
+def test_live_link_cannot_become_a_recording():
+    b=mod.RecordingBuffer()
+    for link in [2,5,7]:b.add(packet(),link)
     assert not b.video
 
 
@@ -157,3 +158,18 @@ def test_preserve_declared_frame_rate_and_round_clock_jitter_fallback():
         b.add(packet(command=1303),4)
         # 1/0.067 is 14.925: truncating that to 14 stretches the saved clip.
         assert b.result(42,7)['recording']['fps']==15
+
+
+def test_initial_1302_video_frame_is_not_lost_as_a_thumbnail():
+    b=mod.RecordingBuffer()
+    b.add(packet(command=1302,pts=1000),4)
+    b.add(packet(pts=1100),4)
+    b.add(packet(command=1303),4)
+    assert b.result(42,7)['recording']['packets']==2
+
+
+def test_image_bytes_without_a_media_header_are_never_video():
+    body=b'\xff\xd8\xffjpg'
+    header=bytearray(16);header[:4]=b'XZYH'
+    struct.pack_into('<HI',header,4,1302,len(body))
+    with pytest.raises(ValueError):mod.RecordingBuffer().add(bytes(header)+body,4)

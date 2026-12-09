@@ -6,7 +6,7 @@ The 6.1.51 iOS application (build 261202205916) contains a record-ID playback pa
 - Start payload: `{"cmd":0,"play_speed":1,"play_type":1,"record_id":<retained event record ID>}`.
 - Stop payload: the same binding with `cmd:3`.
 - Native start iValue 100 allocates a playback flag (10–250) into XZYH channel and stream fields; on each fresh owned helper connection the initial flag is 10. Stop iValue 103 uses the normal camera-channel envelope and does not allocate another playback flag. AIC evidence playback has a separate app mode (4) and relation-list fields; that mode is not inferred or enabled here.
-- The native BC_P2PClient playback/download receivers distinguish video (1300), audio (1301), image (1302) and a playback-finished frame (1303, playback flag in header byte 14); the distinct file-download flow uses 1304. Unknown or encrypted layouts are refused until separately verified.
+- The native BC_P2PClient playback/download receivers distinguish playback video (1300 and 1302) and audio (1301) and a playback-finished frame (1303, playback flag in header byte 14); the distinct file-download flow uses 1304. Unknown or encrypted layouts are refused until separately verified.
 
 The implementation uses the existing owned RTC/SCTP media path and the bridge's single Pro admission lane. It never starts a live camera view. Identifiers come from the authenticated event's retained record and camera association. It accepts no filesystem guess, external URL or arbitrary JSON command.
 

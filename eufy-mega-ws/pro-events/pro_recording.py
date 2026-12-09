@@ -45,7 +45,7 @@ class RecordingBuffer:
         self.profiles = set()
 
     def add(self, frame, link):
-        if link not in {2, 4, 5} or len(frame) < 16 or frame[:4] != b"XZYH":
+        if link != 4 or len(frame) < 16 or frame[:4] != b"XZYH":
             return
         command, length = struct.unpack_from("<HI", frame, 4)
         if length != len(frame) - 16 or length > 4 * 1024 * 1024 + 128:
@@ -56,7 +56,9 @@ class RecordingBuffer:
             if link == 4 and self.channel is not None and frame[14] == 10:
                 self.complete = True
             return
-        if command != 1300:
+        # The app's playback receiver sends both 1300 and 1302 through its
+        # video parser. 1302 may carry the initial/key video frame on this link.
+        if command not in {1300, 1302}:
             return
         if len(frame) < 38:
             raise ValueError("Short Pro recording media header")
