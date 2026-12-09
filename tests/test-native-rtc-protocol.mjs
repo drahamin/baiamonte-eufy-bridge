@@ -35,3 +35,26 @@ test("native IPC output still rejects a full or closed pipe",()=>{
   assert.equal(writeWorkerMessage({destroyed:true,write(){writes++;}},{data:"x"}),false);
   assert.equal(writes,0);
 });
+
+import { c31MediaCommands } from "../eufy-mega-ws/pro-events/native_rtc_protocol.mjs";
+
+test("native C31 PM uses the exact app profile on the requested camera channel", () => {
+  const cfg = { ...c, cameraModel: "T817L", cameraChannel: 8, accountId: "scoped-account" };
+  const commands = c31MediaCommands(cfg, () => 12345);
+  const start = commands.start();
+  assert.equal(start.cmd, 1350);
+  assert.equal(start.channel, 8);
+  assert.equal(start.flag, 0);
+  const body = JSON.parse(start.body);
+  assert.equal(body.cmd, 1003);
+  assert.equal(body.payload.ClientOS, "ANDROID");
+  assert.deepEqual(body.payload.chn_list, [{ cameraType: 0, chn: 8, index: 0, sensor: 0 }]);
+  assert.equal(body.payload.audio_chn, 8);
+  assert.deepEqual(JSON.parse(commands.stop().body), {
+    account_id: "scoped-account", cmd: 1004, mChannel: 8, mValue3: 0,
+    payload: { channel: 8, transaction: "12345" },
+  });
+  for (const mismatch of [{ cameraModel: "T8170" }, { stationSn: "T8030OTHER" }, { cameraChannel: 255 }]) {
+    assert.throws(() => c31MediaCommands({ ...cfg, ...mismatch }));
+  }
+});

@@ -47,6 +47,9 @@ configuration:
   standalone_recording_camera:
     name: Standalone E30 recording trial
     description: Enter the serial of one standalone E30 to try its saved recordings. Leave blank to disable.
+  pro_c31_native_live:
+    name: Vidéo en direct native du C31 sur HomeBase Pro
+    description: Utilise RTC natif pour les flux T817L ouverts manuellement sur une HomeBase Pro.
   pro_rtc_transport:
     name: Pro RTC transport
     description: Web keeps the established path. Auto tries native read-only control with a bounded web fallback. Native is for connection testing; explicit live stills continue through Web.

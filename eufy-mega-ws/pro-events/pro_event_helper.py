@@ -1859,7 +1859,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
     }
 
 
-def load_native_runner():
+def load_native_runner(*, live=False):
     # HA's isolated/safe-path Python may omit the script directory from sys.path.
     # Resolve only this shipped sibling, never a working-directory module.
     import importlib.util
@@ -1870,7 +1870,7 @@ def load_native_runner():
         raise ImportError("Native RTC adapter is unavailable")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.run_native
+    return module.run_native_live if live else module.run_native
 
 
 async def run_with_native(config: dict[str, Any]) -> dict[str, Any]:
@@ -1879,6 +1879,11 @@ async def run_with_native(config: dict[str, Any]) -> dict[str, Any]:
     mode = os.environ.get("BAIAMONTE_PRO_RTC_TRANSPORT", "web")
     if mode not in {"web", "auto", "native"}:
         raise ValueError("Unsupported Pro RTC transport")
+    if config.get("mode") == "live" and config.get("nativeLive") is True:
+        if not config.get("nativeRtc"):
+            raise RuntimeError("Native RTC live route unavailable")
+        import sys
+        return await load_native_runner(live=True)(config, sys.modules[__name__])
     if config.get("mode") == "recording":
         return await run_recording_with_recovery(config)
     if config.get("mode") in {"snapshot", "live"}:

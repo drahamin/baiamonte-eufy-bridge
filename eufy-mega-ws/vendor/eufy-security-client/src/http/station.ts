@@ -8368,7 +8368,9 @@ export class Station extends TypedEmitter<StationEvents> {
     const python = process.env.BAIAMONTE_PRO_EVENT_PYTHON || "python3";
     const worker: ChildProcessWithoutNullStreams = spawn(python, [helper], { stdio: "pipe" });
     const video = new PassThrough();
+    const nativeLive = process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE === "1";
     let metadataHeader = Buffer.alloc(0);
+    let diagnostics = "";
     let announced = false;
     let stopping = false;
     let killTimer: ReturnType<typeof setTimeout> | undefined;
@@ -8386,7 +8388,9 @@ export class Station extends TypedEmitter<StationEvents> {
       rootHTTPLogger.warn("Could not run HomeBase Pro live video worker", { name: error.name });
     });
     worker.stdin.on("error", stop);
-    worker.stderr.resume();
+    worker.stderr.on("data", (chunk: Buffer) => {
+      diagnostics = (diagnostics + chunk.toString("utf8")).slice(-8192);
+    });
     worker.on("close", (code) => {
       clearTimeout(deadline);
       if (killTimer) clearTimeout(killTimer);
@@ -8394,7 +8398,16 @@ export class Station extends TypedEmitter<StationEvents> {
       this.proLive = undefined;
       this.proEventQueryRunning = false;
       if (!announced && !stopping) {
-        rootHTTPLogger.warn("HomeBase Pro live worker closed without a decodable frame", { code });
+        const marker = "Native RTC diagnostics: ";
+        const line = diagnostics.split("\n").findLast((entry) => entry.includes(marker));
+        const match = line?.slice(line.indexOf(marker) + marker.length).match(
+          /^\{"phase":"(inputs|login|ice|connected|unknown)","counts":\{(?:[a-z_0-9",:]+)?\}\}$/,
+        );
+        rootHTTPLogger.warn("HomeBase Pro live worker closed without a decodable frame", {
+          code,
+          transport: nativeLive ? "native" : "web",
+          ...(match && { diagnostics: match[0] }),
+        });
       }
       this.onStopLivestream(channel);
     });
@@ -8427,7 +8440,7 @@ export class Station extends TypedEmitter<StationEvents> {
         video.once("drain", () => worker.stdout.resume());
       }
     });
-    worker.stdin.end(JSON.stringify({
+    const request = {
       persistentPath: process.env.BAIAMONTE_PERSISTENT_FILE || "/data/persistent.json",
       stationSn: this.getSerial(),
       accountId: this.rawStation.member.admin_user_id,
@@ -8435,7 +8448,17 @@ export class Station extends TypedEmitter<StationEvents> {
       mode: "live",
       cameraChannel: channel,
       c31OfferRecovery: true,
-    }));
+    };
+    if (!nativeLive) {
+      worker.stdin.end(JSON.stringify(request));
+      return;
+    }
+    void this.api.getNativeRtcRecord(this.getSerial()).then((nativeRtc) => {
+      if (!stopping) worker.stdin.end(JSON.stringify({ ...request, nativeLive, nativeRtc, cameraModel: "T817L" }));
+    }).catch(() => {
+      rootHTTPLogger.warn("Could not resolve the HomeBase Pro native live route");
+      stop();
+    });
   }
 
   /** S380 media must not reuse a control session that can remain bound to a sibling camera. */

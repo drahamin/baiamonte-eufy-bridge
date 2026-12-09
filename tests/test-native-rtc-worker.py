@@ -89,3 +89,26 @@ def test_native_success_is_tagged_and_never_opens_web(monkeypatch):
     monkeypatch.setenv("BAIAMONTE_PRO_RTC_TRANSPORT","auto")
     result=asyncio.run(scope["run_with_native"]({"nativeRtc":{"route":1}}))
     assert result=={"data":{"record_list":[]},"transport":"native","transportMode":"auto","webFallbackUsed":False}
+
+
+def test_native_live_opens_binary_pipe_only_after_a_decodable_frame(monkeypatch):
+    import io
+    import struct
+    from types import SimpleNamespace
+
+    import av
+
+    output = io.BytesIO()
+    monkeypatch.setattr(adapter, "sys", SimpleNamespace(stdout=SimpleNamespace(buffer=output)))
+    publisher = adapter.NativeVideoOutput()
+    assert not publisher.started and not output.getvalue()
+    parser = av.CodecContext.create("hevc", "r")
+    raw = (PATH.parent / "fixtures" / "pro-still.hevc").read_bytes()
+    packets = [*parser.parse(raw), *parser.parse(b"")]
+    for packet in packets:
+        publisher.write("h265", bytes(packet))
+    assert publisher.started
+    assert output.getvalue()[:9] == struct.pack("<4sBHH", b"PRLV", 1, 64, 48)
+    assert output.getvalue()[9:] == b"".join(map(bytes, packets))
+    with pytest.raises(ValueError, match="changed codec"):
+        publisher.write("h264", b"synthetic")

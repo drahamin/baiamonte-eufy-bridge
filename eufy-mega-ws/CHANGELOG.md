@@ -1,3 +1,7 @@
+## 1.6.115 — Optional native RTC live video for Wired Cam C31
+
+Add a default-off native PrivMedia path for explicit T817L live requests on HomeBase Pro, using the matching app profile and existing authenticated native identity. Report video after decoding a frame. Native evidence remains read-only.
+
 ## 1.6.114 — HomeBase Pro TCP relay retry for Wired Cam C31
 
 Use TCP for the one permitted C31 connection retry after a relay grant. aiortc selects just the first TURN URL, so listing a TCP URL after UDP did not exercise TCP. Other cameras and recording queries retain their configured transport.
