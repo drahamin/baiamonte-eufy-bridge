@@ -428,8 +428,8 @@ it("passes the discovered Guest Home selector along with the exact camera", asyn
   expect(call).toHaveBeenLastCalledWith(
     "app-event-us-pr.eufy.com", "/app/events/list",
     expect.objectContaining({ device_sns: [sharedGuest.device_sn], station_sns: [], house_id: "guest-home",
-      id_type: 1, shared: true, exclude_guest: false, storage: 1, transaction: expect.any(Number) }),
-    expect.any(AbortSignal), "fixture", { category: "eufy_home" },
+      id_type: 1, shared: true, exclude_guest: false, storage: 1, transaction: 0, categories: [], add_pns: [] }),
+    expect.any(AbortSignal), "fixture", { category: "eufy_security" },
   );
   await api.getGuestLocalEventHistory(sharedGuest.device_sn);
   expect(call.mock.lastCall?.[2].house_id).toBeNull();
