@@ -130,13 +130,14 @@ class RecordingBuffer:
         if frames >= self._normal_metadata_count():
             return True
         # Some finalized rows count one or two more frames than the app exports.
-        # Require nearly the full catalog duration, a continuous timestamp
-        # sequence and a complete decode before using this narrow fallback.
+        # The official clip can have variable frame spacing, including pauses
+        # longer than one nominal period. Bound the largest pause separately
+        # from total duration, and require a complete decode.
         frame_period = self.expected_duration_ms / self.expected_frames
         return (
             frames >= max(2, self.expected_frames - 2, math.ceil(self.expected_frames * 0.98))
             and abs(self.expected_duration_ms - span) <= math.ceil(frame_period)
-            and self.max_timestamp_gap_ms <= math.ceil(frame_period * 1.5)
+            and self.max_timestamp_gap_ms <= math.ceil(frame_period * 4)
         )
 
     def mark_metadata_complete(self):
