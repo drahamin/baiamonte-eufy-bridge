@@ -103,7 +103,7 @@ def test_rejected_thumbnail_does_not_abort_other_camera_updates():
             if key == "bad": raise Rejected("device_not_supported")
             return b"new", "image/jpeg"
         c = SimpleNamespace(devices=devices,stations={},hass=SimpleNamespace(loop=SimpleNamespace(time=lambda:60)),
-            search_evidence=search,evidence_thumbnail=thumbnail,_targeted_snapshot_refresh_at={},
+            search_evidence=search,evidence_thumbnail=thumbnail,_targeted_snapshot_refresh_at={},_evidence_video_cache={},
             _evidence_records={key:{"serial":key} for key in devices},_last_snapshot_event_ids={},
             _snapshot_name=lambda n:(n or "").lower(),_valid_snapshot=lambda b:b in [b"old",b"new"],
             _device_channel=lambda d:None,_schedule_snapshot_cache_write=lambda:persisted.append(True),
@@ -155,7 +155,8 @@ def test_saved_images_never_reuse_a_different_cameras_serial_or_hub_channel():
     async def exercise():
         ns = dict(asyncio=asyncio, datetime=datetime, timezone=timezone,
                   product_snapshot_bytes=lambda device: device.properties.get("picture", {}).get("data"),
-                  snapshot_source_has_capture_time=lambda _: True)
+                  snapshot_source_has_capture_time=lambda _: True,
+                  snapshot_dimensions=lambda image: (1920, 1080) if image == b"native" else (288, 162))
         extract("custom_components/eufy_security/snapshot.py", "evidence_identity", ns)
         refresh = extract("custom_components/eufy_security/coordinator.py", "_refresh_latest_snapshots_unlocked", ns)
         now = datetime.now(timezone.utc)
@@ -199,7 +200,7 @@ def test_saved_images_never_reuse_a_different_cameras_serial_or_hub_channel():
             },
             _snapshot_name=lambda name: (name or "").lower(),
             _device_channel=lambda camera: camera.properties["channel"],
-            _targeted_snapshot_refresh_at={}, _last_snapshot_event_ids={},
+            _targeted_snapshot_refresh_at={}, _last_snapshot_event_ids={}, _evidence_video_cache={},
             _valid_snapshot=bool, _schedule_snapshot_cache_write=lambda: None,
             async_set_updated_data=lambda _: None, data={},
         )
@@ -209,5 +210,22 @@ def test_saved_images_never_reuse_a_different_cameras_serial_or_hub_channel():
         assert "picture" not in east.properties
         assert west.properties["picture"]["data"] == b"west"
         assert patio.properties["picture"]["data"] == b"legacy"
+
+        async def saved_frame(clip):
+            assert clip == b"validated saved clip"
+            return b"native"
+
+        # A legacy name match cannot opt into clip extraction. The exact
+        # camera record may replace its same-event thumbnail with native pixels.
+        coordinator._recording_still = saved_frame
+        coordinator._evidence_video_cache["legacy"] = b"validated saved clip"
+        assert (await refresh(coordinator, source="latest", recover_missing=False))["updated"] == 0
+        coordinator._evidence_records["legacy"]["device_sn"] = "patio"
+        reads.clear()
+        result = await refresh(coordinator, source="latest", recover_missing=False)
+        assert result["updated"] == 1
+        assert reads == []
+        assert patio.properties["picture"]["data"] == b"native"
+        assert patio.image_last_updated == now
 
     asyncio.run(exercise())

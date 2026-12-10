@@ -974,7 +974,8 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             station = str(device.properties.get("stationSerialNumber") or "")
             channel = self._device_channel(device)
             event = latest_by_serial.get(device.serial_no)
-            if event is not None:
+            exact_serial = event is not None
+            if exact_serial:
                 matched_by_serial += 1
             elif len(devices_by_channel.get((station, channel), ())) == 1:
                 event = latest_by_channel.get((station, channel))
@@ -1006,6 +1007,16 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             current_time = getattr(device, "image_last_updated", None)
             if current_time is not None and current_time.tzinfo is None:
                 current_time = current_time.replace(tzinfo=timezone.utc)
+            # Only an exact-camera, already validated and cached recording may
+            # upgrade resolution here. Automatic still refresh never fetches video.
+            same_capture = event_time is not None and event_time == current_time
+            cached_clip = self._evidence_video_cache.get(event_id) if exact_serial and same_capture else None
+            prior_pixels = 0
+            if cached_clip:
+                prior_width, prior_height = snapshot_dimensions(product_snapshot_bytes(device))
+                prior_pixels = prior_width * prior_height
+                if not 0 < prior_pixels < 921_600:
+                    cached_clip = None
             if (
                 event_time is not None
                 and current_time is not None
@@ -1013,6 +1024,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                     getattr(device, "snapshot_source", None)
                 )
                 and event_time <= current_time
+                and not cached_clip
                 and self._valid_snapshot(product_snapshot_bytes(device))
             ):
                 self._last_snapshot_event_ids[device.serial_no] = event_id
@@ -1020,11 +1032,12 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                 continue
             if (
                 self._last_snapshot_event_ids.get(device.serial_no) == event_id
+                and not cached_clip
                 and self._valid_snapshot(product_snapshot_bytes(device))
             ):
                 unchanged += 1
                 continue
-            pending_thumbnails.append((device, event, event_id, event_time))
+            pending_thumbnails.append((device, event, event_id, event_time, cached_clip, prior_pixels))
 
         # Download independent event thumbnails concurrently. A broken signed
         # URL for one camera must not make every later camera wait fifteen
@@ -1032,7 +1045,17 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         thumbnail_semaphore = asyncio.Semaphore(4)
 
         async def download_thumbnail(item):
-            device, event, event_id, event_time = item
+            device, event, event_id, event_time, cached_clip, prior_pixels = item
+            if cached_clip:
+                try:
+                    async with thumbnail_semaphore:
+                        frame = await self._recording_still(cached_clip)
+                    width, height = snapshot_dimensions(frame)
+                    if width * height > prior_pixels and self._valid_snapshot(frame):
+                        return device, event, event_id, event_time, frame, "image/jpeg"
+                except (ValueError, OSError, RuntimeError, asyncio.TimeoutError):
+                    pass
+                return None
             try:
                 async with thumbnail_semaphore, asyncio.timeout(8):
                     content, content_type = await self.evidence_thumbnail(event_id)
@@ -1045,9 +1068,12 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         thumbnail_results = await asyncio.gather(
             *(download_thumbnail(item) for item in pending_thumbnails)
         )
-        thumbnail_failures = sum(result is None for result in thumbnail_results)
-        for thumbnail in thumbnail_results:
+        for item, thumbnail in zip(pending_thumbnails, thumbnail_results, strict=True):
             if thumbnail is None:
+                if item[4]:
+                    unchanged += 1
+                else:
+                    thumbnail_failures += 1
                 continue
             device, event, event_id, event_time, content, content_type = thumbnail
             device.properties["picture"] = {
