@@ -191,7 +191,9 @@ export interface RtcPmLiveOptions {
   counter?: RtcCommandCounter;
   logger?: Logger;
   startResult?: (result: number) => void;
-  diagnostic?: (kind: "pm_start_reply" | "pm_start_other_reply" | "pm_start_accepted" | "pm_start_rejected" | "pm_video_rtp" |
+  waitForKeyframeAfterZeroStart?: boolean;
+  diagnostic?: (kind: "pm_start_reply" | "pm_start_other_reply" | "pm_start_accepted" | "pm_start_rejected" |
+    "pm_start_zero_video_grace" | "pm_video_rtp" |
     "pm_video_channel_rejected" | "pm_video_auth_rejected") => void;
 }
 
@@ -222,6 +224,7 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   private closed = false;
   private firstUnit = false;
   private firstKey = false;
+  private endZeroStartWait?: (arrived: boolean) => void;
   private waitKey = false;
   private startedAt = 0;
   private startCommand?: RtcLiveCommand;
@@ -233,6 +236,7 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   };
   private readonly onClose = () => {
     this.closed = true;
+    this.endZeroStartWait?.(false);
     this.logVideo();
     this.anke.close();
     this.fail(new Error("rtc pm live: session closed"));
@@ -267,6 +271,7 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   stop(): void {
     if (!this.running) return;
     this.running = false;
+    this.endZeroStartWait?.(false);
     this.agent.off("connected", this.onConnected);
     this.logVideo();
     void this.command(this.opts.stop());
@@ -304,20 +309,39 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     if (c.send) return c.send();
     this.anke.send(commandFrame(c.cmd, c.body, c.channel, this.seal, c.flag));
     for (let i = 0; i < 10 && !this.closed; i++) {
-      const r = this.anke.result(c.cmd, c === this.startCommand && (this.opts.diagnostic || this.opts.startResult)
+      let zeroStartReply = false;
+      const r = this.anke.result(c.cmd, c === this.startCommand
         ? (matching, result) => {
           this.opts.diagnostic?.(matching ? "pm_start_reply" : "pm_start_other_reply");
           if (matching) {
+            zeroStartReply = result === 0;
             this.opts.diagnostic?.(result > 0 ? "pm_start_accepted" : "pm_start_rejected");
             this.opts.startResult?.(result);
           }
         }
         : undefined);
       if (r > 0 || this.firstUnit) return true;
+      if (zeroStartReply && this.opts.waitForKeyframeAfterZeroStart && this.running) {
+        this.opts.diagnostic?.("pm_start_zero_video_grace");
+        return this.waitForStartKeyframe();
+      }
       if (r !== -1) return false;
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
     return false;
+  }
+
+  private waitForStartKeyframe(): Promise<boolean> {
+    // A zero reply can precede real video on the steering-enabled C31 path.
+    // Leave this same call open briefly; the reply alone cannot start video.
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => this.endZeroStartWait?.(false), 5_000);
+      this.endZeroStartWait = (arrived) => {
+        clearTimeout(timer);
+        this.endZeroStartWait = undefined;
+        resolve(arrived);
+      };
+    });
   }
 
   private fail(err: Error): void {
@@ -431,6 +455,7 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     if (keyframe && !this.firstKey) traceLiveStart(this.logger, { phase: "first-keyframe" });
     this.firstUnit = true;
     this.firstKey ||= keyframe;
+    if (keyframe) this.endZeroStartWait?.(true);
     this.emit("video", { codec, data, keyframe, width: 0, height: 0, sourceTimestamp: timestamp });
   }
 }

@@ -20,6 +20,7 @@ export function openC31Media(signal, config, counter, { connected, count, startR
     counter,
     start: commands.start, stop: commands.stop,
     diagnostic: count, startResult,
+    waitForKeyframeAfterZeroStart: config.nativePtz === true,
   });
   const onAnswer = (id) => { if (id === call.uuid) count("call_answered"); };
   signal.on("answer", onAnswer);
