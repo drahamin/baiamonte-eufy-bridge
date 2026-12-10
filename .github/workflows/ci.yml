@@ -210,6 +210,13 @@ jobs:
         run: |
           docker run --rm --entrypoint node eufy-mega-ws:test --input-type=module -e "await import('/opt/baiamonte-pro-events/native-rtc/transport/rtc/signal-client.js'); await import('/opt/baiamonte-pro-events/native-rtc/transport/rtc/data-channel.js'); const {rawDpCodec}=await import('/opt/baiamonte-pro-events/native-rtc/transport/raw-dp.js'); if(rawDpCodec.nested(Buffer.from([8,1]))?.[0]?.value!==1n) process.exit(1)"
 
+      - name: Verify C31 control readiness in the packaged runtime
+        run: |
+          docker run --rm --entrypoint node \
+            -e C31_TEST_MODULE=/opt/baiamonte-pro-events/native_c31_live.mjs \
+            -v "$PWD/tests/test-native-c31-motion.mjs:/tmp/test-native-c31-motion.mjs:ro" \
+            eufy-mega-ws:test --test /tmp/test-native-c31-motion.mjs
+
       - name: Verify isolated Python native loader
         run: |
           docker run --rm --entrypoint /opt/baiamonte-pro-events/venv/bin/python eufy-mega-ws:test -I /opt/baiamonte-pro-events/pro_event_helper.py --native-selftest

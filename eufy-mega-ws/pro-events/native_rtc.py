@@ -49,6 +49,10 @@ class NativeOracle:
                                     "pm_result_magnitude", "pm_result_negative", "pm_player_admin_matches_station",
                                     "pm_player_admin_differs_from_station", "pm_player_admin_empty",
                                     "pm_video_channel_rejected", "pm_video_auth_rejected"})
+                    allowed.update({"ptz_control_opened", "ptz_control_answered", "ptz_control_ready",
+                                    "ptz_control_closed", "ptz_control_no_peer", "ptz_control_no_ice",
+                                    "ptz_command_sent", "ptz_command_unanswered", "ptz_command_channel_closed",
+                                    "ptz_reply_accepted", "ptz_reply_short", "ptz_reply_rejected"})
                     self.diagnostics={"phase":phase if phase in {"inputs","login","ice","connected"} else "unknown", "counts":{k:v for k,v in (m.get("counts") or {}).items() if k in allowed and type(v) is int and 0<=v<=1000000}}
                 elif m.get("event")=="ready": self.ready.set()
                 elif m.get("event")=="failure":
