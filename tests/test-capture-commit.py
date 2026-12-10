@@ -439,7 +439,8 @@ def test_failed_user_start_is_retired_instead_of_blocking_all_background_work(rt
     import logging
     async def exercise():
         status=SimpleNamespace(IDLE='idle',PREPARING='preparing')
-        ns=dict(asyncio=asyncio,StreamStatus=status,ServiceValidationError=RuntimeError,_LOGGER=logging.getLogger('test'))
+        ns=dict(asyncio=asyncio,contextlib=contextlib,StreamStatus=status,
+                ServiceValidationError=RuntimeError,_LOGGER=logging.getLogger('test'))
         start=method('custom_components/eufy_security/camera.py','_start_rtsp_livestream' if rtsp else '_start_livestream',ns)
         cleanup=method('custom_components/eufy_security/camera.py','_retire_failed_stream_start',ns)
         async def failed():
@@ -597,7 +598,7 @@ def test_late_native_frame_remains_eligible_during_relay_probe(window, relay_win
 def make_live_admission_fixture(*, model="T817L", station_model="T9000", limit=0.02):
     status = SimpleNamespace(IDLE="idle", PREPARING="preparing", STREAMING="streaming")
     ns = dict(
-        asyncio=asyncio, Callable=Callable, StreamStatus=status,
+        asyncio=asyncio, Callable=Callable, StreamStatus=status, contextlib=contextlib, _LOGGER=Mock(),
         StreamProvider=SimpleNamespace(P2P="p2p", RTSP="rtsp"),
         ServiceValidationError=ValueError, _C31_LIVE_ADMISSION_SECONDS=limit,
     )
@@ -642,6 +643,57 @@ def test_c31_busy_expiration_never_starts_or_retires_stream_after_lock_release(h
         camera._retire_failed_stream_start.assert_not_awaited()
         camera._cancel_pending_stream_stop.assert_not_called()
         assert camera.product.stream_status == "idle"
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("background_station", ["different-hub", "hub", None])
+def test_owned_c31_preview_only_bypasses_another_hubs_scheduled_capture(background_station):
+    async def exercise():
+        camera, start, _ = make_live_admission_fixture()
+        attempt = "a" * 32
+        camera._owned_preview = object()
+        camera._current_owned_preview = lambda: (("owner", attempt), None)
+        camera.coordinator._scheduled_snapshot_station = background_station
+        async def product_start(*, on_admitted, attempt_id):
+            on_admitted()
+            assert attempt_id == attempt
+            return True
+        camera.product.start_livestream = AsyncMock(side_effect=product_start)
+        async with camera.coordinator._snapshot_session_lock:
+            if background_station == "different-hub":
+                await start(camera, attempt_id=attempt)
+                camera.product.start_livestream.assert_awaited_once()
+            else:
+                with pytest.raises(ValueError, match="Camera is busy"):
+                    await start(camera, attempt_id=attempt)
+                camera.product.start_livestream.assert_not_awaited()
+            assert camera.coordinator._snapshot_session_lock.locked()
+        camera._retire_failed_stream_start.assert_not_awaited()
+    asyncio.run(exercise())
+
+
+def test_owned_c31_preview_rechecks_scheduled_station_before_dispatch():
+    async def exercise():
+        camera, start, _ = make_live_admission_fixture(limit=1)
+        attempt = "a" * 32
+        camera._owned_preview = object()
+        camera._current_owned_preview = lambda: (("owner", attempt), None)
+        camera.coordinator._scheduled_snapshot_station = "different-hub"
+        dispatch = Mock()
+
+        async def product_start(*, on_admitted, attempt_id):
+            camera.coordinator._scheduled_snapshot_station = "hub"
+            on_admitted()
+            dispatch(attempt_id)
+            return True
+
+        camera.product.start_livestream = product_start
+        async with camera.coordinator._snapshot_session_lock:
+            with pytest.raises(ValueError, match="Camera is busy"):
+                await start(camera, attempt_id=attempt)
+            assert camera.coordinator._snapshot_session_lock.locked()
+        dispatch.assert_not_called()
+        camera._retire_failed_stream_start.assert_not_awaited()
     asyncio.run(exercise())
 
 

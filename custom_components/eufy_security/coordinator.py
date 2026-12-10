@@ -104,6 +104,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         self._scheduled_snapshot_attempts: dict[str, float] = {}
         self._snapshot_maintenance_unloading = False
         self._snapshot_session_lock = asyncio.Lock()
+        self._scheduled_snapshot_station: str | None = None
         self._live_diagnostic_lock = asyncio.Lock()
         self._daily_snapshot_task: asyncio.Task | None = None
         self._daily_snapshot_unsub = None
@@ -790,12 +791,15 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                     break
                 self._scheduled_snapshot_attempts[product.serial_no] = self.hass.loop.time()
                 summary["attempted"] += 1
+                self._scheduled_snapshot_station = product.properties.get("stationSerialNumber")
                 try:
                     async with asyncio.timeout(125):
                         if await refresh(force=False):
                             summary["captured"] += 1
                 except Exception as exc:  # One camera cannot starve the remaining inventory.
                     _LOGGER.warning("Scheduled still capture deferred: %s", type(exc).__name__)
+                finally:
+                    self._scheduled_snapshot_station = None
             if summary["attempted"] < min(3, len(candidates)):
                 await asyncio.sleep(5)
         self._scheduled_snapshot_attempts = {
