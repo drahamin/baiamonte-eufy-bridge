@@ -176,6 +176,13 @@ export interface RtcDataChannelEvents {
 export class RtcDataChannel extends EventEmitter<RtcDataChannelEvents> {
   /** Writes are refused until ICE connects or a first message arrives, as the app's `file_agent_connected` gates them. */
   connected = false;
+  private heardPeer = false;
+
+  /** A valid Wrtc message confirms the station's KCP application channel, beyond ICE alone. */
+  get peerResponded(): boolean {
+    return this.heardPeer;
+  }
+
   private readonly kcps: Kcp[];
   private readonly streams = new Map<number, Buffer>([
     [CMD, Buffer.alloc(0)],
@@ -308,6 +315,7 @@ export class RtcDataChannel extends EventEmitter<RtcDataChannelEvents> {
       if (m.length >= 24 && m.readUInt16LE(20) === 9) this.emit("diagnostic", "wrapped_wrtc");
       return;
     }
+    this.heardPeer = true;
     this.emit("diagnostic", "link_message");
     this.connected = true;
     clearTimeout(this.detecting);

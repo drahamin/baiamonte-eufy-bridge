@@ -230,6 +230,7 @@ async function initialize(c) {
     if (c.mode === "recording") {
       recordingConfig = c;
       Object.assign(counts, {
+        recording_peer_ready: 0,
         recording_link4: 0,
         recording_other_link: 0,
         recording_other_type2: 0,
@@ -320,10 +321,14 @@ async function initialize(c) {
     const poll = setInterval(() => {
       if (closing) return clearInterval(poll);
       if (channel.connected) {
-        clearInterval(poll);
         counts.ice_connected = 1;
-        ready = true;
         phase = "connected";
+        // ICE permits sending the KCP detect heartbeat. For a stored clip, wait
+        // for the station to answer before spending the one playback command.
+        if (recordingConfig && !channel.peerResponded) return;
+        if (recordingConfig) counts.recording_peer_ready = 1;
+        clearInterval(poll);
+        ready = true;
         report();
         output({ event: "ready" });
       }

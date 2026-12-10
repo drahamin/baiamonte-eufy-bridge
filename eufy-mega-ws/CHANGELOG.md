@@ -1,3 +1,7 @@
+## 1.6.128 — Wait for native saved-playback control readiness
+
+Send the one stored playback request after a verified HomeBase KCP application message arrives. ICE alone no longer releases a saved-playback request. Report whether the peer responded, while retaining the existing playback validation and other native RTC behavior. Companion 9.6.78 remains compatible.
+
 ## 1.6.127 — Alternate native saved-media link diagnostics
 
 Classify alternate native RTC traffic by link type and count bounded playback headers and larger messages during saved playback. No alternate data is forwarded to the recording decoder, and full recording validation remains required. Companion 9.6.78 remains compatible.

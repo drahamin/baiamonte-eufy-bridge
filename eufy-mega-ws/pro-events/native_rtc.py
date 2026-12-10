@@ -40,7 +40,7 @@ class NativeOracle:
                 if m.get("event")=="diagnostics":
                     phase=m.get("phase")
                     allowed={"datagram","kcp_input","kcp_rejected","link_message","link_rejected","bare_wrtc","wrapped_wrtc","frame","ack","notify","auth_rejected","frame_magic_rejected","zstd_frame","ice_peer_rejected","compressed_rejected","call_answered","ice_connected","ack_success","query_ack_rejected","roster_ack_rejected","image_ack_rejected","table_reply","image_reply","wrapped_notify","other_notify","candidate_rejected","remote_candidate","ice_datagram","ice_auth_rejected","ice_request","ice_response","turn_dns_failed","turn_failed","turn_allocated","local_host","local_srflx","local_relay","trying","turn_offered","candidate_signalled","table_forwarded","ice_role_conflict","ice_role_changed","ice_error","ice_response_mismatch","peer_controlling","peer_controlled","ice_buffer_ready","ice_buffer_short","native_live_start","native_live_video"}
-                    allowed.update({"recording_link4", "recording_other_link",
+                    allowed.update({"recording_peer_ready", "recording_link4", "recording_other_link",
                                     "recording_media_notify", "recording_frames_forwardable",
                                     "recording_other_type2", "recording_other_type7", "recording_other_type62_63",
                                     "recording_other_unknown", "recording_other_playback_header", "recording_other_large"})
