@@ -1,3 +1,8 @@
+## 1.6.152 / Companion 9.6.84 — Acknowledge queued C31 live requests promptly
+
+- Acknowledge an owned HomeBase Pro preview before the active index finishes, then wait for a correlated first-frame or failure event.
+- Cancel that reservation on stop, disconnect, or a bounded deadline without interrupting the active index.
+
 ## 1.6.151 — Validate stored clips with small catalog frame overcounts
 
 - Use bounded timing and a complete decode when a finalized clip delivers up to two fewer frames than the catalog reports.
