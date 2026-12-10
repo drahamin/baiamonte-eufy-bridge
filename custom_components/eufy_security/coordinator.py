@@ -59,6 +59,7 @@ from .snapshot import (
     is_valid_snapshot,
     product_snapshot_bytes,
     snapshot_dimensions,
+    snapshot_is_small_motion_cover,
     snapshot_needs_recovery,
     snapshot_source_has_capture_time,
 )
@@ -757,6 +758,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         now = datetime.now(timezone.utc)
         clock = self.hass.loop.time()
         candidates = []
+        quality_candidates = []
         for refresh in self.camera_snapshot_refreshers:
             product = getattr(getattr(refresh, "__self__", None), "product", None)
             if product is None or self.devices.get(product.serial_no) is not product:
@@ -770,13 +772,20 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             updated = getattr(product, "image_last_updated", None)
             if isinstance(updated, datetime):
                 updated = updated.replace(tzinfo=timezone.utc) if updated.tzinfo is None else updated
-            known = isinstance(updated, datetime) and snapshot_source_has_capture_time(
-                getattr(product, "snapshot_source", None)) and is_valid_snapshot(product_snapshot_bytes(product))
+            source = getattr(product, "snapshot_source", None)
+            frame = product_snapshot_bytes(product)
+            known = isinstance(updated, datetime) and snapshot_source_has_capture_time(source) and is_valid_snapshot(frame)
             if known and -timedelta(minutes=5) <= now - updated < timedelta(hours=18):
+                if (last_attempt is None or clock - last_attempt >= 18 * 60 * 60) and snapshot_is_small_motion_cover(frame, source):
+                    quality_candidates.append((last_attempt if last_attempt is not None else -1, updated.timestamp(), refresh, product, True))
                 continue
             candidates.append((last_attempt if last_attempt is not None else -1,
-                               updated.timestamp() if known else 0, refresh, product))
-        for _, _, refresh, product in sorted(candidates, key=lambda value: value[:2])[:3]:
+                               updated.timestamp() if known else 0, refresh, product, False))
+        # Use an otherwise empty slot for at most one quality upgrade.
+        batch = sorted(candidates, key=lambda value: value[:2])[:3]
+        if len(batch) < 3 and quality_candidates:
+            batch.append(min(quality_candidates, key=lambda value: value[:2]))
+        for _, _, refresh, product, upgrade_cover in batch:
             async with self._snapshot_session_lock:
                 if (product.properties.get("enabled") is False
                         or not background_capture_has_power(product.properties)):
@@ -794,13 +803,14 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                 self._scheduled_snapshot_station = product.properties.get("stationSerialNumber")
                 try:
                     async with asyncio.timeout(125):
-                        if await refresh(force=False):
+                        options = {"upgrade_cover": True} if upgrade_cover else {}
+                        if await refresh(force=False, **options):
                             summary["captured"] += 1
                 except Exception as exc:  # One camera cannot starve the remaining inventory.
                     _LOGGER.warning("Scheduled still capture deferred: %s", type(exc).__name__)
                 finally:
                     self._scheduled_snapshot_station = None
-            if summary["attempted"] < min(3, len(candidates)):
+            if summary["attempted"] < len(batch):
                 await asyncio.sleep(5)
         self._scheduled_snapshot_attempts = {
             serial: attempted for serial, attempted in self._scheduled_snapshot_attempts.items()

@@ -259,6 +259,14 @@ def snapshot_needs_recovery(
     return updated_at > now + timedelta(minutes=5) or now - updated_at >= timedelta(hours=24)
 
 
+def snapshot_is_small_motion_cover(content: object, source: object) -> bool:
+    """Find small landscape push thumbnails that a decoded still can improve."""
+    if str(source or "").split(":")[-1] != "push_motion":
+        return False
+    width, height = snapshot_dimensions(content)
+    return width >= height > 0 and (width < 960 or height < 540)
+
+
 def background_capture_has_power(properties: dict) -> bool:
     """Avoid waking critically depleted batteries; unknown levels do not imply offline."""
     value = properties.get("battery")
