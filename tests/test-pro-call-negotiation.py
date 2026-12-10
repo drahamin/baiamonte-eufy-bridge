@@ -1,6 +1,7 @@
 """Protocol fixtures for full SDP and the accepted-call/relay sequence."""
 import ast
 import asyncio
+import ipaddress
 import json
 import re
 from pathlib import Path
@@ -11,8 +12,15 @@ PATH = Path(__file__).parents[1] / "eufy-mega-ws/pro-events/pro_event_helper.py"
 TREE = ast.parse(PATH.read_text())
 
 def namespace():
-    ns = {"Any": object, "json": json, "re": re, "RTCIceServer": lambda **kw: SimpleNamespace(**kw)}
-    names = {"offer_sdp", "pro_offer_sdp", "pro_turn_servers", "pro_application_section", "pro_call_info", "compact_answer_setup", "recording_transport_counts", "recording_relay_sdp", "require_recording_local_relay"}
+    def candidate_from_sdp(value):
+        _, component, protocol, _, ip, port, typ, kind, *_ = value.split()
+        assert typ == "typ"
+        return SimpleNamespace(component=int(component), protocol=protocol, ip=ip, port=int(port), type=kind)
+
+    ns = {"Any": object, "json": json, "re": re, "ipaddress": ipaddress,
+          "RECORDING_REMOTE_TYPES": ("host", "srflx", "prflx", "relay"),
+          "candidate_from_sdp": candidate_from_sdp, "RTCIceServer": lambda **kw: SimpleNamespace(**kw)}
+    names = {"offer_sdp", "pro_offer_sdp", "pro_turn_servers", "pro_application_section", "pro_call_info", "compact_answer_setup", "recording_transport_counts", "recording_relay_sdp", "recording_relay_remote", "require_recording_local_relay"}
     nodes = [n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name in names]
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PATH), "exec"), ns)
     return ns
@@ -83,7 +91,7 @@ def test_acceptance_is_acknowledged_before_the_hub_offers(grant_status):
         ns.update(websocket=Socket(), parse_signal=lambda raw: raw, command_open=False, signalling_mode="call",
                   rtc_config=rtc_config, prefer_tcp_relay=False, signal=Signalling(), collector=SimpleNamespace(done=asyncio.Event(), error=None), log=lambda _: None)
         node = next(n for n in ast.walk(TREE) if isinstance(n, ast.AsyncFunctionDef) and n.name == "receive_signals")
-        wrapper = ast.parse("async def receiver_scope():\n answered=False\n answer_task=None\n signalling_authorized=relay_granted=offer_received=answer_sent=False\n").body[0]
+        wrapper = ast.parse("async def receiver_scope():\n answered=remote_hangup=False\n answer_task=None\n signalling_authorized=relay_granted=offer_received=answer_sent=False\n").body[0]
         wrapper.body.extend([node, ast.parse("await receive_signals()").body[0]])
         ast.fix_missing_locations(wrapper)
         exec(compile(ast.Module(body=[wrapper], type_ignores=[]), str(PATH), "exec"), ns)
@@ -148,7 +156,7 @@ def test_recording_consumes_trickle_candidates_while_local_ice_gathers():
                     and n.name == "receive_signals")
         wrapper = ast.parse(
             "async def receiver_scope():\n"
-            " answered=False\n answer_task=None\n"
+            " answered=remote_hangup=False\n answer_task=None\n"
             " signalling_authorized=relay_granted=offer_received=False\n"
         ).body[0]
         wrapper.body.extend([node, *ast.parse("await receive_signals()\nreturn answer_task").body])
@@ -295,13 +303,32 @@ def test_saved_compact_offer_retains_embedded_candidates_and_fingerprint():
         ns["pro_offer_sdp"](value, preserve_setup=True)
 
 
-def test_saved_relay_offer_keeps_only_routed_candidates_and_original_sdp_metadata():
+def test_saved_relay_keeps_valid_remote_candidates_from_both_sources():
     host = "a=candidate:1 1 UDP 1 192.0.2.10 48001 typ host"
     reflexive = "a=candidate:2 1 UDP 1 192.0.2.11 48002 typ srflx"
     relay = "a=candidate:3 1 UDP 1 192.0.2.12 48003 typ relay raddr 192.0.2.11 rport 48002"
+    mdns = "a=candidate:4 1 UDP 1 private.local 48004 typ host"
     end = "a=end-of-candidates"
-    completed = FULL + "\r\n".join([host, reflexive, relay, end, ""])
-    assert namespace()["recording_relay_sdp"](completed) == FULL + relay + "\r\n" + end + "\r\n"
+    completed = FULL + "\r\n".join([host, reflexive, relay, mdns, end, ""])
+    ns = namespace()
+    counts = {f"remote_{source}_{kind}": 0 for source in ("inline", "trickle")
+              for kind in ("received", "rejected", "host", "srflx", "prflx", "relay")}
+    assert ns["recording_relay_sdp"](completed, counts) == FULL + "\r\n".join([host, reflexive, relay, end, ""])
+    for candidate in (host, reflexive, relay, mdns):
+        allowed = ns["recording_relay_remote"](candidate[2:], counts, "trickle")
+        assert (allowed is not None) == (candidate != mdns)
+    for source in ("inline", "trickle"):
+        assert [counts[f"remote_{source}_{kind}"] for kind in ("received", "rejected", "host", "srflx", "relay")] == [4, 1, 1, 1, 1]
+
+
+@pytest.mark.parametrize("address", ["127.0.0.1", "224.0.0.1", "169.254.169.254", "0.0.0.0",
+                                      "::1", "::ffff:127.0.0.1", "fe80::100%en0", "private.example"])
+def test_saved_relay_rejects_unsafe_remote_address(address):
+    ns = namespace()
+    counts = {"remote_trickle_received": 0, "remote_trickle_rejected": 0, "remote_trickle_host": 0}
+    assert ns["recording_relay_remote"](f"candidate:1 1 UDP 1 {address} 48001 typ host",
+                                       counts, "trickle") is None
+    assert list(counts.values()) == [1, 1, 0]
 
 
 def test_saved_relay_policy_is_set_before_the_control_peer_gathers():

@@ -10,6 +10,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -474,11 +475,38 @@ async def send_recording_answer_while_gathering(peer, answer, send_answer) -> No
         await asyncio.gather(gather, return_exceptions=True)
 
 
-def recording_relay_sdp(sdp: str) -> str:
-    """Keep only relay candidates from the signed offer on the relay-only retry."""
+RECORDING_REMOTE_TYPES = ("host", "srflx", "prflx", "relay")
+
+
+def recording_relay_remote(value: str, counts: dict[str, int], source: str):
+    """Accept numeric candidates from the signed remote peer, not local direct routes."""
+    counts[f"remote_{source}_received"] += 1
+    try:
+        if not value.startswith("candidate:") or len(value) > 512 or not re.fullmatch(r"[ -~]+", value):
+            raise ValueError("invalid candidate framing")
+        if value.split()[6:7] != ["typ"]:
+            raise ValueError("invalid candidate type field")
+        candidate = candidate_from_sdp(value.removeprefix("candidate:"))
+        address = ipaddress.ip_address(candidate.ip)
+        if (candidate.type not in RECORDING_REMOTE_TYPES or candidate.component != 1
+                or candidate.protocol.lower() != "udp" or not 1 <= candidate.port <= 65535
+                or "%" in candidate.ip or address.is_unspecified or address.is_loopback
+                or address.is_multicast or address.is_link_local
+                or getattr(address, "ipv4_mapped", None) is not None):
+            raise ValueError("unsupported remote candidate")
+    except (ValueError, AssertionError, IndexError):
+        counts[f"remote_{source}_rejected"] += 1
+        return None
+    counts[f"remote_{source}_{candidate.type}"] += 1
+    return candidate
+
+
+def recording_relay_sdp(sdp: str, counts: dict[str, int]) -> str:
+    """Filter invalid remote candidates without projecting the local TURN policy onto the hub."""
     return "".join(
         line for line in sdp.splitlines(keepends=True)
-        if not line.startswith("a=candidate:") or line.split(maxsplit=8)[6:8] == ["typ", "relay"]
+        if not line.startswith("a=candidate:")
+        or recording_relay_remote(line[2:].rstrip("\r\n"), counts, "inline") is not None
     )
 
 
@@ -1568,6 +1596,12 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
     capture_keepalive: asyncio.Task | None = None
     signalling_authorized = relay_granted = offer_received = answer_sent = False
     remote_candidate = candidate_rejected = 0
+    remote_hangup = False
+    recording_remote_counts = {
+        f"remote_{source}_{kind}": 0
+        for source in ("inline", "trickle")
+        for kind in ("received", "rejected", *RECORDING_REMOTE_TYPES)
+    }
     prefer_tcp_relay = (
         isinstance(collector, SnapshotCollector) and config.get("_c31TcpRelay") is True
     ) or (
@@ -1724,14 +1758,17 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 if value in seen_candidates or len(seen_candidates) >= 128:
                     return
                 seen_candidates.add(value)
-                try:
-                    candidate = candidate_from_sdp(value.split(":", 1)[1])
-                except (ValueError, AssertionError, IndexError):
-                    candidate_rejected += 1
-                    return
-                if prefer_tcp_relay and isinstance(collector, RecordingCollector) and candidate.type != "relay":
-                    candidate_rejected += 1
-                    return
+                if prefer_tcp_relay and isinstance(collector, RecordingCollector):
+                    candidate = recording_relay_remote(value, recording_remote_counts, "trickle")
+                    if candidate is None:
+                        candidate_rejected += 1
+                        return
+                else:
+                    try:
+                        candidate = candidate_from_sdp(value.split(":", 1)[1])
+                    except (ValueError, AssertionError, IndexError):
+                        candidate_rejected += 1
+                        return
                 candidate.sdpMid = remote_description["mid"]
                 candidate.sdpMLineIndex = remote_description["index"]
                 await peer.addIceCandidate(candidate)
@@ -1792,12 +1829,14 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                     collector.done.set()
 
             async def receive_signals() -> None:
-                nonlocal answered, answer_task
+                nonlocal answered, answer_task, remote_hangup
                 nonlocal signalling_authorized, relay_granted, offer_received
                 async for raw in websocket:
                     inner, data = parse_signal(raw)
                     if not isinstance(inner, dict):
                         continue
+                    if inner.get("action") == 3 and inner.get("dataType") == "hangup":
+                        remote_hangup = True
                     if inner.get("action") == 3 and inner.get("dataType") == "hangup" and not command_open and signalling_mode == "scall":
                         log("RTC hub hung up before the command channel opened")
                         error_type = RecordingConnectionUnavailable if isinstance(collector, RecordingCollector) and not collector.start_sent else RuntimeError
@@ -1848,7 +1887,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                             if relay_only:
                                 if not relay_granted:
                                     raise RuntimeError("HomeBase Pro did not grant a saved-playback relay")
-                                remote_sdp = recording_relay_sdp(remote_sdp)
+                                remote_sdp = recording_relay_sdp(remote_sdp, recording_remote_counts)
                             mid, mline_index = pro_application_section(remote_sdp)
                             remote_description.update(mid=mid, index=mline_index)
                             await peer.setRemoteDescription(RTCSessionDescription(sdp=remote_sdp, type="offer"))
@@ -1968,6 +2007,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 "relay_tcp_preferred": int(prefer_tcp_relay), "offer_received": int(offer_received),
                 "answer_sent": int(answer_sent),
                 "remote_candidate": remote_candidate, "candidate_rejected": candidate_rejected,
+                "remote_hangup": int(remote_hangup), **recording_remote_counts,
                 **({"media_link": profile[0], "media_version": profile[1], "media_sign": profile[3],
                     "media_codec": profile[4], "media_width": profile[5], "media_height": profile[6]}
                    if (profile := next(iter(collector.buffer.profiles), None)) is not None else {})}}))

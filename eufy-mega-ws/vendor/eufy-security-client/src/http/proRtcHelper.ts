@@ -31,6 +31,9 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
         "relay_tcp_preferred", "offer_received", "answer_sent", "ice_connected", "peer_connected",
         "dtls_connecting", "dtls_connected", "dtls_failed", "dtls_fingerprint_rejected",
         "sctp_connected", "command_open", "startup_deadline",
+        "remote_hangup",
+        ...["inline", "trickle"].flatMap(source =>
+          ["received", "rejected", "host", "srflx", "prflx", "relay"].map(kind => `remote_${source}_${kind}`)),
       ];
       for (const line of stderr.split("\n")) {
         if (request.mode === "snapshot") {

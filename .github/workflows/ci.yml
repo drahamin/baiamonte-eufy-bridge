@@ -133,7 +133,7 @@ jobs:
       - name: Install exact dependencies
         run: |
           npm ci
-          npm install --no-save /tmp/eufy-security-client-4.1.1-mega.100.tgz
+          npm install --no-save /tmp/eufy-security-client-4.1.1-mega.101.tgz
 
       - name: Run unit tests
         run: npm test -- --runInBand
@@ -219,8 +219,10 @@ jobs:
           docker run --rm -i --entrypoint /opt/baiamonte-pro-events/venv/bin/python eufy-mega-ws:test - <<'PY'
           import asyncio
           import runpy
-          from aioice import TransportPolicy
-          from aiortc import RTCConfiguration, RTCPeerConnection
+          from types import SimpleNamespace
+          from unittest.mock import AsyncMock, patch
+          from aioice import Candidate, TransportPolicy
+          from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
           from aiortc.rtcicetransport import connection_kwargs
           helper = runpy.run_path("/opt/baiamonte-pro-events/pro_event_helper.py")
           grant = {"turn_user": "user", "turn_password": "password", "turn_addr": "relay.example.com", "turn_port": 3478}
@@ -234,11 +236,30 @@ jobs:
               answer_peer = RTCPeerConnection(RTCConfiguration(iceServers=servers))
               try:
                   offer_peer.createDataChannel("test")
-                  await answer_peer.setRemoteDescription(await offer_peer.createOffer())
+                  offer = await offer_peer.createOffer()
+                  remote = "a=candidate:remote 1 UDP 1686052607 198.51.100.22 49152 typ srflx"
+                  counts = {f"remote_inline_{kind}": 0 for kind in
+                            ("received", "rejected", "host", "srflx", "prflx", "relay")}
+                  sdp = helper["recording_relay_sdp"](offer.sdp + remote + "\r\n", counts)
+                  assert counts["remote_inline_srflx"] == 1 and counts["remote_inline_rejected"] == 0
+                  await answer_peer.setRemoteDescription(RTCSessionDescription(sdp=sdp, type="offer"))
                   helper["require_recording_local_relay"](answer_peer)
                   gatherer = answer_peer.sctp.transport.transport.iceGatherer
                   assert gatherer.state == "new"
-                  assert gatherer._connection._transport_policy is TransportPolicy.RELAY
+                  connection = gatherer._connection
+                  assert connection._transport_policy is TransportPolicy.RELAY
+                  local = Candidate("relay", 1, "udp", 1, "203.0.113.33", 49153, "relay")
+                  protocol = SimpleNamespace(local_candidate=local, close=AsyncMock())
+                  # Exercise the pinned ICE implementation without opening sockets or resolving DNS.
+                  with patch("aioice.ice.get_host_addresses", side_effect=AssertionError("direct gathering")), \
+                       patch("aioice.ice.relayed_candidate", new=AsyncMock(return_value=(local, protocol))) as turn:
+                      await gatherer.gather()
+                  assert turn.await_args.kwargs["hide_related_address"]
+                  assert [candidate.type for candidate in gatherer.getLocalCandidates()] == ["relay"]
+                  assert [candidate.type for candidate in connection.remote_candidates] == ["srflx"]
+                  connection._pair_remote_candidate(connection.remote_candidates[0])
+                  assert [(pair.protocol.local_candidate.type, pair.remote_candidate.type)
+                          for pair in connection._check_list] == [("relay", "srflx")]
               finally:
                   await answer_peer.close()
                   await offer_peer.close()
@@ -258,4 +279,4 @@ jobs:
       - name: Verify runtime client
         run: |
           docker run --rm --entrypoint node eufy-mega-ws:test --input-type=module -e \
-            "import client from '/usr/src/app/node_modules/eufy-security-ws/node_modules/eufy-security-client/package.json' with { type: 'json' }; const contract = await import('/usr/src/app/node_modules/eufy-security-ws/dist/lib/const.js'); if (client.version !== '4.1.1-mega.100' || contract.maxSchemaVersion !== 21) process.exit(1); await import('/usr/src/app/node_modules/eufy-security-ws/dist/lib/index.js')"
+            "import client from '/usr/src/app/node_modules/eufy-security-ws/node_modules/eufy-security-client/package.json' with { type: 'json' }; const contract = await import('/usr/src/app/node_modules/eufy-security-ws/dist/lib/const.js'); if (client.version !== '4.1.1-mega.101' || contract.maxSchemaVersion !== 21) process.exit(1); await import('/usr/src/app/node_modules/eufy-security-ws/dist/lib/index.js')"
