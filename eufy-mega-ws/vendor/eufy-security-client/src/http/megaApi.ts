@@ -1253,6 +1253,23 @@ export class MegaHTTPApi {
     } finally { if (timer) clearTimeout(timer); }
   }
 
+  /** Read the signed-in account's saved event metadata for a single Guest camera. */
+  public async getGuestLocalEventHistory(serial: string): Promise<unknown> {
+    const token = this.authToken;
+    if (!token || !this.hasValidSession() || !/^[A-Z0-9]{8,32}$/.test(serial))
+      throw new Error("Guest saved events require a scoped authenticated camera");
+    const region = /-(us|eu|ie)-pr\.eufy\.com$/.exec(this.clusterHost("openapi"))?.[1];
+    if (!region) throw new Error("Unsupported security service region");
+    const host = region === "us" ? "security-app.eufylife.com" : `security-app-${region}.eufylife.com`;
+    const end = Math.trunc(Date.now() / 1000);
+    const { result, identity } = await this.callWithIdentity(host, "/v3/event/app/get_all_video_record", {
+      device_sn: serial, start_time: end - 7 * 86400, end_time: end,
+      num: 40, id: 0, offset: 0, storage: 1, shared: true, pullup: true, exclude_guest: false,
+    }, AbortSignal.timeout(12_000), token);
+    if (result.code !== 0) throw new Error("Guest saved event lookup was rejected");
+    return typeof result.data === "string" ? JSON.parse(this.decryptForCluster(identity, result.data)) : result.data;
+  }
+
   /**
    * MQTT connection info for the v6 backend (`devicemanage/get_user_mqtt_info`).
    * This is how events are pushed in v6 — broker endpoint + credentials + topics, returned
