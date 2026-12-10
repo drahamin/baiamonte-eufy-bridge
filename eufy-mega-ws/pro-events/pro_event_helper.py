@@ -1364,6 +1364,10 @@ class RecordingConnectionUnavailable(RuntimeError):
     """An owned recording call ended before any playback command was sent."""
 
 
+class RecordingDtlsUnavailable(RecordingConnectionUnavailable):
+    """ICE connected but the secure channel failed before playback dispatch."""
+
+
 class C31ConnectionUnavailable(RuntimeError):
     """The relay was granted, but the RTC command could not be dispatched."""
 
@@ -1416,15 +1420,20 @@ async def run_recording_with_recovery(config):
     signalling_mode = os.environ.get("BAIAMONTE_PRO_SIGNALING_MODE", "scall")
     try:
         return await run(config, signalling_mode=signalling_mode)
-    except RecordingConnectionUnavailable:
+    except RecordingConnectionUnavailable as exc:
         # run() has already closed its owned signalling/peer before raising.
         # Never repeat a sent, refused, or partly received playback request.
         log("Retrying stored-recording connection before command dispatch")
         await asyncio.sleep(1)
-        result = await run(
-            {**config, "_recordingTcpRelay": True},
-            signalling_mode="scall" if signalling_mode == "call" else "call",
-        )
+        if isinstance(exc, RecordingDtlsUnavailable):
+            # Keep the ICE route that connected. The older saved reader sent a
+            # complete gathered answer and an explicit scall acknowledgement.
+            result = await run({**config, "_recordingGatheredAnswer": True}, signalling_mode=signalling_mode)
+        else:
+            result = await run(
+                {**config, "_recordingTcpRelay": True},
+                signalling_mode="scall" if signalling_mode == "call" else "call",
+            )
         return {**result, "recordingConnectionRetries": 1}
 
 
@@ -1693,6 +1702,12 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
             maybe_start()
         elif peer.connectionState in {"failed", "closed"} and not collector.done.is_set():
             collector.error = RuntimeError("HomeBase Pro WebRTC connection closed")
+            if isinstance(collector, RecordingCollector) and not collector.start_sent:
+                counts = recording_transport_counts(peer)
+                if counts["dtls_fingerprint_rejected"]:
+                    collector.error = RuntimeError("HomeBase Pro DTLS fingerprint mismatch")
+                elif counts["dtls_failed"] and peer.iceConnectionState in {"connected", "completed"}:
+                    collector.error = RecordingDtlsUnavailable("Stored-recording DTLS failed before command dispatch")
             collector.done.set()
 
     async def consume_frames() -> None:
@@ -1820,7 +1835,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                     )
                     answer_sent = True
 
-                if saved_playback:
+                if saved_playback and config.get("_recordingGatheredAnswer") is not True:
                     # The portal sends the generated answer before local ICE completes.
                     # A CALL 200 already received its own signalling acknowledgement.
                     await send_recording_answer_while_gathering(peer, answer, send_answer)
@@ -2029,7 +2044,9 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 "relay_tcp_preferred": int(prefer_tcp_relay), "offer_received": int(offer_received),
                 "answer_sent": int(answer_sent),
                 "remote_candidate": remote_candidate, "candidate_rejected": candidate_rejected,
-                "remote_hangup": int(remote_hangup), **recording_remote_counts,
+                "remote_hangup": int(remote_hangup),
+                "recording_gathered_answer": int(config.get("_recordingGatheredAnswer") is True),
+                **recording_remote_counts,
                 **({"media_link": profile[0], "media_version": profile[1], "media_sign": profile[3],
                     "media_codec": profile[4], "media_width": profile[5], "media_height": profile[6]}
                    if (profile := next(iter(collector.buffer.profiles), None)) is not None else {})}}))
