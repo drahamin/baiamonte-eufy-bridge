@@ -2,6 +2,7 @@
 import ast
 import asyncio
 import logging
+from io import BytesIO
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace, MethodType
@@ -19,8 +20,9 @@ def harness():
     ns = dict(asyncio=fake_asyncio, datetime=datetime, timedelta=timedelta, timezone=timezone,
               StreamStatus=STATUS, is_valid_snapshot=lambda value: value == b'frame',
               product_snapshot_bytes=lambda product: product.picture,
-              snapshot_source_has_capture_time=lambda source: source == 'capture',
+              snapshot_source_has_capture_time=lambda source: source in {'capture', 'small_cover'},
               background_capture_has_power=power_snapshot.background_capture_has_power,
+              snapshot_is_small_motion_cover=lambda content, source: source == "small_cover",
               _LOGGER=logging.getLogger('test'))
     tree = ast.parse((ROOT/'custom_components/eufy_security/coordinator.py').read_text())
     node = next(n for n in ast.walk(tree) if isinstance(n,ast.AsyncFunctionDef) and n.name == '_refresh_due_camera_snapshots')
@@ -32,8 +34,8 @@ def harness():
     def add(serial, hours=20, *, source='capture', present=True, connected=True, state='idle', result=False):
         product=SimpleNamespace(serial_no=serial,properties={'connected':connected},stream_status=state,
             image_last_updated=datetime.now(timezone.utc)-timedelta(hours=hours),snapshot_source=source,picture=b'frame')
-        async def refresh(entity, *, force):
-            calls.append((serial,force))
+        async def refresh(entity, *, force, upgrade_cover=False):
+            calls.append((serial, force, True) if upgrade_cover else (serial, force))
             if isinstance(result,Exception):raise result
             return result
         entity=SimpleNamespace(product=product)
@@ -214,3 +216,42 @@ def test_power_guard_does_not_treat_unknown_or_invalid_levels_as_dead():
         assert power_snapshot.background_capture_has_power({"battery":value})
     for value in (0,2,5,10,"5"):
         assert not power_snapshot.background_capture_has_power({"battery":value})
+
+
+def test_small_motion_cover_uses_one_spare_slot_and_an_eighteen_hour_cooldown():
+    async def exercise():
+        run, owner, add, calls, clock, *_ = harness()
+        for serial in ('old-a', 'old-b', 'old-c'):
+            add(serial, hours=25, result=True)
+        add('cover-a', hours=1, source='small_cover')
+        add('cover-b', hours=2, source='small_cover')
+        add('already-hd', hours=1)
+        await run(owner)
+        assert calls == [('old-a', False), ('old-b', False), ('old-c', False)]
+        clock[0] += 1800
+        await run(owner)
+        assert calls[-1] == ('cover-b', False, True)
+        clock[0] += 1800
+        await run(owner)
+        assert calls[-1] == ('cover-a', False, True)
+        count = len(calls)
+        clock[0] += 1800
+        await run(owner)
+        assert calls[count:] == []
+
+    asyncio.run(exercise())
+
+
+def test_snapshot_quality_detection_checks_pixels_and_keeps_portrait_or_video_unchanged():
+    from PIL import Image
+
+    for width, height, source, expected in (
+        (208, 156, "disk_cache:push_motion", True),
+        (768, 432, "push_motion", True),
+        (640, 880, "push_motion", False),
+        (1920, 1080, "push_motion", False),
+        (768, 432, "scheduled_live_capture", False),
+    ):
+        output = BytesIO()
+        Image.effect_noise((width, height), 60).save(output, "JPEG")
+        assert power_snapshot.snapshot_is_small_motion_cover(output.getvalue(), source) is expected

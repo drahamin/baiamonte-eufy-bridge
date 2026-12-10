@@ -32,7 +32,7 @@ from .eufy_security_api.exceptions import (
     WebSocketConnectionException,
 )
 from .eufy_security_api.metadata import Metadata
-from .snapshot import enhance_dashboard_snapshot, is_valid_snapshot, product_snapshot_bytes, snapshot_needs_recovery, snapshot_source_has_capture_time
+from .snapshot import enhance_dashboard_snapshot, is_valid_snapshot, product_snapshot_bytes, snapshot_is_small_motion_cover, snapshot_needs_recovery, snapshot_source_has_capture_time
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 _C31_LIVE_ADMISSION_SECONDS = 5
@@ -402,7 +402,7 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
             self.async_update_token()
         super()._handle_product_update()
 
-    async def async_refresh_stale_snapshot(self, *, force: bool = False) -> bool:
+    async def async_refresh_stale_snapshot(self, *, force: bool = False, upgrade_cover: bool = False) -> bool:
         """Capture one bounded frame when requested or every source is stale."""
         if getattr(self.product, "retired", False):
             return False
@@ -412,9 +412,11 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         if not force and isinstance(updated_at, datetime):
             updated_at = updated_at.replace(tzinfo=timezone.utc) if updated_at.tzinfo is None else updated_at
             age = datetime.now(timezone.utc) - updated_at
+            source = getattr(self.product, "snapshot_source", None)
+            frame = product_snapshot_bytes(self.product, getattr(self, "_last_image", None))
             if (-timedelta(minutes=5) <= age < timedelta(hours=18)
-                    and snapshot_source_has_capture_time(getattr(self.product, "snapshot_source", None))
-                    and is_valid_snapshot(product_snapshot_bytes(self.product, getattr(self, "_last_image", None)))):
+                    and snapshot_source_has_capture_time(source) and is_valid_snapshot(frame)
+                    and not (upgrade_cover and snapshot_is_small_motion_cover(frame, source))):
                 return False
         station = getattr(self.coordinator, "stations", {}).get(
             self.product.properties.get("stationSerialNumber")
