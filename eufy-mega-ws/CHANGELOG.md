@@ -1,3 +1,8 @@
+## 1.6.149 — Include read-only guest cameras from the Eufy web inventory
+
+- Try the official web device-list route using the existing Eufy session on its current API host. Accept only explicit guest rows and keep them read-only.
+- Refused reads do not trigger reauthentication or alter existing inventory.
+
 ## 1.6.148 — Retry HomeBase Pro saved playback with DTLS 1.2 after a decode alert
 
 - Limit the existing recording retry to DTLS 1.2 when a HomeBase sends a fatal decode alert to the local DTLS client before playback dispatch.
