@@ -991,7 +991,16 @@ def test_owned_preview_sse_repackages_only_the_current_admin_stream(mode):
     import base64
     import re
     from email.message import Message
-    from aiohttp import web
+
+    class HTTPError(Exception):
+        def __init__(self, *, text=None):
+            super().__init__(text)
+
+    errors_by_name = {
+        name: type(name, (HTTPError,), {})
+        for name in ("HTTPForbidden", "HTTPBadRequest", "HTTPNotFound", "HTTPConflict",
+                     "HTTPBadGateway", "HTTPGatewayTimeout")
+    }
 
     async def exercise():
         class Camera:
@@ -1028,9 +1037,7 @@ def test_owned_preview_sse_repackages_only_the_current_admin_stream(mode):
             async def write(self, data):
                 self.parts.append(data)
 
-        fake_web = SimpleNamespace(StreamResponse=Response, Request=object, HTTPForbidden=web.HTTPForbidden,
-            HTTPBadRequest=web.HTTPBadRequest, HTTPNotFound=web.HTTPNotFound, HTTPConflict=web.HTTPConflict,
-            HTTPBadGateway=web.HTTPBadGateway, HTTPGatewayTimeout=web.HTTPGatewayTimeout)
+        fake_web = SimpleNamespace(StreamResponse=Response, Request=object, **errors_by_name)
         path = ROOT / "custom_components/eufy_security/http.py"
         definition = next(node for node in ast.parse(path.read_text()).body
                           if isinstance(node, ast.ClassDef) and node.name == "OwnedPreviewView")
@@ -1049,10 +1056,10 @@ def test_owned_preview_sse_repackages_only_the_current_admin_stream(mode):
         request = Request(user=SimpleNamespace(id="other" if mode == "wrong_owner" else "owner",
                                                is_admin=mode != "non_admin"))
         view = ns["OwnedPreviewView"]()
-        errors = {"non_admin": web.HTTPForbidden, "wrong_owner": web.HTTPConflict,
-                  "no_boundary": web.HTTPBadGateway}
+        errors = {"non_admin": "HTTPForbidden", "wrong_owner": "HTTPConflict",
+                  "no_boundary": "HTTPBadGateway"}
         if mode in errors:
-            with pytest.raises(errors[mode]):
+            with pytest.raises(errors_by_name[errors[mode]]):
                 await view.get(request, "camera.fixture")
             if mode == "no_boundary":
                 stream.open_camera.assert_awaited_once_with("rtsp://fixture")
