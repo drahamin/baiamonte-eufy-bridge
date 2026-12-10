@@ -62,7 +62,8 @@ def test_capture_publishes_and_commits_after_cleanup_replays_old_picture(frames)
         camera._last_image = OLD
         camera._commit_snapshot_capture = MethodType(method("custom_components/eufy_security/camera.py", "_commit_snapshot_capture", namespace), camera)
         camera._scheduled_snapshot_lock = asyncio.Lock()
-        camera.coordinator = SimpleNamespace(async_persist_snapshot_capture=persist)
+        camera.coordinator = SimpleNamespace(async_persist_snapshot_capture=persist,
+                                             async_physical_capture_blocked=AsyncMock(return_value=False))
         camera.stream_source = AsyncMock(return_value="test-source")
         camera.async_update_token = lambda: order.append("token")
         camera.async_write_ha_state = lambda: order.append("published")
@@ -120,7 +121,7 @@ def test_failed_capture_retires_its_start_but_does_not_stop_borrowed_stream():
             def is_streaming(self): return product.stream_status == status.STREAMING
         camera = Camera()
         camera.product, camera.hass = product, object()
-        camera.coordinator = SimpleNamespace(stations={})
+        camera.coordinator = SimpleNamespace(stations={}, async_physical_capture_blocked=AsyncMock(return_value=False))
         camera._scheduled_snapshot_lock = asyncio.Lock()
         camera.stream_source = AsyncMock(return_value="test-source")
         assert not await capture(camera, force=True)
@@ -346,7 +347,7 @@ def test_direct_hevc_still_preserves_a_borrowed_stream_and_skips_ffmpeg_probe():
             def is_streaming(self): return product.stream_status == status.STREAMING
         camera = Camera()
         camera.product, camera.hass = product, object()
-        camera.coordinator = SimpleNamespace(stations={})
+        camera.coordinator = SimpleNamespace(stations={}, async_physical_capture_blocked=AsyncMock(return_value=False))
         camera._scheduled_snapshot_lock = asyncio.Lock()
         camera._commit_snapshot_capture = AsyncMock(return_value=True)
         assert await capture(camera, force=True)
@@ -387,7 +388,8 @@ def test_scheduled_capture_waits_for_user_start_and_never_stops_it():
         class Camera:
             @property
             def is_streaming(self):return product.stream_status==status.STREAMING
-        camera=Camera();camera.product=product;camera.coordinator=SimpleNamespace(stations={},_snapshot_session_lock=asyncio.Lock())
+        camera=Camera();camera.product=product;camera.coordinator=SimpleNamespace(stations={},_snapshot_session_lock=asyncio.Lock(),
+            async_physical_capture_blocked=AsyncMock(return_value=False))
         camera._scheduled_snapshot_lock=asyncio.Lock();camera._cancel_pending_stream_stop=lambda:None
         camera.async_write_ha_state=lambda:None
         user=asyncio.create_task(start(camera));await entered.wait()
@@ -420,7 +422,8 @@ def test_user_start_waits_until_capture_owned_cleanup_finishes():
         class Camera:
             @property
             def is_streaming(self):return product.stream_status==status.STREAMING
-        camera=Camera();camera.product=product;camera.coordinator=SimpleNamespace(stations={},_snapshot_session_lock=asyncio.Lock())
+        camera=Camera();camera.product=product;camera.coordinator=SimpleNamespace(stations={},_snapshot_session_lock=asyncio.Lock(),
+            async_physical_capture_blocked=AsyncMock(return_value=False))
         camera._scheduled_snapshot_lock=asyncio.Lock();camera._cancel_pending_stream_stop=lambda:None
         camera.async_write_ha_state=lambda:None;camera._commit_snapshot_capture=AsyncMock(return_value=True)
         camera.hass=object();camera.stream_source=AsyncMock(return_value='test')
@@ -579,7 +582,8 @@ def test_late_native_frame_remains_eligible_during_relay_probe(window, relay_win
         class Camera:
             @property
             def is_streaming(self):return product.stream_status==status.STREAMING
-        camera=Camera();camera.product=product;camera.hass=object();camera.coordinator=SimpleNamespace(stations={})
+        camera=Camera();camera.product=product;camera.hass=object();camera.coordinator=SimpleNamespace(stations={},
+            async_physical_capture_blocked=AsyncMock(return_value=False))
         camera._scheduled_snapshot_lock=asyncio.Lock();camera.stream_source=AsyncMock(return_value='test')
         camera._commit_snapshot_capture=AsyncMock(return_value=True)
         ns=dict(asyncio=asyncio,contextlib=contextlib,datetime=datetime,timedelta=timedelta,timezone=timezone,

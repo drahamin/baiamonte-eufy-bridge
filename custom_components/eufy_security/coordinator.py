@@ -23,6 +23,7 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DISCONNECTED, DOMAIN
+from .capture_guard import MARKER as CAPTURE_GUARD_MARKER, physical_capture_blocked
 from .eufy_security_api.api_client import ApiClient
 from .eufy_security_api.camera import StreamStatus
 from .eufy_security_api.exceptions import (
@@ -114,6 +115,14 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         self._snapshot_cache_dir = self.hass.config.path(
             ".storage", "baiamonte_eufy_snapshots"
         )
+        self._capture_guard_path = self.hass.config.path(".storage", CAPTURE_GUARD_MARKER)
+        self._capture_guard_entry_id = config_entry.entry_id
+
+    async def async_physical_capture_blocked(self) -> bool:
+        """Check the local rollout interlock at physical capture admission."""
+        return await asyncio.to_thread(
+            physical_capture_blocked, self._capture_guard_path, self._capture_guard_entry_id
+        )
 
     async def initialize(self):
         """Initialize the integration"""
@@ -130,6 +139,8 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                 await self._api.connect()
                 await self._refresh_bridge_status()
                 await self._restore_snapshot_cache()
+                if await self.async_physical_capture_blocked():
+                    _LOGGER.warning("Eufy rollout capture interlock is active")
                 self._api.add_inventory_listener(self._on_inventory_added)
                 self._inventory_recovery_task = self.hass.async_create_background_task(
                     self._recover_inventory(), "eufy_inventory_recovery"
@@ -748,6 +759,9 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
     async def _refresh_due_camera_snapshots(self) -> dict:
         """Refresh at most three old stills sequentially, leaving user streams alone."""
         summary = {"attempted": 0, "captured": 0, "deferred": False}
+        if await self.async_physical_capture_blocked():
+            summary["deferred"] = True
+            return summary
         if not self.available or self._pro_evidence_lock.locked() or any(
             getattr(device, "stream_status", StreamStatus.IDLE) != StreamStatus.IDLE
             for device in self.devices.values()
@@ -778,6 +792,9 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                                updated.timestamp() if known else 0, refresh, product))
         for _, _, refresh, product in sorted(candidates, key=lambda value: value[:2])[:3]:
             async with self._snapshot_session_lock:
+                if await self.async_physical_capture_blocked():
+                    summary["deferred"] = True
+                    break
                 if (product.properties.get("enabled") is False
                         or not background_capture_has_power(product.properties)):
                     continue
@@ -870,25 +887,29 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         # background. Full local history remains an explicit panel action.
         result = await self.search_evidence(source=source, days=7, max_results=500)
         latest_by_serial: dict[str, dict] = {}
+        intervals_by_serial: dict[str, dict[str, tuple[datetime, datetime]]] = {}
         latest_by_channel: dict[tuple[str, int], dict] = {}
-        latest_by_name: dict[str, dict] = {}
+        latest_by_name: dict[str, list[tuple[str | None, int | None, dict]]] = {}
 
         def index_event(event: dict) -> None:
-            if not event.get("thumbnail_url"):
-                return
             retained = self._evidence_records.get(event.get("event_id"), {})
             serial, station, channel = evidence_identity(retained)
-            if serial and serial not in latest_by_serial:
-                latest_by_serial[serial] = event
-            if (
-                station
-                and channel is not None
-                and (station, channel) not in latest_by_channel
-            ):
-                latest_by_channel[(station, channel)] = event
-            name = self._snapshot_name(event.get("device_name"))
-            if name and name not in latest_by_name:
-                latest_by_name[name] = event
+            if serial and event.get("event_id") and retained.get("source") in {"local", "aic"}:
+                try:
+                    begin = datetime.fromisoformat(event["start"].replace("Z", "+00:00"))
+                    end = datetime.fromisoformat(event["end"].replace("Z", "+00:00"))
+                    if begin.tzinfo and end.tzinfo and timedelta(0) < end - begin <= timedelta(minutes=5):
+                        intervals_by_serial.setdefault(serial, {})[event["event_id"]] = (begin, end)
+                except (AttributeError, KeyError, TypeError, ValueError):
+                    pass
+            if not event.get("thumbnail_url"):
+                return
+            if serial:
+                latest_by_serial.setdefault(serial, event)
+            elif station and channel is not None:
+                latest_by_channel.setdefault((station, channel), event)
+            elif name := self._snapshot_name(event.get("device_name")):
+                latest_by_name.setdefault(name, []).append((station, channel, event))
 
         for event in result.get("events", []):
             index_event(event)
@@ -953,23 +974,20 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                     index_event(event)
                     targeted_events += 1
 
-        # HomeBase Pro can retain an earlier device label in AIC records after the
-        # user renames a camera or separates a shared account. Resolve that alias
-        # only when both sides are unambiguous; never let one doorbell's evidence
-        # populate another doorbell's camera entity.
-        doorbell_devices = [
-            device
-            for device in self.devices.values()
-            if "doorbell" in self._snapshot_name(device.name)
-        ]
-        doorbell_events = [
-            event for name, event in latest_by_name.items() if "doorbell" in name
-        ]
-        unique_doorbell_event = (
-            doorbell_events[0]
-            if len(doorbell_devices) == 1 and len(doorbell_events) == 1
-            else None
-        )
+        cameras = [device for device in self.devices.values() if getattr(device, "is_camera", False)]
+        devices_by_name = {}
+        devices_by_channel = {}
+        for device in cameras:
+            name = self._snapshot_name(device.name)
+            devices_by_name.setdefault(name, []).append(device)
+            station = str(device.properties.get("stationSerialNumber") or "")
+            channel = self._device_channel(device)
+            if station and channel is not None:
+                devices_by_channel.setdefault((station, channel), []).append(device)
+
+        # Preserve the old doorbell alias only when no stable identity contradicts it.
+        doorbells = [device for device in cameras if "doorbell" in self._snapshot_name(device.name)]
+        doorbell_names = [name for name in latest_by_name if "doorbell" in name]
 
         updated = 0
         unchanged = 0
@@ -978,37 +996,29 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         matched_by_channel = 0
         matched_by_name = 0
         pending_thumbnails = []
-        for device in self.devices.values():
-            if not getattr(device, "is_camera", False):
-                continue
+        for device in cameras:
+            station = str(device.properties.get("stationSerialNumber") or "")
+            channel = self._device_channel(device)
             event = latest_by_serial.get(device.serial_no)
-            if event is not None:
+            exact_serial = event is not None
+            if exact_serial:
                 matched_by_serial += 1
+            elif len(devices_by_channel.get((station, channel), ())) == 1:
+                event = latest_by_channel.get((station, channel))
+                if event is not None:
+                    matched_by_channel += 1
             if event is None:
-                station = device.properties.get("stationSerialNumber")
-                channel = self._device_channel(device)
-                if station and channel is not None:
-                    event = latest_by_channel.get((str(station), channel))
-                    if event is not None:
-                        matched_by_channel += 1
-            candidates = []
-            device_name = self._snapshot_name(device.name)
-            if event is None and device_name:
-                candidates = [
-                    candidate
-                    for name, candidate in latest_by_name.items()
-                    if name == device_name or name in device_name or device_name in name
-                ]
-                if candidates:
-                    event = candidates[0]
+                name = self._snapshot_name(device.name)
+                candidates = latest_by_name.get(name, ()) if len(devices_by_name[name]) == 1 else ()
+                if not candidates and doorbells == [device] and len(doorbell_names) == 1:
+                    candidates = latest_by_name[doorbell_names[0]]
+                event = next((
+                    candidate for candidate_station, candidate_channel, candidate in candidates
+                    if (candidate_station is None or candidate_station == station)
+                    and (candidate_channel is None or candidate_channel == channel)
+                ), None)
+                if event is not None:
                     matched_by_name += 1
-            if (
-                event is None
-                and unique_doorbell_event is not None
-                and device is doorbell_devices[0]
-            ):
-                event = unique_doorbell_event
-                matched_by_name += 1
             if event is None:
                 continue
             event_id = event["event_id"]
@@ -1023,6 +1033,30 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             current_time = getattr(device, "image_last_updated", None)
             if current_time is not None and current_time.tzinfo is None:
                 current_time = current_time.replace(tzinfo=timezone.utc)
+            # Only an exact-camera, already validated and cached recording may
+            # upgrade resolution here. Automatic still refresh never fetches video.
+            cached_clip = None
+            frame_offset = 0.0
+            if exact_serial and current_time is not None and snapshot_source_has_capture_time(
+                getattr(device, "snapshot_source", None)
+            ):
+                intervals = intervals_by_serial.get(device.serial_no, {})
+                # Count both endpoints when testing ambiguity: a still on the
+                # shared boundary of adjacent recordings belongs to neither.
+                matches = [key for key, (begin, end) in intervals.items() if begin <= current_time <= end]
+                if matches == [event_id]:
+                    begin, end = intervals[event_id]
+                    _, owner_station, owner_channel = evidence_identity(self._evidence_records.get(event_id, {}))
+                    if (current_time < end and owner_station and (not station or owner_station == station)
+                            and (channel is None or owner_channel is None or owner_channel == channel)):
+                        frame_offset = (current_time - begin).total_seconds()
+                        cached_clip = self._evidence_video_cache.get(event_id)
+            prior_pixels = 0
+            if cached_clip:
+                prior_width, prior_height = snapshot_dimensions(product_snapshot_bytes(device))
+                prior_pixels = prior_width * prior_height
+                if not 0 < prior_pixels < 921_600:
+                    cached_clip = None
             if (
                 event_time is not None
                 and current_time is not None
@@ -1030,6 +1064,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                     getattr(device, "snapshot_source", None)
                 )
                 and event_time <= current_time
+                and not cached_clip
                 and self._valid_snapshot(product_snapshot_bytes(device))
             ):
                 self._last_snapshot_event_ids[device.serial_no] = event_id
@@ -1037,11 +1072,13 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                 continue
             if (
                 self._last_snapshot_event_ids.get(device.serial_no) == event_id
+                and not cached_clip
                 and self._valid_snapshot(product_snapshot_bytes(device))
             ):
                 unchanged += 1
                 continue
-            pending_thumbnails.append((device, event, event_id, event_time))
+            pending_thumbnails.append((device, event, event_id, event_time, cached_clip, prior_pixels,
+                                       current_time, frame_offset))
 
         # Download independent event thumbnails concurrently. A broken signed
         # URL for one camera must not make every later camera wait fifteen
@@ -1049,7 +1086,18 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         thumbnail_semaphore = asyncio.Semaphore(4)
 
         async def download_thumbnail(item):
-            device, event, event_id, event_time = item
+            device, event, event_id, event_time, cached_clip, prior_pixels, current_time, frame_offset = item
+            if cached_clip:
+                try:
+                    async with thumbnail_semaphore:
+                        frame = await self._recording_still(cached_clip, offset_seconds=frame_offset)
+                    width, height = snapshot_dimensions(frame)
+                    if width * height > prior_pixels and self._valid_snapshot(frame):
+                        # The decoded frame was sought at the original still time.
+                        return device, event, event_id, current_time, frame, "image/jpeg"
+                except (ValueError, OSError, RuntimeError, asyncio.TimeoutError):
+                    pass
+                return None
             try:
                 async with thumbnail_semaphore, asyncio.timeout(8):
                     content, content_type = await self.evidence_thumbnail(event_id)
@@ -1062,9 +1110,12 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         thumbnail_results = await asyncio.gather(
             *(download_thumbnail(item) for item in pending_thumbnails)
         )
-        thumbnail_failures = sum(result is None for result in thumbnail_results)
-        for thumbnail in thumbnail_results:
+        for item, thumbnail in zip(pending_thumbnails, thumbnail_results, strict=True):
             if thumbnail is None:
+                if item[4]:
+                    unchanged += 1
+                else:
+                    thumbnail_failures += 1
                 continue
             device, event, event_id, event_time, content, content_type = thumbnail
             device.properties["picture"] = {
@@ -1688,8 +1739,8 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             )
         return best
 
-    async def _recording_still(self, mp4: bytes) -> bytes:
-        """Extract a high-quality still from a stored HomeBase recording."""
+    async def _recording_still(self, mp4: bytes, *, offset_seconds: float = 1.0) -> bytes:
+        """Extract a native still at the requested offset of a saved recording."""
         ffmpeg = await asyncio.to_thread(shutil.which, "ffmpeg")
         if ffmpeg is None:
             raise RuntimeError("Home Assistant ffmpeg is unavailable")
@@ -1709,7 +1760,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                 "error",
                 "-y",
                 "-ss",
-                "1",
+                f"{offset_seconds:.6f}",
                 "-i",
                 input_file,
                 "-frames:v",

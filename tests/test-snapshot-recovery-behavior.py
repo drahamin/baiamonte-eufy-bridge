@@ -103,7 +103,7 @@ def test_rejected_thumbnail_does_not_abort_other_camera_updates():
             if key == "bad": raise Rejected("device_not_supported")
             return b"new", "image/jpeg"
         c = SimpleNamespace(devices=devices,stations={},hass=SimpleNamespace(loop=SimpleNamespace(time=lambda:60)),
-            search_evidence=search,evidence_thumbnail=thumbnail,_targeted_snapshot_refresh_at={},
+            search_evidence=search,evidence_thumbnail=thumbnail,_targeted_snapshot_refresh_at={},_evidence_video_cache={},
             _evidence_records={key:{"serial":key} for key in devices},_last_snapshot_event_ids={},
             _snapshot_name=lambda n:(n or "").lower(),_valid_snapshot=lambda b:b in [b"old",b"new"],
             _device_channel=lambda d:None,_schedule_snapshot_cache_write=lambda:persisted.append(True),
@@ -149,3 +149,106 @@ def test_table_fallback_retains_real_dates_and_excludes_other_days():
     assert not within("2026-11-22T12:00:00Z",start,end)
     assert not within(None,start,end)
     assert not within("invalid",start,end)
+
+
+def test_saved_images_never_reuse_a_different_cameras_serial_or_hub_channel():
+    async def exercise():
+        ns = dict(asyncio=asyncio, datetime=datetime, timedelta=timedelta, timezone=timezone,
+                  product_snapshot_bytes=lambda device: device.properties.get("picture", {}).get("data"),
+                  snapshot_source_has_capture_time=lambda _: True,
+                  snapshot_dimensions=lambda image: (1920, 1080) if image == b"native" else (288, 162))
+        extract("custom_components/eufy_security/snapshot.py", "evidence_identity", ns)
+        refresh = extract("custom_components/eufy_security/coordinator.py", "_refresh_latest_snapshots_unlocked", ns)
+        now = datetime.fromisoformat("2026-12-10T15:06:08.028000+00:00")
+        events = [
+            {"event_id": "west", "device_name": "Backyard east"},
+            {"event_id": "other_channel", "device_name": "Backyard east"},
+            {"event_id": "other_station", "device_name": "Backyard east"},
+            {"event_id": "legacy", "device_name": "Back patio"},
+        ]
+        for event in events:
+            event.update(thumbnail_url="/saved", start=now.isoformat())
+
+        def device(serial, name, station, channel):
+            return SimpleNamespace(
+                serial_no=serial, name=name, is_camera=True,
+                properties={"stationSerialNumber": station, "channel": channel},
+                image_last_updated=None, notify_state_update=lambda: None,
+            )
+
+        east = device("east", "Backyard east", "hub", 1)
+        west = device("west", "Backyard west", "hub", 2)
+        patio = device("patio", "Back patio", "hub", 3)
+        reads = []
+
+        async def search(**_):
+            return {"events": events, "warnings": []}
+
+        async def thumbnail(event_id):
+            reads.append(event_id)
+            return event_id.encode(), "image/jpeg"
+
+        coordinator = SimpleNamespace(
+            devices={camera.serial_no: camera for camera in (east, west, patio)},
+            hass=SimpleNamespace(loop=SimpleNamespace(time=lambda: 0)),
+            search_evidence=search, evidence_thumbnail=thumbnail,
+            _evidence_records={
+                "west": {"device_sn": "west", "station_sn": "hub", "channel": 2},
+                "other_channel": {"station_sn": "hub", "channel": 7},
+                "other_station": {"station_sn": "different-hub"},
+                "legacy": {"station_sn": "hub"},
+            },
+            _snapshot_name=lambda name: (name or "").lower(),
+            _device_channel=lambda camera: camera.properties["channel"],
+            _targeted_snapshot_refresh_at={}, _last_snapshot_event_ids={}, _evidence_video_cache={},
+            _valid_snapshot=bool, _schedule_snapshot_cache_write=lambda: None,
+            async_set_updated_data=lambda _: None, data={},
+        )
+        result = await refresh(coordinator, source="latest", recover_missing=False)
+        assert result["updated"] == 2
+        assert reads == ["west", "legacy"]
+        assert "picture" not in east.properties
+        assert west.properties["picture"]["data"] == b"west"
+        assert patio.properties["picture"]["data"] == b"legacy"
+
+        offsets = []
+
+        async def saved_frame(clip, *, offset_seconds):
+            assert clip == b"validated saved clip"
+            offsets.append(offset_seconds)
+            return b"native"
+
+        # A legacy name match cannot opt into clip extraction. The exact
+        # camera record may replace its same-event thumbnail with native pixels.
+        coordinator._recording_still = saved_frame
+        coordinator._evidence_video_cache["legacy"] = b"validated saved clip"
+        assert (await refresh(coordinator, source="latest", recover_missing=False))["updated"] == 0
+        coordinator._evidence_records["legacy"] = {
+            "source": "aic", "record": {"device_sn": "patio", "station_sn": "hub", "channel": 3},
+        }
+        capture = now + timedelta(seconds=4.917)
+        patio.image_last_updated = capture
+        patio.snapshot_source = "disk_cache:push_motion"
+        assert (await refresh(coordinator, source="latest", recover_missing=False))["updated"] == 0
+        events[-1]["end"] = (now + timedelta(seconds=300.001)).isoformat()
+        assert (await refresh(coordinator, source="latest", recover_missing=False))["updated"] == 0
+        events[-1]["end"] = "2026-12-10T15:06:24.008000+00:00"
+        for start_delta, end_delta in [(3, 7), (4.917, 6), (2, 4.917)]:
+            events.append({
+                "event_id": "conflict",
+                "start": (now + timedelta(seconds=start_delta)).isoformat(),
+                "end": (now + timedelta(seconds=end_delta)).isoformat(),
+            })
+            coordinator._evidence_records["conflict"] = coordinator._evidence_records["legacy"]
+            assert (await refresh(coordinator, source="latest", recover_missing=False))["updated"] == 0
+            events.pop()
+        assert offsets == []
+        reads.clear()
+        result = await refresh(coordinator, source="latest", recover_missing=False)
+        assert result["updated"] == 1
+        assert reads == []
+        assert patio.properties["picture"]["data"] == b"native"
+        assert patio.image_last_updated == capture
+        assert offsets == [4.917]
+
+    asyncio.run(exercise())
