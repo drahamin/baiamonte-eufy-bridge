@@ -1,7 +1,7 @@
 """Behavioral checks for startup, bounded roster views and S380 recovery."""
 import ast
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace, MethodType
 from unittest.mock import AsyncMock
@@ -11,6 +11,7 @@ TREE = ast.parse((ROOT / "custom_components/eufy_security/coordinator.py").read_
 
 
 def load(name, namespace):
+    namespace.setdefault("date", date)
     node = next(n for n in ast.walk(TREE) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == name)
     node.decorator_list = []
     exec(compile(ast.Module(body=[node], type_ignores=[]), "coordinator.py", "exec"), namespace)
@@ -38,7 +39,7 @@ def test_roster_is_returned_even_when_no_recording_matches_window():
         assert result["stations"][0]["people"][0]["ha_persons"][0]["entity_id"] == "person.alice"
         assert result["recordings"] == [] and result["warnings"] == ["table unavailable"]
         assert "ha_persons" not in coordinator._homebase_rosters["hub"]["people"][0]
-        coordinator.search_evidence.assert_awaited_once_with(source="local", days=7, max_results=200, station_serial="", homebase_only=True)
+        coordinator.search_evidence.assert_awaited_once_with(source="local", days=7, max_results=200, station_serial="", homebase_only=True, recording_date=None)
     asyncio.run(exercise())
 
 
@@ -124,4 +125,33 @@ def test_homebase_table_query_skips_standalone_database_endpoints():
         # General event search still supports explicitly advertised standalone DBs.
         await search(coordinator, source="local")
         camera.database_query_local.assert_awaited_once()
+    asyncio.run(exercise())
+
+
+def test_exact_day_homebase_request_targets_only_the_selected_s380_and_skips_aic():
+    async def exercise():
+        search = load("search_evidence", dict(datetime=datetime, timezone=timezone, timedelta=timedelta,
+            asyncio=asyncio, WebSocketConnectionException=ConnectionError))
+        read = load("homebase_tables", dict(datetime=datetime, timezone=timezone))
+        hub = SimpleNamespace(serial_no="hub", model="T8030", name="Barbadori",
+            commands=["database_query_aic_events", "database_query_local"],
+            database_query_aic_events=AsyncMock(), database_query_local=AsyncMock(return_value=[]))
+        other = SimpleNamespace(serial_no="other", model="T9000", name="Pro",
+            commands=["database_query_aic_events"], database_query_aic_events=AsyncMock())
+        coordinator = SimpleNamespace(available=True, stations={"hub": hub, "other": other},
+            devices={"a": SimpleNamespace(serial_no="a", properties={"stationSerialNumber": "hub"}),
+                     "b": SimpleNamespace(serial_no="b", properties={"stationSerialNumber": "other"})},
+            _pro_evidence_lock=asyncio.Lock(), _homebase_rosters={})
+        coordinator.search_evidence = MethodType(search, coordinator)
+        result = await read(coordinator, station_serial="hub", recording_date=date(2026, 12, 10))
+        hub.database_query_local.assert_awaited_once_with(["a"], "20261210", "20261210")
+        hub.database_query_aic_events.assert_not_awaited()
+        other.database_query_aic_events.assert_not_awaited()
+        assert result["recordings"] == [] and result["warnings"] == []
+        try:
+            await read(coordinator, station_serial="other", recording_date=date(2026, 12, 10))
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("An exact-date request must reject a non-S380 station")
     asyncio.run(exercise())

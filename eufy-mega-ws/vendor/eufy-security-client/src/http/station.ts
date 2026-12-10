@@ -16189,9 +16189,13 @@ export class Station extends TypedEmitter<StationEvents> {
     const expectedDeviceSerials = (this.rawStation.devices || [])
       .map((device) => device.device_sn)
       .filter((serial): serial is string => typeof serial === "string" && serial.length > 0);
+    const nativeRecording = extra.mode === "recording" && process.env.BAIAMONTE_PRO_NATIVE_RECORDING === "1";
+    const nativeEvidence = extra.mode !== "snapshot" && extra.mode !== "recording" &&
+      (process.env.BAIAMONTE_PRO_RTC_TRANSPORT || "web") !== "web";
     const request = {
       persistentPath,
-      nativeRtc: (process.env.BAIAMONTE_PRO_RTC_TRANSPORT || "web") !== "web" && extra.mode !== "snapshot" && extra.mode !== "recording"
+      ...(nativeRecording && { nativeRecording }),
+      nativeRtc: nativeRecording || nativeEvidence
         ? await this.api.getNativeRtcRecord(this.getSerial()) : undefined,
       stationSn: this.getSerial(),
       accountId: this.rawStation.member.admin_user_id,

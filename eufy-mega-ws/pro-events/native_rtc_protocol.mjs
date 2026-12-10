@@ -162,3 +162,47 @@ export function c31MotionCommand(channel, direction) {
   }));
   return { body, cmd: 1700, channel };
 }
+
+
+/** Accept only the configured Pro recording's 6001 start/stop on native PRIV1. */
+export function nativeRecordingCommand(frame, config, stop) {
+  if (config.mode !== "recording" || config.nativeRecording !== true ||
+      !Number.isSafeInteger(config.recordId) || config.recordId <= 0 ||
+      !Number.isInteger(config.cameraChannel) || config.cameraChannel < 0 || config.cameraChannel > 254 ||
+      frame.length < 17 || frame.length > 512 || frame.toString("ascii", 0, 4) !== "XZYH" ||
+      frame.readUInt16LE(4) !== 1700 || frame.readUInt32LE(6) !== frame.length - 16 ||
+      frame[10] !== 1 || frame[13] !== 0 ||
+      frame[12] !== (stop ? config.cameraChannel : 10) || frame[14] !== (stop ? 0 : 10)) {
+    throw new Error("Unsupported native stored playback command");
+  }
+  const command = JSON.parse(frame.subarray(16).toString());
+  const data = command?.data;
+  if (!data || command.commandType !== 6001 || Object.keys(command).length !== 2 ||
+      Object.keys(data).length !== 4 || data.record_id !== config.recordId ||
+      data.cmd !== (stop ? 3 : 0) || data.play_speed !== 1 || data.play_type !== 1) {
+    throw new Error("Unsupported native stored playback payload");
+  }
+  return { body: frame.subarray(16), channel: frame[12], flag: frame[14] };
+}
+
+/** Reassemble only length-bounded XZYH playback frames from Wrtc link 4. */
+export function nativePlaybackFrames(emit) {
+  const maxFrame = 4 * 1024 * 1024 + 144;
+  let pending = Buffer.alloc(0);
+  return (fragment) => {
+    if (!fragment.length || pending.length + fragment.length > maxFrame) {
+      throw new Error("Native playback exceeds its frame budget");
+    }
+    pending = Buffer.concat([pending, fragment]);
+    while (pending.length >= 16) {
+      const size = 16 + pending.readUInt32LE(6);
+      const cmd = pending.readUInt16LE(4);
+      if (pending.toString("ascii", 0, 4) !== "XZYH" || size > maxFrame) {
+        throw new Error("Invalid native playback frame");
+      }
+      if (pending.length < size) return;
+      if ([1300, 1302, 1303].includes(cmd)) emit(pending.subarray(0, size));
+      pending = pending.subarray(size);
+    }
+  };
+}

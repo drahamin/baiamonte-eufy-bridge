@@ -11,7 +11,7 @@ import os
 import shutil
 import tempfile
 from urllib.parse import urlparse
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import aiohttp
 from homeassistant.components.persistent_notification import async_create
@@ -345,6 +345,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         station_serial: str = "",
         device_serial: str = "",
         homebase_only: bool = False,
+        recording_date: date | None = None,
     ) -> dict:
         """Search cloud-indexed and, where proven, local HomeBase records."""
         end = datetime.now(timezone.utc)
@@ -395,7 +396,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                 commands = set(station.commands or [])
                 aic_warning = None
                 aic_busy = False
-                if {"database_query_aic_events", "stationDatabaseQueryAicEvents"} & commands:
+                if recording_date is None and {"database_query_aic_events", "stationDatabaseQueryAicEvents"} & commands:
                     try:
                         # The Pro helper has a 60-second outer budget. Do not
                         # cancel its roster/image session after only 25 seconds.
@@ -485,6 +486,8 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                     # Station command capabilities are legacy CommandName values; unlike device
                     # commands, schema 21 does not snake-case them.
                     if "stationDatabaseQueryLocal" not in (station.commands or []):
+                        if recording_date is not None:
+                            return [], station.model, f"{station.model} local: recording index is unavailable"
                         return [], station.model if aic_warning else None, aic_warning
                 serial_numbers = [device_serial] if device_serial else [
                     device.serial_no
@@ -492,14 +495,16 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                     if device.properties.get("stationSerialNumber") == station.serial_no
                 ]
                 if not serial_numbers:
+                    if recording_date is not None:
+                        return [], station.model, f"{station.model} local: no assigned cameras in bridge inventory"
                     return [], None, None
                 local_timeout = 30 if station.model == "T8030" else 15
                 try:
                     async with semaphore, asyncio.timeout(local_timeout):
                         raw = await station.database_query_local(
                             serial_numbers,
-                            start.strftime("%Y%m%d"),
-                            end.strftime("%Y%m%d"),
+                            (recording_date or start).strftime("%Y%m%d"),
+                            (recording_date or end).strftime("%Y%m%d"),
                         )
                     station_events = []
                     for record in raw:
@@ -564,7 +569,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                 if warning:
                     warnings.append(warning)
 
-        if source != "latest":
+        if source != "latest" and recording_date is None:
             events = [event for event in events if event_in_window(event.get("start"), start, end)]
         merged: dict[tuple, dict] = {}
         for event in events:
@@ -622,9 +627,18 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             "events": result,
         }
 
-    async def homebase_tables(self, *, days: int = 1, station_serial: str = "") -> dict:
+    async def homebase_tables(
+        self, *, days: int = 1, station_serial: str = "", recording_date: date | None = None
+    ) -> dict:
         """Read bounded supported tables through the existing authenticated evidence route."""
-        result = await self.search_evidence(source="local", days=days, max_results=200, station_serial=station_serial, homebase_only=True)
+        if recording_date is not None:
+            station = self.stations.get(station_serial)
+            if not station or station.model != "T8030":
+                raise ValueError("A recording date requires the serial of a configured S380 HomeBase.")
+        result = await self.search_evidence(
+            source="local", days=days, max_results=200, station_serial=station_serial,
+            homebase_only=True, recording_date=recording_date,
+        )
         stations = []
         for station in self.stations.values():
             if station_serial and station.serial_no != station_serial:
@@ -644,8 +658,11 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                              "roster_status": cached.get("status", "loaded") if cached else "not_returned",
                              "connector": dict((cached or {}).get("connector", {})),
                              "last_attempt_status": (cached or {}).get("last_attempt_status", "not_read")})
-        return {"stations": stations, "recordings": result["events"], "warnings": result.get("warnings", []),
-                "updated_at": datetime.now(timezone.utc).isoformat(), "limit": 200}
+        response = {"stations": stations, "recordings": result["events"], "warnings": result.get("warnings", []),
+                    "updated_at": datetime.now(timezone.utc).isoformat(), "limit": 200}
+        if recording_date is not None:
+            response["recording_date"] = recording_date.isoformat()
+        return response
 
     def _remember_evidence(self, event_id: str, source: str, record: dict) -> None:
         """Keep bounded raw lookup material in memory for protected media requests."""

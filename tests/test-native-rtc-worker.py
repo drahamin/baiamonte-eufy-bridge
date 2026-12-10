@@ -160,3 +160,35 @@ def test_native_worker_readiness_releases_queued_media(monkeypatch, tmp_path):
             await oracle.close()
 
     asyncio.run(exercise())
+
+
+def test_opt_in_native_recording_does_not_fall_back_to_web_or_live():
+    import ast
+    import os
+
+    helper_path = PATH.with_name("pro_event_helper.py")
+    entry = next(n for n in ast.parse(helper_path.read_text()).body
+                 if isinstance(n, ast.AsyncFunctionDef) and n.name == "run_with_native")
+    calls = []
+
+    async def native(config, helper):
+        calls.append(config["recordId"])
+        raise RuntimeError("native link closed")
+
+    async def forbidden(*args, **kwargs):
+        raise AssertionError("An explicit native saved playback must stay on its own route")
+
+    def load(*, recording=False):
+        assert recording
+        return native
+
+    namespace = dict(Any=object, os=os, load_native_runner=load, run_recording_with_recovery=forbidden,
+                     run=forbidden, run_c31_snapshot=forbidden, __name__=__name__)
+    exec(compile(ast.Module(body=[entry], type_ignores=[]), str(helper_path), "exec"), namespace)
+    config = {"mode": "recording", "nativeRecording": True, "nativeRtc": {"synthetic": True}, "recordId": 42}
+    with pytest.raises(RuntimeError, match="native link closed"):
+        asyncio.run(namespace["run_with_native"](config))
+    assert calls == [42]
+    with pytest.raises(RuntimeError, match="saved-recording route unavailable"):
+        asyncio.run(namespace["run_with_native"]({**config, "nativeRtc": None}))
+    assert calls == [42]

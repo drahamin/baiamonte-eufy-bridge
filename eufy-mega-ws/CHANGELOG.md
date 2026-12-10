@@ -1,3 +1,9 @@
+## 1.6.122 — Opt-in native saved playback and exact-day S380 reads
+
+Add an experimental Pro saved-recording transport over native PRIV1. Only the selected recording's start and stop are allowed, and a completed recording must still pass the existing full video validation. The bridge option `pro_native_recording` defaults off.
+
+Companion 9.6.78 adds `recording_date` to the administrator-only `homebase_tables` service. A date requires one configured S380 station serial and queries only that HomeBase for its local calendar day, without exposing the loopback command socket.
+
 ## 1.6.121 — Saved HomeBase transport recovery
 
 Retry a HomeBase Pro recording connection once using alternate signalling and TCP relay when the original call ends before playback is dispatched. Include bounded connection-stage diagnostics and continue to require a complete validated recording.

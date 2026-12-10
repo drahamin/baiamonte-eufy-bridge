@@ -136,6 +136,9 @@ if bashio::config.has_value 'username' && bashio::config.has_value 'password'; t
     if bashio::config.has_value 'pro_rtc_transport'; then
         export BAIAMONTE_PRO_RTC_TRANSPORT="$(bashio::config 'pro_rtc_transport')"
     fi
+    if bashio::config.true 'pro_native_recording'; then
+        export BAIAMONTE_PRO_NATIVE_RECORDING=1
+    fi
     export BAIAMONTE_PRO_SIGNALING_MODE="scall"
     if bashio::config.has_value 'pro_signalling_mode'; then
         export BAIAMONTE_PRO_SIGNALING_MODE="$(bashio::config 'pro_signalling_mode')"

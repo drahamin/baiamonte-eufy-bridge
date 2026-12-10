@@ -24,7 +24,10 @@ class NativeOracle:
         self.write({"operation":"initialize", "config":self.config})
         waiting = [asyncio.create_task(self.ready.wait()), asyncio.create_task(self.failure.wait())]
         try:
-            await asyncio.wait(waiting, timeout=23 if self.config.get("mode") == "live" else 30 if os.environ.get("BAIAMONTE_PRO_RTC_TRANSPORT")=="native" else 10, return_when=asyncio.FIRST_COMPLETED)
+            timeout = 23 if self.config.get("mode") == "live" else 10
+            if self.config.get("mode") == "recording" or os.environ.get("BAIAMONTE_PRO_RTC_TRANSPORT") == "native":
+                timeout = 30
+            await asyncio.wait(waiting, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
             if not self.ready.is_set() or self.failure.is_set():
                 raise RuntimeError(f"Native RTC control connection unavailable ({self.failure_phase})")
         finally:
@@ -242,3 +245,53 @@ async def run_native_live(config, helper):
         )
         helper.log("Native RTC diagnostics: " + json.dumps(oracle.diagnostics, separators=(",", ":")))
     return {}
+
+
+async def run_native_recording(config, helper):
+    """Read one exact saved recording through the station control/playback link."""
+    oracle = NativeOracle(config)
+    collector = helper.RecordingCollector(config, oracle)
+    tasks = []
+
+    async def consume():
+        while not collector.done.is_set():
+            link, frame = await oracle.frames.get()
+            if link == 0:
+                collector.add_ack(frame, link)
+            elif link == 4:
+                await collector.add_media(frame, link)
+
+    try:
+        await oracle.start()
+        collector.send_initial()
+        tasks = [asyncio.create_task(consume()), asyncio.create_task(collector.done.wait()),
+                 asyncio.create_task(oracle.failure.wait())]
+        done, _ = await asyncio.wait(tasks, timeout=95, return_when=asyncio.FIRST_COMPLETED)
+        if tasks[0] in done:
+            tasks[0].result()
+        if collector.error:
+            raise collector.error
+        if not collector.buffer.complete:
+            raise RuntimeError("Native RTC saved recording did not complete")
+    finally:
+        if collector.metadata_finish_task:
+            collector.metadata_finish_task.cancel()
+            await asyncio.gather(collector.metadata_finish_task, return_exceptions=True)
+        try:
+            collector.stop()
+            if collector.stop_sent:
+                await asyncio.sleep(0.15)
+        except (BrokenPipeError, ConnectionError, RuntimeError):
+            pass
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await oracle.close()
+        counts = oracle.diagnostics["counts"]
+        counts.update(start_sent=int(collector.start_sent), start_accepted=int(collector.start_accepted),
+                      ack_error=collector.ack_error, media_packets=collector.buffer.packets,
+                      complete=int(collector.buffer.complete),
+                      expected_frames=collector.buffer.expected_frames or 0)
+        helper.log("Pro recording diagnostics: " + json.dumps(oracle.diagnostics, separators=(",", ":")))
+    await asyncio.to_thread(collector.validate)
+    return {"data": collector.result(), "liveStreamsStarted": 0, "transport": "native"}

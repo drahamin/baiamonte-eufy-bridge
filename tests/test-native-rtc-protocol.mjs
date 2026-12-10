@@ -73,3 +73,42 @@ test("native C31 PTZ issues a single camera-addressed step and rejects sweep", (
   for (const d of [0, 5, "1", null]) assert.throws(() => c31MotionCommand(8, d));
   assert.throws(() => c31MotionCommand(255, 1));
 });
+
+import { nativeRecordingCommand, nativePlaybackFrames } from "../eufy-mega-ws/pro-events/native_rtc_protocol.mjs";
+
+function xzyh(cmd, body, { channel = 10, flag = 10 } = {}) {
+  const header = Buffer.alloc(16);
+  header.write("XZYH");
+  header.writeUInt16LE(cmd, 4);
+  header.writeUInt32LE(body.length, 6);
+  header[10] = 1;
+  header[12] = channel;
+  header[14] = flag;
+  return Buffer.concat([header, body]);
+}
+
+test("native playback admits only the selected saved recording and never a live command", () => {
+  const config = { mode: "recording", nativeRecording: true, recordId: 42, cameraChannel: 8 };
+  const payload = { commandType: 6001, data: { cmd: 0, play_speed: 1, play_type: 1, record_id: 42 } };
+  const wire = xzyh(1700, Buffer.from(JSON.stringify(payload)));
+  assert.deepEqual(nativeRecordingCommand(wire, config, false), { body: wire.subarray(16), channel: 10, flag: 10 });
+  assert.throws(() => nativeRecordingCommand(wire, { ...config, recordId: 43 }, false));
+  assert.throws(() => nativeRecordingCommand(wire, { ...config, mode: "live" }, false));
+  assert.throws(() => nativeRecordingCommand(wire, config, true));
+  const live = xzyh(1700, Buffer.from(JSON.stringify({ ...payload, commandType: 1000 })));
+  assert.throws(() => nativeRecordingCommand(live, config, false));
+  const stop = xzyh(1700, Buffer.from(JSON.stringify({ ...payload, data: { ...payload.data, cmd: 3 } })), {channel: 8, flag: 0});
+  assert.deepEqual(nativeRecordingCommand(stop, config, true), { body: stop.subarray(16), channel: 8, flag: 0 });
+});
+
+test("native playback assembles fragmented media and completion frames, not other commands", () => {
+  const seen = [];
+  const receive = nativePlaybackFrames((frame) => seen.push(Buffer.from(frame)));
+  const video = xzyh(1300, Buffer.alloc(64));
+  const end = xzyh(1303, Buffer.alloc(0));
+  receive(video.subarray(0, 15));
+  assert.equal(seen.length, 0);
+  receive(Buffer.concat([video.subarray(15), xzyh(1350, Buffer.alloc(2)), end]));
+  assert.deepEqual(seen, [video, end]);
+  assert.throws(() => receive(Buffer.alloc(16)));
+});
