@@ -1,3 +1,8 @@
+## 1.6.144 / Companion 9.6.81 — Bound C31 live startup waits
+
+- Limit admission waits for C31 cameras attached to HomeBase Pro, without starting or stopping a camera when admission times out.
+- Retire failed native sessions promptly and retain sanitized diagnostics on successful sessions.
+
 ## 1.6.143 — HomeBase Pro saved playback candidate handling
 
 - Preserve validated peer ICE candidates on the saved-playback fallback while keeping local transport TURN-only.
