@@ -272,12 +272,51 @@ it("discovers an authenticated shared-only camera, deduplicates the default row 
         house_infos: [{ house_id: "denied-home" }, { house_id: "guest-home" }, { house_id: "guest-home" }],
       }),
       getSharedHomeInventoryDecrypted: read,
+      getDeviceRelationsDecrypted: async () => ({ devices: [] }),
     }),
   });
   const devices = await transition.getSharedGuestCameras();
   expect(read.mock.calls).toEqual([[undefined], ["denied-home"], ["guest-home"]]);
   expect(devices).toHaveLength(2);
   expect(devices.every((device) => device.house_id === "guest-home")).toBe(true);
+});
+
+it("discovers only explicitly guest-marked relation devices and counts each source without identifiers", async () => {
+  const transition = new MegaTransition(host);
+  const relationDevice = { ...sharedGuest, device_sn: "T8170RELATION000", member: undefined };
+  const getDeviceRelationsDecrypted = jest.fn(async () => ({ data: { devices: [
+    { device: relationDevice, member: { member_type: 0 }, house_id: "guest-home" },
+    { device: { ...relationDevice, device_sn: "T8170RELATION001" } },
+    { device: { ...relationDevice, device_sn: "T8170RELATION002", member: { member_type: 1 } }, member: { member_type: 0 } },
+    { device: { ...relationDevice, device_sn: "T8170RELATION003", member: { member_type: 2 } } },
+    { device: { ...relationDevice, device_sn: "T8170RELATION004", device_type: -1 }, member: { member_type: 0 } },
+    { device: { ...relationDevice, device_sn: "T8170RELATION005", house_id: "elsewhere" },
+      member: { member_type: 0 }, house_id: "guest-home" },
+    { device: sharedGuest, member: { member_type: 0 } },
+  ] } }));
+  Object.assign(transition, {
+    megaLoggedIn: true,
+    getMegaApi: async () => ({
+      getSharedHomeScopesDecrypted: async () => ({ house_infos: [{ house_id: "guest-home" }] }),
+      getSharedHomeInventoryDecrypted: async (id?: string) => id ? { devices: [sharedGuest] } : { unknown: [] },
+      getDeviceRelationsDecrypted,
+    }),
+  });
+  const rows = await transition.getSharedGuestCameras();
+  expect(getDeviceRelationsDecrypted).toHaveBeenCalledTimes(1);
+  expect(getDeviceRelationsDecrypted).toHaveBeenCalledWith("", 7);
+  expect(rows.map(row => row.device_sn)).toEqual([sharedGuest.device_sn, relationDevice.device_sn]);
+  expect(rows[1]).toMatchObject({ house_id: "guest-home", station_sn: "", params: [], permission: {}, baiamonte_read_only: true });
+  expect(JSON.stringify(rows)).not.toContain("do-not-copy");
+  expect(mockLogger.info).toHaveBeenLastCalledWith("Shared Eufy Home discovery", expect.objectContaining({
+    guests: 2, unavailable: 0, sources: {
+      homeDefault: expect.objectContaining({ unexpectedEnvelope: 1, rows: 0 }),
+      homeScoped: expect.objectContaining({ rows: 1, accepted: 1 }),
+      deviceRelations: expect.objectContaining({ rows: 7, nested: 7, accepted: 2, missingRole: 1, conflictingRole: 1,
+        otherRole: 1, invalidCamera: 1, scopeMismatch: 1 }),
+    },
+  }));
+  expect(JSON.stringify(mockLogger.info.mock.calls.at(-1))).not.toMatch(/T8170|guest-home|do-not-copy/);
 });
 
 it("scopes the saved-event request to the discovered Home and filters unrelated cameras", async () => {

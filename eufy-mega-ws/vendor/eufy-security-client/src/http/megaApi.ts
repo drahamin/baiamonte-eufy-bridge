@@ -1199,8 +1199,9 @@ export class MegaHTTPApi {
   }
 
   /** {@link call} + decrypt the `data` field. Throws on non-zero code. */
-  public async callDecrypted(service: string, path: string, payload: unknown = {}): Promise<unknown> {
-    const { result, identity } = await this.callWithIdentity(this.clusterHost(service), path, payload);
+  public async callDecrypted(service: string, path: string, payload: unknown = {}, category?: "eufy_home"): Promise<unknown> {
+    const { result, identity } = await this.callWithIdentity(this.clusterHost(service), path, payload,
+      undefined, undefined, category ? { category } : undefined);
     if (result.code !== 0) throw new Error(`${path} failed: ${result.code} ${result.msg}`);
     if (typeof result.data !== "string") {
       rootHTTPLogger.warn("MegaApi response data is not an encrypted string (protocol drift?)", { path });
@@ -1494,7 +1495,7 @@ export class MegaHTTPApi {
     return this.callDecrypted("devicerelation", "/app/devicerelation/get_device_list", {
       house_id: houseId,
       attribute,
-    });
+    }, "eufy_home");
   }
 
   /** Rich per-device descriptors used by the v6 app to decide which properties/actions exist. */

@@ -9,7 +9,7 @@ values, and firmware URLs are not recorded.
 | Service | Path | Request | Relevant response data |
 | --- | --- | --- | --- |
 | house | `/app/house/get_devs_list` | `house_id`, `categories[]`, `add_pns[]` | `devices[]`, `groups[]`; security inventory devices contain numeric `params[].param_type` values |
-| devicerelation | `/app/devicerelation/get_device_list` | `attribute`, `house_id` | `data.devices[]` AIOT relation records |
+| devicerelation | `/app/devicerelation/get_device_list` | `attribute: 7`, `house_id: ""` for the account-wide list, `category: eufy_home` header | `data.devices[]` relation records wrapping `device` |
 | devicerelation | `/app/devicerelation/get_devices_info` | `attribute`, `house_id` | `data.devices[]` richer AIOT device records |
 | things | `/app/things/get_product_data_point` | `code` | `data.data_point_list[]` |
 | ota | `/app/ota/get_rom_version` | `device_type`, `device_sn`, `category` | one ROM metadata record |
@@ -18,6 +18,14 @@ values, and firmware URLs are not recorded.
 Current Mega modules do not all unwrap the encrypted response to the same depth. Catalogs and
 device relations can retain one or more `data` wrappers. The bridge therefore resolves only an
 exact expected array name through a bounded set of known wrappers (`data`, `result`, `payload`).
+
+The upstream [device relation client](https://github.com/mega-yfue/eufy-sdk/blob/main/src/transport/http/mega-client.ts)
+documents the account-wide response for owned and shared devices. The bridge queries it after Home discovery
+but does not infer guest access from membership in the response. A recognized camera must carry an explicit,
+consistent guest role (`member.member_type: 0`) to be projected as a read-only device without a station
+session. Home-specific evidence is scoped only to a Home ID that the authenticated account itself returned.
+The bridge logs only aggregate counts by source, including missing/other/conflicting role, malformed camera,
+unexpected envelope, and unavailable source; it does not log the camera, account, or Home details.
 
 One catalog descriptor contains `code`, `dp_id`, `name`, `mode`, `data_type`, `desc`, `property`,
 `create_time`, and `update_time`. One AIOT named parameter contains `param_name`, `param_value`,

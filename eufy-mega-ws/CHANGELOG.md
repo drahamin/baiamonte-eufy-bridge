@@ -1,3 +1,8 @@
+## 1.6.145 — Discover account-level Eufy camera shares
+
+- Include explicitly guest-shared camera records returned by the authenticated device relation list. Preserve existing devices and keep guest discovery read-only.
+- Report aggregate discovery results without identifiers or credentials.
+
 ## 1.6.144 / Companion 9.6.81 — Bound C31 live startup waits
 
 - Limit admission waits for C31 cameras attached to HomeBase Pro, without starting or stopping a camera when admission times out.
