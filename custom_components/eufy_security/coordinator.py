@@ -871,24 +871,19 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         result = await self.search_evidence(source=source, days=7, max_results=500)
         latest_by_serial: dict[str, dict] = {}
         latest_by_channel: dict[tuple[str, int], dict] = {}
-        latest_by_name: dict[str, dict] = {}
+        latest_by_name: dict[str, list[tuple[str | None, int | None, dict]]] = {}
 
         def index_event(event: dict) -> None:
             if not event.get("thumbnail_url"):
                 return
             retained = self._evidence_records.get(event.get("event_id"), {})
             serial, station, channel = evidence_identity(retained)
-            if serial and serial not in latest_by_serial:
-                latest_by_serial[serial] = event
-            if (
-                station
-                and channel is not None
-                and (station, channel) not in latest_by_channel
-            ):
-                latest_by_channel[(station, channel)] = event
-            name = self._snapshot_name(event.get("device_name"))
-            if name and name not in latest_by_name:
-                latest_by_name[name] = event
+            if serial:
+                latest_by_serial.setdefault(serial, event)
+            elif station and channel is not None:
+                latest_by_channel.setdefault((station, channel), event)
+            elif name := self._snapshot_name(event.get("device_name")):
+                latest_by_name.setdefault(name, []).append((station, channel, event))
 
         for event in result.get("events", []):
             index_event(event)
@@ -953,23 +948,20 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                     index_event(event)
                     targeted_events += 1
 
-        # HomeBase Pro can retain an earlier device label in AIC records after the
-        # user renames a camera or separates a shared account. Resolve that alias
-        # only when both sides are unambiguous; never let one doorbell's evidence
-        # populate another doorbell's camera entity.
-        doorbell_devices = [
-            device
-            for device in self.devices.values()
-            if "doorbell" in self._snapshot_name(device.name)
-        ]
-        doorbell_events = [
-            event for name, event in latest_by_name.items() if "doorbell" in name
-        ]
-        unique_doorbell_event = (
-            doorbell_events[0]
-            if len(doorbell_devices) == 1 and len(doorbell_events) == 1
-            else None
-        )
+        cameras = [device for device in self.devices.values() if getattr(device, "is_camera", False)]
+        devices_by_name = {}
+        devices_by_channel = {}
+        for device in cameras:
+            name = self._snapshot_name(device.name)
+            devices_by_name.setdefault(name, []).append(device)
+            station = str(device.properties.get("stationSerialNumber") or "")
+            channel = self._device_channel(device)
+            if station and channel is not None:
+                devices_by_channel.setdefault((station, channel), []).append(device)
+
+        # Preserve the old doorbell alias only when no stable identity contradicts it.
+        doorbells = [device for device in cameras if "doorbell" in self._snapshot_name(device.name)]
+        doorbell_names = [name for name in latest_by_name if "doorbell" in name]
 
         updated = 0
         unchanged = 0
@@ -978,37 +970,28 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         matched_by_channel = 0
         matched_by_name = 0
         pending_thumbnails = []
-        for device in self.devices.values():
-            if not getattr(device, "is_camera", False):
-                continue
+        for device in cameras:
+            station = str(device.properties.get("stationSerialNumber") or "")
+            channel = self._device_channel(device)
             event = latest_by_serial.get(device.serial_no)
             if event is not None:
                 matched_by_serial += 1
+            elif len(devices_by_channel.get((station, channel), ())) == 1:
+                event = latest_by_channel.get((station, channel))
+                if event is not None:
+                    matched_by_channel += 1
             if event is None:
-                station = device.properties.get("stationSerialNumber")
-                channel = self._device_channel(device)
-                if station and channel is not None:
-                    event = latest_by_channel.get((str(station), channel))
-                    if event is not None:
-                        matched_by_channel += 1
-            candidates = []
-            device_name = self._snapshot_name(device.name)
-            if event is None and device_name:
-                candidates = [
-                    candidate
-                    for name, candidate in latest_by_name.items()
-                    if name == device_name or name in device_name or device_name in name
-                ]
-                if candidates:
-                    event = candidates[0]
+                name = self._snapshot_name(device.name)
+                candidates = latest_by_name.get(name, ()) if len(devices_by_name[name]) == 1 else ()
+                if not candidates and doorbells == [device] and len(doorbell_names) == 1:
+                    candidates = latest_by_name[doorbell_names[0]]
+                event = next((
+                    candidate for candidate_station, candidate_channel, candidate in candidates
+                    if (candidate_station is None or candidate_station == station)
+                    and (candidate_channel is None or candidate_channel == channel)
+                ), None)
+                if event is not None:
                     matched_by_name += 1
-            if (
-                event is None
-                and unique_doorbell_event is not None
-                and device is doorbell_devices[0]
-            ):
-                event = unique_doorbell_event
-                matched_by_name += 1
             if event is None:
                 continue
             event_id = event["event_id"]
