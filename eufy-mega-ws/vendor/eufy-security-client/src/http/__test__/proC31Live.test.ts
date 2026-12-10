@@ -96,27 +96,48 @@ it.each([false, true])("binds the authenticated C31 worker and scopes the longer
   }
 });
 
-it("waits once for a stored image with a five-second ceiling", async () => {
+it.each([
+  ["stored-image", 5_000],
+  ["event-index", 12_000],
+])("waits once for an active %s read up to %s milliseconds", async (operation, waitMs) => {
   jest.useFakeTimers();
   const station = {
     getSerial: () => "station", isStationHomeBasePro: () => true,
-    proOperation: "stored-image",
-    proStoredImageCompletion: new Promise<void>(() => undefined),
-    proLiveWaitingForImage: false,
+    proOperation: operation,
+    proReadCompletion: new Promise<void>(() => undefined),
+    proLiveWaitingForRead: false,
   };
   const device = { getStationSerial: () => "station", getModel: () => "T817L" };
-  const defer = Station.prototype.deferC31LiveForStoredImage.bind(station as never);
+  const defer = Station.prototype.deferC31LiveForCurrentRead.bind(station as never);
   try {
     const waiting = defer(device as never);
-    expect(station.proLiveWaitingForImage).toBe(true);
+    expect(station.proLiveWaitingForRead).toBe(true);
     expect(() => defer(device as never)).toThrow("busy");
     const expired = expect(waiting).rejects.toThrow("busy");
-    await jest.advanceTimersByTimeAsync(5000);
+    await jest.advanceTimersByTimeAsync(waitMs);
     await expired;
-    expect(station.proLiveWaitingForImage).toBe(false);
-    station.proOperation = "event-index";
+    expect(station.proLiveWaitingForRead).toBe(false);
+    station.proOperation = "recording";
     expect(defer(device as never)).toBeUndefined();
   } finally {
     jest.useRealTimers();
   }
+});
+
+
+it("releases a waiting C31 preview as soon as the event index finishes", async () => {
+  let finishRead!: () => void;
+  const station = {
+    getSerial: () => "station", isStationHomeBasePro: () => true,
+    proOperation: "event-index",
+    proReadCompletion: new Promise<void>(resolve => { finishRead = resolve; }),
+    proLiveWaitingForRead: false,
+  };
+  const device = { getStationSerial: () => "station", getModel: () => "T817L" };
+  const deferred = Station.prototype.deferC31LiveForCurrentRead.call(station as never, device as never);
+  expect(deferred).toBeDefined();
+  expect(station.proLiveWaitingForRead).toBe(true);
+  finishRead();
+  await deferred;
+  expect(station.proLiveWaitingForRead).toBe(false);
 });

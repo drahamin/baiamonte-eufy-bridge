@@ -296,11 +296,11 @@ export class DeviceMessageHandler {
         return client.schemaVersion >= 13 ? { async: true } : {};
       case DeviceCommand.startLivestream:
         if (client.schemaVersion >= 2) {
-          const storedImage = station.deferC31LiveForStoredImage(device);
-          if (storedImage) {
+          const currentRead = station.deferC31LiveForCurrentRead(device);
+          if (currentRead) {
             client.pendingLivestream.add(serialNumber);
             try {
-              await storedImage;
+              await currentRead;
               if (!client.pendingLivestream.has(serialNumber) || !client.isConnected)
                 return client.schemaVersion >= 13 ? { async: false } : {};
             } finally {

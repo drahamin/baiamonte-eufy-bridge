@@ -245,8 +245,8 @@ export class Station extends TypedEmitter<StationEvents> {
   private reconnectTimeout?: NodeJS.Timeout;
   private terminating = false;
   private proOperation?: "recording" | "live" | "stored-image" | "event-index" | "snapshot";
-  private proStoredImageCompletion?: Promise<void>;
-  private proLiveWaitingForImage = false;
+  private proReadCompletion?: Promise<void>;
+  private proLiveWaitingForRead = false;
   private proLive?: { channel: number; stop: () => void; move?: (direction: PanTiltDirection) => Promise<void> };
   private standaloneRecordingBusy = false;
   private standaloneClips = new Map<string, { record: StoredCameraClip; expires: number }>();
@@ -8389,22 +8389,25 @@ export class Station extends TypedEmitter<StationEvents> {
       this.p2pSession.isLiveStreaming(device.getChannel());
   }
 
-  /** Let one C31 preview wait briefly for an already running HomeBase stored-image read. */
-  public deferC31LiveForStoredImage(device: Device): Promise<void> | undefined {
+  /** Let one C31 preview wait for an already running HomeBase read to release its slot. */
+  public deferC31LiveForCurrentRead(device: Device): Promise<void> | undefined {
+    const operation = this.proOperation;
     if (device.getStationSerial() !== this.getSerial() || device.getModel() !== "T817L" ||
-        !this.isStationHomeBasePro() || this.proOperation !== "stored-image" ||
-        !this.proStoredImageCompletion) return undefined;
-    if (this.proLiveWaitingForImage) throw new StationBusyError();
-    this.proLiveWaitingForImage = true;
+        !this.isStationHomeBasePro() || !this.proReadCompletion ||
+        (operation !== "stored-image" && operation !== "event-index")) return undefined;
+    if (this.proLiveWaitingForRead) throw new StationBusyError();
+    this.proLiveWaitingForRead = true;
+    const waitMs = operation === "event-index" ? 12_000 : 5_000;
+    rootHTTPLogger.info("HomeBase Pro C31 preview waiting for its media slot", { operation, waitMs });
     let timer: NodeJS.Timeout | undefined;
     return Promise.race([
-      this.proStoredImageCompletion,
+      this.proReadCompletion,
       new Promise<void>((_, reject) => {
-        timer = setTimeout(() => reject(new StationBusyError()), 5000);
+        timer = setTimeout(() => reject(new StationBusyError()), waitMs);
       }),
     ]).finally(() => {
       clearTimeout(timer);
-      this.proLiveWaitingForImage = false;
+      this.proLiveWaitingForRead = false;
     });
   }
 
@@ -8423,6 +8426,9 @@ export class Station extends TypedEmitter<StationEvents> {
     const python = process.env.BAIAMONTE_PRO_EVENT_PYTHON || "python3";
     const nativeLive = process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE === "1";
     const nativePtz = nativeLive && process.env.BAIAMONTE_PRO_C31_NATIVE_PTZ === "1";
+    const startedAt = Date.now();
+    const transport = nativeLive ? "native" : "web";
+    rootHTTPLogger.info("HomeBase Pro C31 live worker requested", { transport });
     const worker: ChildProcessWithoutNullStreams = spawn(python, [helper, ...(nativePtz ? ["--native-live-control"] : [])], { stdio: "pipe" });
     const video = new PassThrough();
     let metadataHeader = Buffer.alloc(0);
@@ -8486,7 +8492,7 @@ export class Station extends TypedEmitter<StationEvents> {
       video.end();
       this.proLive = undefined;
       this.proOperation = undefined;
-      if (!announced && !stopping) {
+      if (!announced) {
         const marker = "Native RTC diagnostics: ";
         const line = diagnostics.split("\n").findLast((entry) => entry.includes(marker));
         const match = line?.slice(line.indexOf(marker) + marker.length).match(
@@ -8494,7 +8500,9 @@ export class Station extends TypedEmitter<StationEvents> {
         );
         rootHTTPLogger.warn("HomeBase Pro live worker closed without a decodable frame", {
           code,
-          transport: nativeLive ? "native" : "web",
+          transport,
+          stopped: stopping,
+          elapsedMs: Date.now() - startedAt,
           ...(match && { diagnostics: match[0] }),
         });
       }
@@ -8516,6 +8524,7 @@ export class Station extends TypedEmitter<StationEvents> {
         }
         chunk = chunk.subarray(take);
         announced = true;
+        rootHTTPLogger.info("HomeBase Pro C31 first live frame", { transport, elapsedMs: Date.now() - startedAt });
         this.onStartLivestream(channel, {
           videoCodec: codec === 0 ? VideoCodec.H264 : VideoCodec.H265,
           videoWidth: width,
@@ -15968,7 +15977,7 @@ export class Station extends TypedEmitter<StationEvents> {
       }
       this.proOperation = "stored-image";
       const now = new Date();
-      this.proStoredImageCompletion = this.runProRequest(helper, now, now, 1, { mode: "image", file: cover_path })
+      this.proReadCompletion = this.runProRequest(helper, now, now, 1, { mode: "image", file: cover_path })
         .then((response) => {
           const value = (response as { data?: { image?: { data?: unknown } } })?.data?.image?.data;
           if (typeof value !== "string" || value.length > 11_184_816 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) {
@@ -15987,7 +15996,7 @@ export class Station extends TypedEmitter<StationEvents> {
           this.onImageDownload(cover_path, Buffer.alloc(0));
         })
         .finally(() => {
-          this.proStoredImageCompletion = undefined;
+          this.proReadCompletion = undefined;
           this.proOperation = undefined;
         });
       return;
@@ -16073,7 +16082,7 @@ export class Station extends TypedEmitter<StationEvents> {
         throw new StationBusyError("A HomeBase Pro event query is already running");
       }
       this.proOperation = "event-index";
-      this.databaseQueryAicEventsWebRtc(helper, startDate, endDate, count)
+      this.proReadCompletion = this.databaseQueryAicEventsWebRtc(helper, startDate, endDate, count)
         .catch((err) => {
           rootHTTPLogger.warn("HomeBase Pro WebRTC event query unavailable", {
             error: getError(ensureError(err)),
@@ -16083,6 +16092,7 @@ export class Station extends TypedEmitter<StationEvents> {
           failureCallback?.();
         })
         .finally(() => {
+          this.proReadCompletion = undefined;
           this.proOperation = undefined;
         });
       return;
