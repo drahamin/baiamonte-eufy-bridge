@@ -1262,11 +1262,12 @@ export class MegaHTTPApi {
     if (!/^app-event-(us|eu|ie)-pr\.eufy\.com$/.test(host))
       throw new Error("Unsupported event service region");
     const end = Math.trunc(Date.now() / 1000);
+    const home = houseId && /^[a-zA-Z0-9_-]{1,128}$/.test(houseId) ? houseId : undefined;
     const { result, identity } = await this.callWithIdentity(host, "/app/events/list", {
       device_sns: [serial], station_sns: [], start_time: end - 7 * 86400, end_time: end,
-      house_id: houseId && /^[a-zA-Z0-9_-]{1,128}$/.test(houseId) ? houseId : null,
+      ...(home ? { house_id: home } : {}),
       num: 40, id: 0, id_type: 1, is_favorite: false,
-      storage: StorageType.LOCAL, shared: true, pullup: true, exclude_guest: false, transaction: 0,
+      storage: StorageType.NONE, shared: true, pullup: true, exclude_guest: false, transaction: 0,
       categories: [], add_pns: [],
     }, AbortSignal.timeout(12_000), token, { category: "eufy_security" });
     if (result.code !== 0) {

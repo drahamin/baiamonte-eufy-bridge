@@ -1,6 +1,6 @@
 ## 1.6.164 — Use the Security event-list request settings for Guest cameras
 
-- Send the Security category and the app's initial transaction and category-filter values.
+- Send the Security category and the app's initial cursor and storage-selector values.
 - Keep the query scoped to the one shared camera with no station targets.
 
 ## 1.6.163 — Use the app's Guest saved-event index
