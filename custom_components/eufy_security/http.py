@@ -280,21 +280,30 @@ class OwnedPreviewView(HomeAssistantView):
         try:
             header = Message()
             header["Content-Type"] = entity.ffmpeg.ffmpeg_stream_content_type
-            boundary = header.get_boundary()
-            if (header.get_content_type() != "multipart/x-mixed-replace" or not boundary
-                    or re.fullmatch(r"[0-9A-Za-z'_()+,./:=?-]{1,70}", boundary) is None):
-                raise web.HTTPBadGateway(text="Camera preview returned no multipart boundary")
+            if header.get_content_type() != "multipart/x-mixed-replace":
+                raise web.HTTPBadGateway(text="Camera preview is not multipart video")
             source = await entity.stream_source()
             if not source or not await entity.product.wait_for_live_relay() or not is_owner():
                 raise web.HTTPConflict(text="Owned camera relay is unavailable")
             async with asyncio.timeout(15):
                 await stream.open_camera(source)
                 reader = await stream.get_reader()
-                chunk = await reader.read(16384)
-            if not chunk or not is_owner():
-                raise web.HTTPBadGateway(text="Owned camera relay did not deliver video")
+                chunk = b""
+                boundary = None
+                # Announce the boundary FFmpeg actually wrote. Its cached
+                # version-dependent Content-Type can name a different boundary.
+                while len(chunk) < 256:
+                    data = await reader.read(256 - len(chunk))
+                    if not data:
+                        break
+                    chunk += data
+                    boundary = re.match(rb"\A(?:\r?\n)?--([A-Za-z0-9._-]{1,70})\r?\n", chunk)
+                    if boundary:
+                        break
+            if boundary is None or not is_owner():
+                raise web.HTTPBadGateway(text="Camera preview returned no multipart boundary")
             await response.prepare(request)
-            await response.write(f"event: boundary\ndata: {boundary}\n\n".encode("ascii"))
+            await response.write(b"event: boundary\ndata: " + boundary.group(1) + b"\n\n")
             forwarded = 0
             async with asyncio.timeout(90):
                 while chunk and is_owner():

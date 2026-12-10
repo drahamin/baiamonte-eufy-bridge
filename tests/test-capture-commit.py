@@ -896,9 +896,10 @@ def test_queue_capability_is_used_only_for_an_explicit_c31_live_start():
 
 def make_owned_preview_fixture():
     from collections import deque
+    import logging
 
     status = SimpleNamespace(IDLE="idle", PREPARING="preparing", STREAMING="streaming")
-    ns = dict(asyncio=asyncio, StreamStatus=status, ServiceValidationError=ValueError,
+    ns = dict(asyncio=asyncio, StreamStatus=status, ServiceValidationError=ValueError, _LOGGER=logging.getLogger("test"),
               _OWNED_PREVIEW_CANCEL_WINDOW_SECONDS=90)
     camera = SimpleNamespace(
         product=SimpleNamespace(model="T817L", properties={"stationSerialNumber": "hub"},
@@ -1002,12 +1003,13 @@ def test_owned_preview_sse_repackages_only_the_current_admin_stream(mode):
         camera.is_streaming = True
         camera._active_proxy_viewers = 0
         camera.ffmpeg = SimpleNamespace(binary="fixture-ffmpeg", ffmpeg_stream_content_type=(
-            'multipart/x-mixed-replace; boundary="fixture_boundary"'
-            if mode != "no_boundary" else "multipart/x-mixed-replace"
+            'multipart/x-mixed-replace; boundary="stale_cached_boundary"'
         ))
         camera.stream_source = AsyncMock(return_value="rtsp://fixture")
         camera.product = SimpleNamespace(wait_for_live_relay=AsyncMock(return_value=True))
-        parts = [b"--fixture_boundary\r\n", b"\xff\xd8\xfffixture-jpeg\xff\xd9", b""]
+        parts = [b"--fixture_", b"boundary\r\n", b"\xff\xd8\xfffixture-jpeg\xff\xd9", b""]
+        if mode == "no_boundary":
+            parts = [b"not a multipart stream", b""]
         reader = SimpleNamespace(read=AsyncMock(side_effect=parts))
         stream = SimpleNamespace(open_camera=AsyncMock(), get_reader=AsyncMock(return_value=reader),
                                  close=AsyncMock())
@@ -1052,12 +1054,15 @@ def test_owned_preview_sse_repackages_only_the_current_admin_stream(mode):
         if mode in errors:
             with pytest.raises(errors[mode]):
                 await view.get(request, "camera.fixture")
-            stream.open_camera.assert_not_awaited()
+            if mode == "no_boundary":
+                stream.open_camera.assert_awaited_once_with("rtsp://fixture")
+            else:
+                stream.open_camera.assert_not_awaited()
         else:
             response = await view.get(request, "camera.fixture")
             assert response.headers["Content-Type"] == "text/event-stream"
             assert response.parts[0] == b"event: boundary\ndata: fixture_boundary\n\n"
-            assert [base64.b64decode(part[6:].strip()) for part in response.parts[1:]] == parts[:2]
+            assert b"".join(base64.b64decode(part[6:].strip()) for part in response.parts[1:]) == b"".join(parts)
             stream.open_camera.assert_awaited_once_with("rtsp://fixture")
         assert camera._active_proxy_viewers == 0
         assert stream.close.await_count == int(mode in {"owner", "no_boundary"})

@@ -685,13 +685,17 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         expires = asyncio.get_running_loop().time() + _OWNED_PREVIEW_CANCEL_WINDOW_SECONDS
         self._cancelled_previews.append((identity, expires))
         owner = self._current_owned_preview()
-        if owner is None or owner[0] != identity or self._owned_preview_stopping is owner:
+        if owner is None:
+            _LOGGER.info("Owned C31 preview cancellation recorded before admission")
+            return
+        if owner[0] != identity or self._owned_preview_stopping is owner:
             return
         self._owned_preview_stopping = owner
         try:
             if not owner[1].done():
                 owner[1].cancel()
                 await asyncio.gather(owner[1], return_exceptions=True)
+                _LOGGER.info("Owned C31 preview start cancelled")
                 return
             if self.product._p2p_start_attempt == attempt_id:
                 self._cancel_pending_stream_stop()
