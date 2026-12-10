@@ -224,3 +224,42 @@ def test_opt_in_native_recording_does_not_fall_back_to_web_or_live():
     with pytest.raises(RuntimeError, match="saved-recording route unavailable"):
         asyncio.run(namespace["run_with_native"]({**config, "nativeRtc": None}))
     assert calls == [42]
+
+
+def test_native_still_uses_decoded_dimensions_and_closes_its_worker(monkeypatch):
+    import base64
+    from types import SimpleNamespace
+    import av
+
+    def coded_frame(width, height):
+        encoder = av.CodecContext.create("libx264", "w")
+        encoder.width, encoder.height, encoder.pix_fmt = width, height, "yuv420p"
+        from fractions import Fraction
+        encoder.time_base = Fraction(1, 1)
+        frame = av.VideoFrame(width, height, "yuv420p")
+        return b"".join(bytes(packet) for packet in [*encoder.encode(frame), *encoder.encode(None)])
+
+    async def exercise():
+        configs = []
+        close_calls = []
+        class Oracle:
+            def __init__(self, config):
+                configs.append(config)
+                self.frames = asyncio.Queue()
+                self.failure = asyncio.Event()
+                self.diagnostics = {"phase": "connected", "counts": {}}
+            async def start(self):
+                self.frames.put_nowait(("h264", coded_frame(640, 360)))
+                self.frames.put_nowait(("h264", coded_frame(1280, 720)))
+            async def close(self):
+                close_calls.append(True)
+        monkeypatch.setattr(adapter, "NativeOracle", Oracle)
+        def encode(frame):
+            assert (frame.width, frame.height) == (1280, 720)
+            return b"verified-frame"
+        helper = SimpleNamespace(encode_live_still=encode, log=lambda _: None)
+        result = await adapter.run_native_still({"mode": "snapshot", "nativeStill": True}, helper)
+        assert configs[0]["mode"] == "live" and configs[0]["nativePtz"] is False
+        assert base64.b64decode(result["data"]["snapshot"]["data"]) == b"verified-frame"
+        assert close_calls == [True]
+    asyncio.run(exercise())

@@ -16210,9 +16210,15 @@ export class Station extends TypedEmitter<StationEvents> {
     this.proOperation = "snapshot";
     try {
       const now = new Date();
+      const cameraModel = device.getModel();
+      const cameraAdminUserId = device.getRawDevice().member?.admin_user_id;
+      const nativeStill = process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE === "1"
+        && (cameraModel === "T8160" || cameraModel === "T8410")
+        && typeof cameraAdminUserId === "string" && cameraAdminUserId.length > 0;
       const response = (await this.runProRequest(helper, now, now, 1, {
         mode: "snapshot",
         cameraChannel: device.getChannel(),
+        ...(nativeStill ? { nativeStill: true, cameraModel, cameraAdminUserId, cameraCommandAccount: cameraAdminUserId } : {}),
         ...(device.getModel() === "T817L" ? { c31OfferRecovery: true } : {}),
       })) as { data?: { snapshot?: { data?: unknown; mimeType?: unknown; capturedAt?: unknown } } };
       const picture = response?.data?.snapshot;
@@ -16245,7 +16251,7 @@ export class Station extends TypedEmitter<StationEvents> {
     startDate: Date,
     endDate: Date,
     count: number,
-    extra: { mode?: "snapshot" | "image" | "recording"; cameraChannel?: number; c31OfferRecovery?: true; file?: string; recordId?: number; durationMs?: number; expectedFrames?: number } = {}
+    extra: { mode?: "snapshot" | "image" | "recording"; cameraChannel?: number; c31OfferRecovery?: true; nativeStill?: true; cameraModel?: string; cameraAdminUserId?: string; cameraCommandAccount?: string; file?: string; recordId?: number; durationMs?: number; expectedFrames?: number } = {}
   ): Promise<unknown> {
     const python = process.env.BAIAMONTE_PRO_EVENT_PYTHON || "python3";
     const persistentPath = process.env.BAIAMONTE_PERSISTENT_FILE || "/data/persistent.json";
@@ -16258,7 +16264,7 @@ export class Station extends TypedEmitter<StationEvents> {
     const request = {
       persistentPath,
       ...(nativeRecording && { nativeRecording }),
-      nativeRtc: nativeRecording || nativeEvidence
+      nativeRtc: nativeRecording || nativeEvidence || extra.nativeStill
         ? await this.api.getNativeRtcRecord(this.getSerial()) : undefined,
       stationSn: this.getSerial(),
       accountId: this.rawStation.member.admin_user_id,
