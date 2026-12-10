@@ -1,10 +1,13 @@
-/** S380 recording paths confirmed by upstream SDK #599 on T8030 firmware 1.2.0.1. */
+/** Validate paths from an S380 history row, including the confirmed internal and HDD volumes. */
 export function homeBase3RecordingPath(channel: number, value: string): string | undefined {
   if (!Number.isInteger(channel) || channel < 0 || channel > 99) return undefined;
-  const stamp = /^\d{14}$/.test(value) ? value : value.match(/\/(\d{14})\.zxvideo$/)?.[1];
-  if (!stamp) return undefined;
-  const expected = `/zx/emmcdata/Camera${String(channel).padStart(2, "0")}/${stamp.slice(0, 6)}/${stamp}/${stamp}.zxvideo`;
-  return value === stamp || value === expected ? expected : undefined;
+  const camera = `Camera${String(channel).padStart(2, "0")}`;
+  if (value.length === 14 && /^\d{14}$/.test(value)) {
+    return `/zx/emmcdata/${camera}/${value.slice(0, 6)}/${value}/${value}.zxvideo`;
+  }
+  const match = /^\/zx\/(?:emmcdata|hdd_data[01])\/(Camera\d{2})\/(\d{6})\/(\d{14})\/\3\.zxvideo$/.exec(value);
+  if (match?.[0] === value && match[1] === camera && match[3].startsWith(match[2])) return value;
+  return undefined;
 }
 
 /** T8030 stored video is plaintext after its 22-byte header, including split keyframes. */
