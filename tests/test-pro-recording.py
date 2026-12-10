@@ -231,6 +231,23 @@ def test_saved_playback_allows_only_eight_seconds_after_ice_connected(command_op
         assert isinstance(collector.error, ns["RecordingConnectionUnavailable"])
 
 
+def test_saved_playback_dtls_deadline_selects_gathered_answer_recovery():
+    import asyncio
+    from types import SimpleNamespace
+
+    waits = []
+
+    async def sleep(seconds):
+        waits.append(seconds)
+
+    ns = recording_recovery_functions(asyncio=SimpleNamespace(sleep=sleep))
+    collector = SimpleNamespace(start_sent=False, error=None, done=asyncio.Event())
+    asyncio.run(ns["wait_for_recording"](collector, lambda: True, lambda: True))
+    assert sum(waits) == 33
+    assert collector.startup_deadline_hit
+    assert isinstance(collector.error, ns["RecordingDtlsUnavailable"])
+
+
 def test_connection_retry_happens_after_cleanup_and_only_once(monkeypatch):
     monkeypatch.setenv('BAIAMONTE_PRO_SIGNALING_MODE', 'scall')
     import asyncio

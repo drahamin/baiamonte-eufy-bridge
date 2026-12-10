@@ -1395,7 +1395,7 @@ async def run_c31_snapshot(config, signalling_mode):
         )
 
 
-async def wait_for_recording(collector, handshake_in_progress=None):
+async def wait_for_recording(collector, handshake_in_progress=None, dtls_pending=None):
     # Keep the original deadline for a peer that never reaches ICE. An ICE
     # connection still establishing DTLS/SCTP needs a short separate window.
     for _ in range(100):
@@ -1411,7 +1411,10 @@ async def wait_for_recording(collector, handshake_in_progress=None):
             await asyncio.sleep(0.25)
     if not collector.start_sent and not collector.done.is_set():
         collector.startup_deadline_hit = True
-        collector.error = RecordingConnectionUnavailable("Stored-recording connection did not open")
+        if dtls_pending and dtls_pending():
+            collector.error = RecordingDtlsUnavailable("Stored-recording DTLS did not open before the deadline")
+        else:
+            collector.error = RecordingConnectionUnavailable("Stored-recording connection did not open")
         collector.done.set()
     await collector.done.wait()
 
@@ -1963,10 +1966,17 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
             receiver.add_done_callback(signalling_finished)
             try:
                 if isinstance(collector, RecordingCollector):
+                    def ice_connected() -> bool:
+                        return peer.iceConnectionState in {"connected", "completed"}
+
+                    def dtls_pending() -> bool:
+                        counts = recording_transport_counts(peer)
+                        return ice_connected() and bool(counts["dtls_connecting"]) and not counts["dtls_fingerprint_rejected"]
+
                     await asyncio.wait_for(wait_for_recording(
                         collector,
-                        lambda: peer.iceConnectionState in {"connected", "completed"}
-                        and peer.connectionState in {"connecting", "connected"},
+                        lambda: ice_connected() and peer.connectionState in {"connecting", "connected"},
+                        dtls_pending,
                     ), timeout=110)
                 elif isinstance(collector, LiveCollector):
                     await wait_for_live_view(collector, lambda: offer_received, lambda: relay_granted)

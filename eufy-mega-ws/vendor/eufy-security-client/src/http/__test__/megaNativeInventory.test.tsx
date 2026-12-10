@@ -312,7 +312,7 @@ it("discovers only explicitly guest-marked relation devices and counts each sour
     guests: 2, unavailable: 0, sources: {
       homeDefault: expect.objectContaining({ unexpectedEnvelope: 1, rows: 0 }),
       homeScoped: expect.objectContaining({ rows: 1, accepted: 1 }),
-      deviceRelations: expect.objectContaining({ rows: 7, nested: 7, accepted: 2, missingRole: 1, conflictingRole: 1,
+      sharedRelations: expect.objectContaining({ rows: 7, nested: 7, accepted: 2, missingRole: 1, conflictingRole: 1,
         otherRole: 1, invalidCamera: 1, scopeMismatch: 1 }),
     },
   }));

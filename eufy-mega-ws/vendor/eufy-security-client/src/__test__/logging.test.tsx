@@ -88,6 +88,7 @@ describe("Logging index file", () => {
       fid: "cabcdefghijklmnopqrstu",
       payload: "secret",
       count: 2,
+      sources: { sharedRelations: { rows: 2, missingRole: 1 } },
     });
 
     expect(error).toHaveBeenCalledTimes(1);
@@ -97,6 +98,7 @@ describe("Logging index file", () => {
     expect(serialized).not.toContain("cabcdefghijklmnopqrstu");
     expect(serialized).not.toContain("secret");
     expect(serialized).toContain("[redacted]");
+    expect(serialized).toContain('"sharedRelations":{"rows":2,"missingRole":1}');
     InternalLogger.logger = undefined;
   });
 });
