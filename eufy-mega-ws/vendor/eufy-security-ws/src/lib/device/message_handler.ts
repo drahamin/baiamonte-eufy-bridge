@@ -296,6 +296,17 @@ export class DeviceMessageHandler {
         return client.schemaVersion >= 13 ? { async: true } : {};
       case DeviceCommand.startLivestream:
         if (client.schemaVersion >= 2) {
+          const storedImage = station.deferC31LiveForStoredImage(device);
+          if (storedImage) {
+            client.pendingLivestream.add(serialNumber);
+            try {
+              await storedImage;
+              if (!client.pendingLivestream.has(serialNumber) || !client.isConnected)
+                return client.schemaVersion >= 13 ? { async: false } : {};
+            } finally {
+              client.pendingLivestream.delete(serialNumber);
+            }
+          }
           if (!station.isLiveStreaming(device)) {
             station.startLivestream(device);
             client.receiveLivestream[serialNumber] = true;
@@ -326,6 +337,7 @@ export class DeviceMessageHandler {
         }
       case DeviceCommand.stopLivestream:
         if (client.schemaVersion >= 2) {
+          client.pendingLivestream.delete(serialNumber);
           if (!station.isLiveStreaming(device)) {
             client.receiveLivestream[serialNumber] = false;
             DeviceMessageHandler.removeStreamingDevice(

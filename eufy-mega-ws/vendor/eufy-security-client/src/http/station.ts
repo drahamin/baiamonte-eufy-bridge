@@ -245,6 +245,8 @@ export class Station extends TypedEmitter<StationEvents> {
   private reconnectTimeout?: NodeJS.Timeout;
   private terminating = false;
   private proOperation?: "recording" | "live" | "stored-image" | "event-index" | "snapshot";
+  private proStoredImageCompletion?: Promise<void>;
+  private proLiveWaitingForImage = false;
   private proLive?: { channel: number; stop: () => void; move?: (direction: PanTiltDirection) => Promise<void> };
   private standaloneRecordingBusy = false;
   private standaloneClips = new Map<string, { record: StoredCameraClip; expires: number }>();
@@ -8387,6 +8389,25 @@ export class Station extends TypedEmitter<StationEvents> {
       this.p2pSession.isLiveStreaming(device.getChannel());
   }
 
+  /** Let one C31 preview wait briefly for an already running HomeBase stored-image read. */
+  public deferC31LiveForStoredImage(device: Device): Promise<void> | undefined {
+    if (device.getStationSerial() !== this.getSerial() || device.getModel() !== "T817L" ||
+        !this.isStationHomeBasePro() || this.proOperation !== "stored-image" ||
+        !this.proStoredImageCompletion) return undefined;
+    if (this.proLiveWaitingForImage) throw new StationBusyError();
+    this.proLiveWaitingForImage = true;
+    let timer: NodeJS.Timeout | undefined;
+    return Promise.race([
+      this.proStoredImageCompletion,
+      new Promise<void>((_, reject) => {
+        timer = setTimeout(() => reject(new StationBusyError()), 5000);
+      }),
+    ]).finally(() => {
+      clearTimeout(timer);
+      this.proLiveWaitingForImage = false;
+    });
+  }
+
   /** The Pro serves one camera on an explicit RTC play slot. */
   private startProLivestream(channel: number): void {
     const helper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
@@ -15947,7 +15968,7 @@ export class Station extends TypedEmitter<StationEvents> {
       }
       this.proOperation = "stored-image";
       const now = new Date();
-      this.runProRequest(helper, now, now, 1, { mode: "image", file: cover_path })
+      this.proStoredImageCompletion = this.runProRequest(helper, now, now, 1, { mode: "image", file: cover_path })
         .then((response) => {
           const value = (response as { data?: { image?: { data?: unknown } } })?.data?.image?.data;
           if (typeof value !== "string" || value.length > 11_184_816 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) {
@@ -15965,7 +15986,10 @@ export class Station extends TypedEmitter<StationEvents> {
           rootHTTPLogger.warn("HomeBase Pro stored image unavailable");
           this.onImageDownload(cover_path, Buffer.alloc(0));
         })
-        .finally(() => { this.proOperation = undefined; });
+        .finally(() => {
+          this.proStoredImageCompletion = undefined;
+          this.proOperation = undefined;
+        });
       return;
     }
     (this.imageDownloadEvidence ??= new ImageDownloadEvidence()).note(cover_path, evidence);

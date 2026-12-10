@@ -71,6 +71,7 @@ export class Client {
   public receiveLogs = false;
   private _outstandingPing = false;
   public schemaVersion = minSchemaVersion;
+  public readonly pendingLivestream = new Set<string>();
   public receiveLivestream: {
     [index: string]: boolean;
   } = {};
