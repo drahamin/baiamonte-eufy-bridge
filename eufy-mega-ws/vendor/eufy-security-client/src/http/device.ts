@@ -1829,7 +1829,7 @@ export class Device extends TypedEmitter<DeviceEvents> {
       }
     }
     for (const [name, property] of Object.entries(metadata)) {
-      if (!controlWriteSupported(this.getModel(), name)) metadata[name] = { ...property, writeable: false };
+      if (this.rawDevice.baiamonte_native_source === "mega-guest" || !controlWriteSupported(this.getModel(), name)) metadata[name] = { ...property, writeable: false };
     }
     return metadata;
   }
@@ -1839,6 +1839,7 @@ export class Device extends TypedEmitter<DeviceEvents> {
   }
 
   public getCommands(): Array<CommandName> {
+    if (this.rawDevice.baiamonte_native_source === "mega-guest") return [];
     if (this.getDeviceType() === DeviceType.WIRED_CAM_C31 && !this.isWiredCamC31()) return [];
     const commands = DeviceCommands[this.getDeviceType()];
     if (commands === undefined) return [];

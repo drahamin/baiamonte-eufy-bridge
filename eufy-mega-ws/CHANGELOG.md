@@ -1,3 +1,7 @@
+## 1.6.142 — Discover guest cameras in shared Eufy Homes
+
+Query each discovered Home with the existing signed-in account. Add current-only guest cameras as read-only entries and scope exact saved-event reads to the discovered Home. Preserve existing camera records and credentials.
+
 ## Companion 9.6.80 — Clear and verify the C31 diagnostic
 
 Clearing the camera option disables the diagnostic. After closing its own live session, the diagnostic gives the bridge a short bounded window to finish retiring the worker before checking that the camera is idle.

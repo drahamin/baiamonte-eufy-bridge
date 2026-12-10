@@ -1527,6 +1527,15 @@ export class MegaHTTPApi {
     return this.callDecrypted("ota", "/app/ota/get_rom_version", device);
   }
 
+  public async getSharedHomeInventoryDecrypted(houseId?: string): Promise<unknown> {
+    return this.callDecrypted("house", "/app/house/get_devs_list", houseId ? { house_id: houseId } : {});
+  }
+
+  /** Homes visible to the authenticated account, including guest memberships. */
+  public async getSharedHomeScopesDecrypted(): Promise<unknown> {
+    return this.callDecrypted("house", "/app/house/get_house_list", {});
+  }
+
   /**
    * Eufy-side native inventory (`house/get_devs_list`), decrypted.
    *

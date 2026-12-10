@@ -123,6 +123,7 @@ export class HTTPApi extends TypedEmitter<HTTPApiEvents> {
   private throttle!: pThrottledFunction;
 
   private devices: FullDevices = {};
+  private sharedGuestHomes = new Map<string, string>();
   private hubs: Hubs = {};
   private houses: Houses = {};
 
@@ -1472,6 +1473,10 @@ export class HTTPApi extends TypedEmitter<HTTPApiEvents> {
     this.updateApiHeader();
   }
 
+  public setSharedGuestHomes(homes: Map<string, string>): void {
+    this.sharedGuestHomes = homes;
+  }
+
   private async _getEvents(
     functionName: string,
     endpoint: string,
@@ -1484,11 +1489,13 @@ export class HTTPApi extends TypedEmitter<HTTPApiEvents> {
 
     if (filter === undefined) filter = { deviceSN: "", stationSN: "", storageType: StorageType.NONE };
     if (maxResults === undefined) maxResults = 1000;
+    const sharedDevice = filter.deviceSN;
+    const sharedHome = sharedDevice ? this.sharedGuestHomes.get(sharedDevice) : undefined;
     const data = {
       device_sn: filter.deviceSN !== undefined ? filter.deviceSN : "",
       end_time: Math.trunc(endTime.getTime() / 1000),
       exclude_guest: false,
-      house_id: "HOUSEID_ALL_DEVICE",
+      house_id: sharedHome || "HOUSEID_ALL_DEVICE",
       id: 0,
       id_type: 1,
       is_favorite: false,
@@ -1513,7 +1520,7 @@ export class HTTPApi extends TypedEmitter<HTTPApiEvents> {
             if (dataresult) {
               dataresult.forEach((record) => {
                 rootHTTPLogger.debug(`${functionName} - Record:`, record);
-                records.push(record);
+                if (sharedHome === undefined || record.device_sn === sharedDevice) records.push(record);
               });
             }
           } else {

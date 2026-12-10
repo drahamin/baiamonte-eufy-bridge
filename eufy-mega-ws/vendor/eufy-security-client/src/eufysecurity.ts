@@ -9,7 +9,7 @@ import EventEmitter from "events";
 import { EufySecurityEvents, EufySecurityConfig, EufySecurityPersistentData } from "./interfaces";
 import { HTTPApi } from "./http/api";
 import { aicSnapshotCaptureTime, pictureWithCaptureEvidence, snapshotCaptureTime, snapshotRequestKey, SnapshotEvidenceSource } from "./http/snapshotMetadata";
-import { MegaTransition, MegaTransitionHost } from "./http/megaTransition";
+import { isSharedCloudCover, MegaTransition, MegaTransitionHost } from "./http/megaTransition";
 import {
   Devices,
   FullDevices,
@@ -553,7 +553,7 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
   private addDevice(device: Device): void {
     const serial = device.getSerial();
     if (serial && !Object.keys(this.devices).includes(serial)) {
-      this.restoreCachedSnapshot(device);
+      if (device.getRawDevice().baiamonte_native_source !== "mega-guest") this.restoreCachedSnapshot(device);
       this.queueDashboardSnapshot(device, device.getPropertyValue(PropertyName.DevicePictureUrl));
       this.devices[serial] = device;
       this.emit("device added", device);
@@ -946,8 +946,10 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
   }
 
   private handleDevices(devices: FullDevices): void {
-    rootMainLogger.debug("Got devices", { devices: devices });
-    rootMainLogger.debug("Got devices - extended logging", { devices: util.inspect(devices, { depth: null }) });
+    const legacyLog = Object.fromEntries(Object.entries(devices)
+      .filter(([, device]) => device.baiamonte_native_source !== "mega-guest"));
+    rootMainLogger.debug("Got devices", { devices: legacyLog });
+    rootMainLogger.debug("Got devices - extended logging", { devices: util.inspect(legacyLog, { depth: null }) });
 
     const deviceSNs: string[] = Object.keys(this.devices);
     const newDeviceSNs = Object.keys(devices);
@@ -962,7 +964,9 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
           this.devicesLoaded = waitForEvent<void>(this.loadingEmitter, "devices loaded");
         let new_device: Promise<Device>;
 
-        if (Device.isIndoorCamera(device.device_type)) {
+        if (device.baiamonte_native_source === "mega-guest") {
+          new_device = Camera.getInstance(this.api, device, deviceConfig);
+        } else if (Device.isIndoorCamera(device.device_type)) {
           new_device = IndoorCamera.getInstance(this.api, device, deviceConfig);
         } else if (Device.isSoloCameras(device.device_type)) {
           new_device = SoloCamera.getInstance(this.api, device, deviceConfig);
@@ -1136,7 +1140,7 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
           .then((device: Device) => {
             // Native-only products are augmented after each legacy refresh. Do not briefly remove
             // them merely because the legacy response cannot see them.
-            if (device.getRawDevice().baiamonte_native_source === "mega") return;
+            if (["mega", "mega-guest"].includes(String(device.getRawDevice().baiamonte_native_source))) return;
             this.removeDevice(device);
           })
           .catch((err) => {
@@ -1179,13 +1183,21 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
   private async augmentNativeMegaDevices(): Promise<void> {
     const nativeCovers = await this.megaTransition.getNativeDashboardCovers();
     const nativeDevices = await this.megaTransition.getSupportedNativeDevices();
-    if (nativeDevices.length === 0 && nativeCovers.size === 0) return;
+    const guests = await this.megaTransition.getSharedGuestCameras().catch(() => []);
+    const guestsBySerial = new Map(guests.map((device) => [device.device_sn, device]));
 
     const merged: FullDevices = {};
     let changed = false;
     for (const device of Object.values(this.devices)) {
       const serial = device.getSerial();
       const raw = device.getRawDevice();
+      if (raw.baiamonte_native_source === "mega-guest") {
+        const guest = guestsBySerial.get(serial);
+        if (guest) merged[serial] = guest;
+        else this.removeDevice(device);
+        changed = true;
+        continue;
+      }
       const cover = nativeCovers.get(serial);
       if (cover && (raw.cover_path !== cover.path || raw.cover_time !== cover.time)) {
         merged[serial] = { ...raw, cover_path: cover.path, cover_time: cover.time };
@@ -1203,6 +1215,16 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
         changed = true;
       }
     }
+    const sharedHomes = new Map<string, string>();
+    for (const guest of guests) {
+      if (!merged[guest.device_sn]) {
+        merged[guest.device_sn] = guest;
+        changed = true;
+      }
+      if (merged[guest.device_sn].baiamonte_native_source === "mega-guest")
+        sharedHomes.set(guest.device_sn, guest.house_id ?? "");
+    }
+    this.api.setSharedGuestHomes(sharedHomes);
     if (!changed) return;
 
     this.handleDevices(merged);
@@ -1301,8 +1323,10 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
           );
         let image: string | undefined;
         for (const record of candidates) {
-          image = [HTTPApi.selectDashboardCoverDeep(record)?.path, record?.thumb_path, record?.cloud_path].find(
-            (value): value is string => typeof value === "string" && value.length > 0 && value.length <= 4096
+          const shared = device.getRawDevice().baiamonte_native_source === "mega-guest";
+          image = [HTTPApi.selectDashboardCoverDeep(record)?.path, record?.thumb_path, shared ? undefined : record?.cloud_path].find(
+            (value): value is string => typeof value === "string" && value.length > 0 && value.length <= 4096 &&
+              (!shared || isSharedCloudCover(value))
           );
           if (image) break;
         }
@@ -1603,6 +1627,8 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
     while (this.dashboardSnapshotActive < 1 && this.dashboardSnapshotQueue.length > 0) {
       const item = this.dashboardSnapshotQueue.shift();
       if (!item) return;
+      if (item.device.getRawDevice().baiamonte_native_source === "mega-guest" &&
+          this.devices[item.device.getSerial()] !== item.device) continue;
       this.dashboardSnapshotActive++;
       const finished = (): void => {
         this.dashboardSnapshotActive--;
@@ -1993,7 +2019,7 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
 
   public async setDeviceProperty(deviceSN: string, name: string, value: unknown): Promise<void> {
     const device = await this.getDevice(deviceSN);
-    if (!controlWriteSupported(device.getModel(), name)) {
+    if (device.getRawDevice().baiamonte_native_source === "mega-guest" || !controlWriteSupported(device.getModel(), name)) {
       throw new NotSupportedError("The app does not provide a working write for this control");
     }
     const station = await this.getStation(device.getStationSerial());
