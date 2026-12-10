@@ -16211,7 +16211,7 @@ export class Station extends TypedEmitter<StationEvents> {
     try {
       const now = new Date();
       const cameraModel = device.getModel();
-      const cameraAdminUserId = device.getRawDevice().member?.admin_user_id;
+      const cameraAdminUserId = device.getRawDevice()?.member?.admin_user_id;
       const nativeStill = process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE === "1"
         && (cameraModel === "T8160" || cameraModel === "T8410")
         && typeof cameraAdminUserId === "string" && cameraAdminUserId.length > 0;
