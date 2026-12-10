@@ -4343,8 +4343,17 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
               case CommandType.CMD_DATABASE_QUERY_COMBINATION_WITH_AI:
               case CommandType.CMD_DATABASE_QUERY_LOCAL: {
                 const combined = databaseResponse.cmd === CommandType.CMD_DATABASE_QUERY_COMBINATION_WITH_AI;
-                if (combined && (!this.rawStation.station_sn.startsWith("T8030") ||
-                    databaseResponse.table !== "history_record_info")) break;
+                const isS380 = this.rawStation.station_sn.startsWith("T8030");
+                const hasHistoryTag = databaseResponse.table === "history_record_info";
+                if (isS380) {
+                  rootP2PLogger.info("Received S380 history reply", {
+                    combined,
+                    hasHistoryTag,
+                    hasTransaction: databaseResponse.transaction != null,
+                    accepted: databaseResponse.mIntRet === 0,
+                  });
+                }
+                if (combined && (!isS380 || !hasHistoryTag)) break;
                 const data = Array.isArray(databaseResponse.data)
                   ? (databaseResponse.data as Array<P2PDatabaseQueryLocalResponse>)
                     .filter((table) => table && Array.isArray(table.payload))

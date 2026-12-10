@@ -1,3 +1,7 @@
+## 1.6.123 — Saved HomeBase media diagnostics
+
+Count native Pro playback messages at the RTC link and frame stages after a saved recording is requested. Report whether an S380 history reply arrived with the expected table and transaction. The diagnostics contain counts and flags only. Playback validation, camera operations and configuration defaults are unchanged. Companion 9.6.78 remains compatible.
+
 ## 1.6.122 — Opt-in native saved playback and exact-day S380 reads
 
 Add an experimental Pro saved-recording transport over native PRIV1. Only the selected recording's start and stop are allowed, and a completed recording must still pass the existing full video validation. The bridge option `pro_native_recording` defaults off.

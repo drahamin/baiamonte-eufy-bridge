@@ -60,6 +60,9 @@ const diagnosticKinds = new Set([
 
 
 ]);
+function countDiagnostic(kind) {
+  counts[kind] = Math.min(1000000, (counts[kind] || 0) + 1);
+}
 function report() {
   output({ event: "diagnostics", phase, counts });
 }
@@ -247,6 +250,7 @@ async function initialize(c) {
     });
     if (recordingConfig) {
       const readPlayback = nativePlaybackFrames((frame) => {
+        countDiagnostic("recording_frames_forwardable");
         if (recordingAccepted) {
           output({ event: "frame", link: 4, data: frame.toString("base64") });
         } else {
@@ -256,13 +260,20 @@ async function initialize(c) {
         }
       });
       channel.on("link", (link, bytes) => {
-        if (link !== 4 || !recordingStarted || recordingStopped || closing) return;
+        if (!recordingStarted || recordingStopped || closing) return;
+        countDiagnostic(link === 4 ? "recording_link4" : "recording_other_link");
+        if (link !== 4) return;
         try { readPlayback(bytes); }
         catch { finish(1); }
       });
     }
     channel.on("notify", (cmd, body, head) => {
-      if (recordingConfig) return;
+      if (recordingConfig) {
+        if (recordingStarted && !recordingStopped && [1300, 1302, 1303].includes(cmd)) {
+          countDiagnostic("recording_media_notify");
+        }
+        return;
+      }
       const tag =
         cmd === 1306
           ? "table_reply"
