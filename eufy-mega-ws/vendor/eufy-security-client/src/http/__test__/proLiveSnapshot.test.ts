@@ -56,7 +56,7 @@ describe("explicit Pro RTC still", () => {
     });
   });
 
-  it.each(["T8160", "T8410"])("uses the camera member for an opted-in %s still", async (model) => {
+  it.each(["T8160", "T8410", "T817L"])("uses the camera member for an opted-in %s still", async (model) => {
     const { camera, station, capture } = setup();
     jest.mocked(camera.getModel).mockReturnValue(model);
     jest.spyOn(camera, "getRawDevice").mockReturnValue({

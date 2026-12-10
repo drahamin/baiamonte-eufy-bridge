@@ -61,6 +61,7 @@ from .snapshot import (
     snapshot_dimensions,
     snapshot_is_small_motion_cover,
     snapshot_needs_recovery,
+    snapshot_refresh_age,
     snapshot_source_has_capture_time,
 )
 
@@ -775,15 +776,16 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             source = getattr(product, "snapshot_source", None)
             frame = product_snapshot_bytes(product)
             known = isinstance(updated, datetime) and snapshot_source_has_capture_time(source) and is_valid_snapshot(frame)
-            if known and -timedelta(minutes=5) <= now - updated < timedelta(hours=18):
+            if known and -timedelta(minutes=5) <= now - updated < snapshot_refresh_age(source):
                 if (last_attempt is None or clock - last_attempt >= 18 * 60 * 60) and snapshot_is_small_motion_cover(frame, source):
                     quality_candidates.append((last_attempt if last_attempt is not None else -1, updated.timestamp(), refresh, product, True))
                 continue
             candidates.append((last_attempt if last_attempt is not None else -1,
                                updated.timestamp() if known else 0, refresh, product, False))
-        # Use an otherwise empty slot for at most one quality upgrade.
-        batch = sorted(candidates, key=lambda value: value[:2])[:3]
-        if len(batch) < 3 and quality_candidates:
+        # Give small event covers a turn even while other cameras lack a usable
+        # still. Keep the same total budget and at least two slots for recovery.
+        batch = sorted(candidates, key=lambda value: value[:2])[: 2 if quality_candidates else 3]
+        if quality_candidates:
             batch.append(min(quality_candidates, key=lambda value: value[:2]))
         for _, _, refresh, product, upgrade_cover in batch:
             async with self._snapshot_session_lock:

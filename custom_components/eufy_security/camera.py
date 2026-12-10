@@ -32,7 +32,7 @@ from .eufy_security_api.exceptions import (
     WebSocketConnectionException,
 )
 from .eufy_security_api.metadata import Metadata
-from .snapshot import enhance_dashboard_snapshot, is_valid_snapshot, product_snapshot_bytes, snapshot_is_small_motion_cover, snapshot_needs_recovery, snapshot_source_has_capture_time
+from .snapshot import enhance_dashboard_snapshot, is_valid_snapshot, product_snapshot_bytes, snapshot_is_small_motion_cover, snapshot_needs_recovery, snapshot_refresh_age, snapshot_source_has_capture_time
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 _C31_LIVE_ADMISSION_SECONDS = 5
@@ -414,7 +414,7 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
             age = datetime.now(timezone.utc) - updated_at
             source = getattr(self.product, "snapshot_source", None)
             frame = product_snapshot_bytes(self.product, getattr(self, "_last_image", None))
-            if (-timedelta(minutes=5) <= age < timedelta(hours=18)
+            if (-timedelta(minutes=5) <= age < snapshot_refresh_age(source)
                     and snapshot_source_has_capture_time(source) and is_valid_snapshot(frame)
                     and not (upgrade_cover and snapshot_is_small_motion_cover(frame, source))):
                 return False

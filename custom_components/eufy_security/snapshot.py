@@ -259,9 +259,19 @@ def snapshot_needs_recovery(
     return updated_at > now + timedelta(minutes=5) or now - updated_at >= timedelta(hours=24)
 
 
+def snapshot_refresh_age(source: object) -> timedelta:
+    """Give the still worker six hours to replace an HD TV capture before cache expiry."""
+    value = str(source or "").removeprefix("disk_cache:")
+    if value.startswith(("scheduled_live_capture", "explicit_live_capture")):
+        return timedelta(hours=12)
+    return timedelta(hours=18)
+
+
 def snapshot_is_small_motion_cover(content: object, source: object) -> bool:
-    """Find small landscape push thumbnails that a decoded still can improve."""
-    if str(source or "").split(":")[-1] != "push_motion":
+    """Find small landscape event covers that a decoded still can improve."""
+    if str(source or "").split(":")[-1] not in {
+        "push_motion", "cloud_cover", "homebase_event", "homebase_pro_aic",
+    }:
         return False
     width, height = snapshot_dimensions(content)
     return width >= height > 0 and (width < 960 or height < 540)

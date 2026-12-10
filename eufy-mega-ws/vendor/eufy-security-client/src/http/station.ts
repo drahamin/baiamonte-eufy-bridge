@@ -16213,13 +16213,13 @@ export class Station extends TypedEmitter<StationEvents> {
       const cameraModel = device.getModel();
       const cameraAdminUserId = device.getRawDevice()?.member?.admin_user_id;
       const nativeStill = process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE === "1"
-        && (cameraModel === "T8160" || cameraModel === "T8410")
+        && (cameraModel === "T8160" || cameraModel === "T8410" || cameraModel === "T817L")
         && typeof cameraAdminUserId === "string" && cameraAdminUserId.length > 0;
       const response = (await this.runProRequest(helper, now, now, 1, {
         mode: "snapshot",
         cameraChannel: device.getChannel(),
         ...(nativeStill ? { nativeStill: true, cameraModel, cameraAdminUserId, cameraCommandAccount: cameraAdminUserId } : {}),
-        ...(device.getModel() === "T817L" ? { c31OfferRecovery: true } : {}),
+        ...(!nativeStill && cameraModel === "T817L" ? { c31OfferRecovery: true } : {}),
       })) as { data?: { snapshot?: { data?: unknown; mimeType?: unknown; capturedAt?: unknown } } };
       const picture = response?.data?.snapshot;
       if (

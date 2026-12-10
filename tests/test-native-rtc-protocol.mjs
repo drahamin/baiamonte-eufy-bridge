@@ -152,6 +152,10 @@ test("native stills use the exact T8160 and T8410 PM profiles only when opted in
   const solo = JSON.parse(c31MediaCommands({
     ...settings, cameraModel: "T8160", nativeStill: true,
   }).start().body);
+  const c31 = c31MediaCommands({ ...settings, cameraModel: "T817L", nativeStill: true }, () => 1000);
+  const c31Live = c31MediaCommands({ ...settings, cameraModel: "T817L" }, () => 1000);
+  assert.deepEqual(c31.start(), c31Live.start());
+  assert.deepEqual(c31.stop(), c31Live.stop());
   assert.equal(indoor.payload.cameraType, 0);
   assert.equal(indoor.mValueStrSub, undefined);
   assert.equal(solo.payload.station_video_type, 0);
