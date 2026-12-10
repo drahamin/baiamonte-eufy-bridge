@@ -818,6 +818,7 @@ describe("MegaHTTPApi", () => {
       const sent = JSON.parse(megaDecrypt(requests.at(-1)!.body!, fakeIdentity().sharedKey));
       expect(sent).toEqual({ house_id: "", attribute: 7 });
       expect(requests.at(-1)!.url).toContain("/app/devicerelation/get_device_list");
+      expect(requests.at(-1)!.headers).toMatchObject({ category: "eufy_home" });
     });
 
     it("requests rich device descriptors with the official attribute 7 schema", async () => {

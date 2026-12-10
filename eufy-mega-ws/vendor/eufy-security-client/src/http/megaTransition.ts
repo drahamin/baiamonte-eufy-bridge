@@ -106,16 +106,21 @@ const recordOf = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 
 /** Resolve an exact named array through the response wrappers used by different Mega modules. */
-export const findMegaArray = (value: unknown, key: string, depth = 0): unknown[] => {
-  if (depth > 4 || !value || typeof value !== "object") return [];
+const findMegaArrayOrUndefined = (value: unknown, key: string, depth = 0): unknown[] | undefined => {
+  if (depth > 4 || !value || typeof value !== "object") return undefined;
   const record = value as Record<string, unknown>;
   if (Array.isArray(record[key])) return record[key] as unknown[];
+  let empty: unknown[] | undefined;
   for (const wrapper of ["data", "result", "payload"]) {
-    const found = findMegaArray(record[wrapper], key, depth + 1);
-    if (found.length > 0) return found;
+    const found = findMegaArrayOrUndefined(record[wrapper], key, depth + 1);
+    if (found?.length) return found;
+    if (found) empty = found;
   }
-  return [];
+  return empty;
 };
+
+export const findMegaArray = (value: unknown, key: string): unknown[] =>
+  findMegaArrayOrUndefined(value, key) ?? [];
 
 const romRecords = (value: unknown): Record<string, unknown>[] => {
   const response = recordOf(value);
@@ -516,6 +521,9 @@ export class MegaTransition {
     const mega = await this.getMegaApi();
     const rows = new Map<string, DeviceListResponse>();
     let unavailable = 0;
+    const counts = () => ({ attempts: 0, unavailable: 0, unexpectedEnvelope: 0, rows: 0, nested: 0, scopeMismatch: 0,
+      guest: 0, missingRole: 0, otherRole: 0, conflictingRole: 0, invalidCamera: 0, accepted: 0 });
+    const sources = { homeDefault: counts(), homeScoped: counts(), deviceRelations: counts() };
     const homeId = (value: unknown): string | undefined =>
       typeof value === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(value) ? value : undefined;
     const scopes = new Set<string>();
@@ -528,27 +536,54 @@ export class MegaTransition {
     } catch {
       unavailable++;
     }
-    const read = async (scope?: string): Promise<void> => {
+    const read = async (source: keyof typeof sources, query: () => Promise<unknown>, scope?: string): Promise<void> => {
+      const stats = sources[source];
+      stats.attempts++;
       try {
-        const raw = await mega.getSharedHomeInventoryDecrypted(scope);
-        for (const entry of findMegaArray(raw, "devices")) {
-          const row = recordOf(entry);
-          const statedHome = homeId(row.house_id);
-          if (scope && statedHome && statedHome !== scope) continue;
-          const device = translateSharedGuestCamera(row, scope ?? (statedHome && scopes.has(statedHome) ? statedHome : ""));
-          if (!device) continue;
+        const raw = await query();
+        const entries = findMegaArrayOrUndefined(raw, "devices");
+        if (!entries) { stats.unexpectedEnvelope++; return; }
+        stats.rows += entries.length;
+        for (const entry of entries.slice(0, 2048)) {
+          const outer = recordOf(entry);
+          const row = source === "deviceRelations" ? recordOf(outer.device) : outer;
+          if (row !== outer && Object.keys(row).length) stats.nested++;
+          const homes = [homeId(row.house_id), homeId(outer.house_id)].filter(id => id !== undefined);
+          const statedHome = homes[0];
+          if (homes.some(id => id !== statedHome) || (scope && statedHome && statedHome !== scope)) {
+            stats.scopeMismatch++;
+            continue;
+          }
+          const roles = [recordOf(row.member).member_type];
+          if (row !== outer) roles.push(recordOf(outer.member).member_type);
+          const explicit = roles.filter(role => role !== undefined);
+          if (!explicit.length) { stats.missingRole++; continue; }
+          if (explicit.some(role => role !== explicit[0])) { stats.conflictingRole++; continue; }
+          if (explicit[0] !== 0) { stats.otherRole++; continue; }
+          stats.guest++;
+          const device = translateSharedGuestCamera({ ...row, member: { member_type: 0 } },
+            scope ?? (statedHome && scopes.has(statedHome) ? statedHome : ""));
+          if (!device) { stats.invalidCamera++; continue; }
+          stats.accepted++;
           const existing = rows.get(device.device_sn);
           if (!existing || (!existing.house_id && device.house_id)) rows.set(device.device_sn, device);
         }
       } catch {
         unavailable++;
+        stats.unavailable++;
       }
     };
-    await read();
+    await read("homeDefault", () => mega.getSharedHomeInventoryDecrypted());
     // Bound concurrent portal requests without skipping discovered Homes on larger accounts.
     const ids = [...scopes];
-    for (let i = 0; i < ids.length; i += 3) await Promise.all(ids.slice(i, i + 3).map(read));
-    rootMainLogger.info("Shared Eufy Home discovery", { homes: ids.length, guests: rows.size, unavailable });
+    for (let i = 0; i < ids.length; i += 3) {
+      await Promise.all(ids.slice(i, i + 3).map(id =>
+        read("homeScoped", () => mega.getSharedHomeInventoryDecrypted(id), id)));
+    }
+    // The account-level relation list includes explicit device shares outside any Home.
+    // Only the documented nested device row and an explicit, consistent guest role are admitted.
+    await read("deviceRelations", () => mega.getDeviceRelationsDecrypted("", 7));
+    rootMainLogger.info("Shared Eufy Home discovery", { homes: ids.length, guests: rows.size, unavailable, sources });
     return [...rows.values()];
   }
 
