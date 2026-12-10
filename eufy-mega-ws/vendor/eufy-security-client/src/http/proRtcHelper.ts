@@ -90,10 +90,11 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
       processHandle.kill("SIGTERM");
       forceTimeout = setTimeout(() => processHandle.kill("SIGKILL"), 2_000);
     };
+    const webRecording = request.mode === "recording" && request.nativeRecording !== true;
     let validatingRecording = false;
     let timeout = setTimeout(() => {
       terminate(new Error("HomeBase Pro helper timed out"));
-    }, request.mode === "recording" ? 125_000 : 60_000);
+    }, webRecording ? 158_000 : request.mode === "recording" ? 125_000 : 60_000);
     processHandle.stdout.on("data", (chunk: Buffer) => {
       if (abortError || settled) return;
       if (stdout.length + chunk.length > 16 * 1024 * 1024) {
@@ -104,7 +105,7 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
     });
     processHandle.stderr.on("data", (chunk: Buffer) => {
       stderr = (stderr + chunk.toString("utf8")).slice(-16384);
-      if (request.mode === "recording" && !validatingRecording && !abortError && !settled &&
+      if (webRecording && !validatingRecording && !abortError && !settled &&
           /(?:^|\n)\[pro-events\] Pro recording validation started\r?\n/.test(stderr)) {
         // The helper emits this after releasing the owned RTC session. Give
         // full decode its own bounded budget after collection and cleanup.

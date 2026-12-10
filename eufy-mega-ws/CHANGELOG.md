@@ -1,3 +1,8 @@
+## 1.6.156 / Companion 9.6.87 — Align saved Web playback deadlines
+
+- Allow longer stored clips to complete after an authorized setup retry. Switch the helper's own deadline to validation only once transport has closed and media is complete.
+- Align the parent and companion deadlines with both stages and preserve the existing recording validation rules.
+
 ## Companion 9.6.86 — Encode owned C31 previews directly
 
 - Feed the authorized C31 preview into one local JPEG encoder, with bounded input and cleanup on owner stop or disconnect.

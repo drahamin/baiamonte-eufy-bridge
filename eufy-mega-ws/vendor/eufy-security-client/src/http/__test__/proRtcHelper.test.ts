@@ -65,7 +65,7 @@ describe("bounded Pro worker lifetime", () => {
     const p = child();
     const result = runProRtcHelper("python", "helper", { mode: "recording" });
     const failure = expect(result).rejects.toThrow("HomeBase Pro helper timed out");
-    jest.advanceTimersByTime(125_000);
+    jest.advanceTimersByTime(158_000);
     expect(p.kill).toHaveBeenCalledWith("SIGTERM");
     p.emit("close", 1);
     await failure;
@@ -74,13 +74,23 @@ describe("bounded Pro worker lifetime", () => {
     const p = child();
     const result = runProRtcHelper("python", "helper", { mode: "recording" });
     const failure = expect(result).rejects.toThrow("recording validation timed out");
-    jest.advanceTimersByTime(124_999);
+    jest.advanceTimersByTime(157_999);
     p.stderr.emit("data", Buffer.from("[pro-events] Pro recording validation "));
     p.stderr.emit("data", Buffer.from("started\n"));
     jest.advanceTimersByTime(64_999);
     p.stderr.emit("data", Buffer.from("[pro-events] Pro recording validation started\n"));
     expect(p.kill).not.toHaveBeenCalled();
     jest.advanceTimersByTime(1);
+    expect(p.kill).toHaveBeenCalledWith("SIGTERM");
+    p.emit("close", 1);
+    await failure;
+  });
+  it("keeps the native recording watchdog separate from Web validation", async () => {
+    const p = child();
+    const result = runProRtcHelper("python", "helper", { mode: "recording", nativeRecording: true });
+    const failure = expect(result).rejects.toThrow("HomeBase Pro helper timed out");
+    p.stderr.emit("data", Buffer.from("[pro-events] Pro recording validation started\n"));
+    jest.advanceTimersByTime(125_000);
     expect(p.kill).toHaveBeenCalledWith("SIGTERM");
     p.emit("close", 1);
     await failure;

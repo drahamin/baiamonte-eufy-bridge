@@ -41,6 +41,9 @@ from OpenSSL import SSL, crypto
 # suites, so add the current browser-compatible RSA suites as well.
 _original_ssl_context = RTCCertificate._create_ssl_context
 _recording_dtls12 = ContextVar("recording_dtls12", default=False)
+_web_recording_deadline: ContextVar[asyncio.Timeout | None] = ContextVar("web_recording_deadline", default=None)
+WEB_RECORDING_TRANSPORT_SECONDS = 150
+WEB_RECORDING_VALIDATION_SECONDS = 62
 DTLS_1_2 = 0xFEFD  # RFC 6347 protocol version
 
 
@@ -2006,7 +2009,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                         collector,
                         lambda: ice_connected() and peer.connectionState in {"connecting", "connected"},
                         lambda: recording_deadline_error(ice_connected(), recording_transport_counts(peer)),
-                    ), timeout=110)
+                    ), timeout=WEB_RECORDING_TRANSPORT_SECONDS)
                 elif isinstance(collector, LiveCollector):
                     await wait_for_live_view(collector, lambda: offer_received, lambda: relay_granted)
                 elif config.get("c31OfferRecovery") is True and isinstance(collector, SnapshotCollector):
@@ -2127,6 +2130,9 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
         # The peer and its owned session are already closed before decoding.
         if not collector.buffer.complete:
             raise RuntimeError("Stored recording did not complete")
+        deadline = _web_recording_deadline.get()
+        if deadline is not None:
+            deadline.reschedule(asyncio.get_running_loop().time() + WEB_RECORDING_VALIDATION_SECONDS)
         log("Pro recording validation started")
         await asyncio.to_thread(collector.validate)
         return {"data": collector.result(), "liveStreamsStarted": 0}
@@ -2224,7 +2230,17 @@ async def main(*, control: bool = False) -> None:
         budget = 118 if config.get("mode") in {"recording", "live"} else 50
         if config.get("mode") == "live" and config.get("nativePtz") is True:
             budget = 148
-        result = await asyncio.wait_for(run_with_native(config), timeout=budget)
+        if config.get("mode") == "recording" and config.get("nativeRecording") is not True:
+            # The local deadline follows the same transition as the child's
+            # parent watchdog. Keep both RTC attempts in one transport budget.
+            async with asyncio.timeout(WEB_RECORDING_TRANSPORT_SECONDS) as deadline:
+                deadline_token = _web_recording_deadline.set(deadline)
+                try:
+                    result = await run_with_native(config)
+                finally:
+                    _web_recording_deadline.reset(deadline_token)
+        else:
+            result = await asyncio.wait_for(run_with_native(config), timeout=budget)
     finally:
         loop.remove_signal_handler(signal.SIGTERM)
     if config.get("mode") != "live":
