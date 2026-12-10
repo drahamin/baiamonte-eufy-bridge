@@ -718,8 +718,10 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         if owner is not None and owner[0][1] != attempt_id:
             raise ServiceValidationError("Camera preview is already reserved")
         station = None
+        station_serial = None
         if getattr(self.product, "model", None) == "T817L":
-            station = self.coordinator.stations.get(self.product.properties.get("stationSerialNumber"))
+            station_serial = self.product.properties.get("stationSerialNumber")
+            station = self.coordinator.stations.get(station_serial)
         bounded = station is not None and str(station.model).upper().startswith("T9000")
         if not bounded:
             self._cancel_pending_stream_stop()
@@ -728,18 +730,36 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         deadline = loop.time() + _C31_LIVE_ADMISSION_SECONDS if bounded else None
         admission = asyncio.timeout_at(deadline)
         admitted = not bounded
+        inventory_lock = self.coordinator._snapshot_session_lock
+
+        def unrelated_scheduled_capture() -> bool:
+            active_station = getattr(self.coordinator, "_scheduled_snapshot_station", None)
+            return bool(active_station and station_serial and active_station != station_serial)
+
+        # An owned Pro preview can share the integration with a scheduled
+        # capture on a different hub. The station and device still arbitrate
+        # their own media.
+        bypass_inventory = bounded and owner is not None and unrelated_scheduled_capture()
+        inventory_admission = contextlib.nullcontext() if bypass_inventory else inventory_lock
+        stage = "inventory"
 
         def on_admitted() -> None:
             nonlocal admitted
             # A ready lock does not yield to an already-due timeout callback.
             if deadline is not None and loop.time() >= deadline:
                 raise TimeoutError
+            if bypass_inventory and inventory_lock.locked() and not unrelated_scheduled_capture():
+                raise TimeoutError
             admission.reschedule(None)
             self._cancel_pending_stream_stop()
             admitted = True
 
         try:
-            async with admission, self.coordinator._snapshot_session_lock, self._scheduled_snapshot_lock:
+            async with admission, contextlib.AsyncExitStack() as locks:
+                await locks.enter_async_context(inventory_admission)
+                stage = "device"
+                await locks.enter_async_context(self._scheduled_snapshot_lock)
+                stage = "product"
                 if self.is_streaming:
                     if bounded:
                         on_admitted()
@@ -765,6 +785,8 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         except TimeoutError as exc:
             if admitted:
                 raise
+            if owner is not None:
+                _LOGGER.info("Owned C31 preview admission expired at %s", stage)
             raise ServiceValidationError("Camera is busy; try live view again shortly") from exc
 
     async def _stop_livestream(self) -> None:

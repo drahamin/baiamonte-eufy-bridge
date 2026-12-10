@@ -1,3 +1,8 @@
+## Companion 9.6.88 — Scope owned preview admission to its HomeBase
+
+- Allow an authorized C31 preview to start while a verified scheduled still runs on a different hub.
+- Keep same-hub and unknown ownership guarded. Log which local admission stage timed out without device or request identifiers.
+
 ## 1.6.156 / Companion 9.6.87 — Align saved Web playback deadlines
 
 - Allow longer stored clips to complete after an authorized setup retry. Switch the helper's own deadline to validation only once transport has closed and media is complete.
