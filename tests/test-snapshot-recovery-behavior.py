@@ -153,13 +153,13 @@ def test_table_fallback_retains_real_dates_and_excludes_other_days():
 
 def test_saved_images_never_reuse_a_different_cameras_serial_or_hub_channel():
     async def exercise():
-        ns = dict(asyncio=asyncio, datetime=datetime, timezone=timezone,
+        ns = dict(asyncio=asyncio, datetime=datetime, timedelta=timedelta, timezone=timezone,
                   product_snapshot_bytes=lambda device: device.properties.get("picture", {}).get("data"),
                   snapshot_source_has_capture_time=lambda _: True,
                   snapshot_dimensions=lambda image: (1920, 1080) if image == b"native" else (288, 162))
         extract("custom_components/eufy_security/snapshot.py", "evidence_identity", ns)
         refresh = extract("custom_components/eufy_security/coordinator.py", "_refresh_latest_snapshots_unlocked", ns)
-        now = datetime.now(timezone.utc)
+        now = datetime.fromisoformat("2026-12-10T15:06:08.028000+00:00")
         events = [
             {"event_id": "west", "device_name": "Backyard east"},
             {"event_id": "other_channel", "device_name": "Backyard east"},
@@ -211,8 +211,11 @@ def test_saved_images_never_reuse_a_different_cameras_serial_or_hub_channel():
         assert west.properties["picture"]["data"] == b"west"
         assert patio.properties["picture"]["data"] == b"legacy"
 
-        async def saved_frame(clip):
+        offsets = []
+
+        async def saved_frame(clip, *, offset_seconds):
             assert clip == b"validated saved clip"
+            offsets.append(offset_seconds)
             return b"native"
 
         # A legacy name match cannot opt into clip extraction. The exact
@@ -220,12 +223,32 @@ def test_saved_images_never_reuse_a_different_cameras_serial_or_hub_channel():
         coordinator._recording_still = saved_frame
         coordinator._evidence_video_cache["legacy"] = b"validated saved clip"
         assert (await refresh(coordinator, source="latest", recover_missing=False))["updated"] == 0
-        coordinator._evidence_records["legacy"]["device_sn"] = "patio"
+        coordinator._evidence_records["legacy"] = {
+            "source": "aic", "record": {"device_sn": "patio", "station_sn": "hub", "channel": 3},
+        }
+        capture = now + timedelta(seconds=4.917)
+        patio.image_last_updated = capture
+        patio.snapshot_source = "disk_cache:push_motion"
+        assert (await refresh(coordinator, source="latest", recover_missing=False))["updated"] == 0
+        events[-1]["end"] = (now + timedelta(seconds=300.001)).isoformat()
+        assert (await refresh(coordinator, source="latest", recover_missing=False))["updated"] == 0
+        events[-1]["end"] = "2026-12-10T15:06:24.008000+00:00"
+        for start_delta, end_delta in [(3, 7), (4.917, 6), (2, 4.917)]:
+            events.append({
+                "event_id": "conflict",
+                "start": (now + timedelta(seconds=start_delta)).isoformat(),
+                "end": (now + timedelta(seconds=end_delta)).isoformat(),
+            })
+            coordinator._evidence_records["conflict"] = coordinator._evidence_records["legacy"]
+            assert (await refresh(coordinator, source="latest", recover_missing=False))["updated"] == 0
+            events.pop()
+        assert offsets == []
         reads.clear()
         result = await refresh(coordinator, source="latest", recover_missing=False)
         assert result["updated"] == 1
         assert reads == []
         assert patio.properties["picture"]["data"] == b"native"
-        assert patio.image_last_updated == now
+        assert patio.image_last_updated == capture
+        assert offsets == [4.917]
 
     asyncio.run(exercise())

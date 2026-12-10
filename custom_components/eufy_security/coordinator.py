@@ -870,14 +870,23 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         # background. Full local history remains an explicit panel action.
         result = await self.search_evidence(source=source, days=7, max_results=500)
         latest_by_serial: dict[str, dict] = {}
+        intervals_by_serial: dict[str, dict[str, tuple[datetime, datetime]]] = {}
         latest_by_channel: dict[tuple[str, int], dict] = {}
         latest_by_name: dict[str, list[tuple[str | None, int | None, dict]]] = {}
 
         def index_event(event: dict) -> None:
-            if not event.get("thumbnail_url"):
-                return
             retained = self._evidence_records.get(event.get("event_id"), {})
             serial, station, channel = evidence_identity(retained)
+            if serial and event.get("event_id") and retained.get("source") in {"local", "aic"}:
+                try:
+                    begin = datetime.fromisoformat(event["start"].replace("Z", "+00:00"))
+                    end = datetime.fromisoformat(event["end"].replace("Z", "+00:00"))
+                    if begin.tzinfo and end.tzinfo and timedelta(0) < end - begin <= timedelta(minutes=5):
+                        intervals_by_serial.setdefault(serial, {})[event["event_id"]] = (begin, end)
+                except (AttributeError, KeyError, TypeError, ValueError):
+                    pass
+            if not event.get("thumbnail_url"):
+                return
             if serial:
                 latest_by_serial.setdefault(serial, event)
             elif station and channel is not None:
@@ -1009,8 +1018,22 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                 current_time = current_time.replace(tzinfo=timezone.utc)
             # Only an exact-camera, already validated and cached recording may
             # upgrade resolution here. Automatic still refresh never fetches video.
-            same_capture = event_time is not None and event_time == current_time
-            cached_clip = self._evidence_video_cache.get(event_id) if exact_serial and same_capture else None
+            cached_clip = None
+            frame_offset = 0.0
+            if exact_serial and current_time is not None and snapshot_source_has_capture_time(
+                getattr(device, "snapshot_source", None)
+            ):
+                intervals = intervals_by_serial.get(device.serial_no, {})
+                # Count both endpoints when testing ambiguity: a still on the
+                # shared boundary of adjacent recordings belongs to neither.
+                matches = [key for key, (begin, end) in intervals.items() if begin <= current_time <= end]
+                if matches == [event_id]:
+                    begin, end = intervals[event_id]
+                    _, owner_station, owner_channel = evidence_identity(self._evidence_records.get(event_id, {}))
+                    if (current_time < end and owner_station and (not station or owner_station == station)
+                            and (channel is None or owner_channel is None or owner_channel == channel)):
+                        frame_offset = (current_time - begin).total_seconds()
+                        cached_clip = self._evidence_video_cache.get(event_id)
             prior_pixels = 0
             if cached_clip:
                 prior_width, prior_height = snapshot_dimensions(product_snapshot_bytes(device))
@@ -1037,7 +1060,8 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             ):
                 unchanged += 1
                 continue
-            pending_thumbnails.append((device, event, event_id, event_time, cached_clip, prior_pixels))
+            pending_thumbnails.append((device, event, event_id, event_time, cached_clip, prior_pixels,
+                                       current_time, frame_offset))
 
         # Download independent event thumbnails concurrently. A broken signed
         # URL for one camera must not make every later camera wait fifteen
@@ -1045,14 +1069,15 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         thumbnail_semaphore = asyncio.Semaphore(4)
 
         async def download_thumbnail(item):
-            device, event, event_id, event_time, cached_clip, prior_pixels = item
+            device, event, event_id, event_time, cached_clip, prior_pixels, current_time, frame_offset = item
             if cached_clip:
                 try:
                     async with thumbnail_semaphore:
-                        frame = await self._recording_still(cached_clip)
+                        frame = await self._recording_still(cached_clip, offset_seconds=frame_offset)
                     width, height = snapshot_dimensions(frame)
                     if width * height > prior_pixels and self._valid_snapshot(frame):
-                        return device, event, event_id, event_time, frame, "image/jpeg"
+                        # The decoded frame was sought at the original still time.
+                        return device, event, event_id, current_time, frame, "image/jpeg"
                 except (ValueError, OSError, RuntimeError, asyncio.TimeoutError):
                     pass
                 return None
@@ -1697,8 +1722,8 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             )
         return best
 
-    async def _recording_still(self, mp4: bytes) -> bytes:
-        """Extract a high-quality still from a stored HomeBase recording."""
+    async def _recording_still(self, mp4: bytes, *, offset_seconds: float = 1.0) -> bytes:
+        """Extract a native still at the requested offset of a saved recording."""
         ffmpeg = await asyncio.to_thread(shutil.which, "ffmpeg")
         if ffmpeg is None:
             raise RuntimeError("Home Assistant ffmpeg is unavailable")
@@ -1718,7 +1743,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                 "error",
                 "-y",
                 "-ss",
-                "1",
+                f"{offset_seconds:.6f}",
                 "-i",
                 input_file,
                 "-frames:v",
