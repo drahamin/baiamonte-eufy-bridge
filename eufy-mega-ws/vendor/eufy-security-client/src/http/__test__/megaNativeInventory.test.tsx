@@ -388,12 +388,22 @@ it("limits a separate authenticated Guest profile to one explicit matching camer
     params: [], permission: {}, baiamonte_separate_guest_profile: true });
   expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest archive parent metadata", { status: "reported" });
   expect(JSON.stringify(mockLogger.info.mock.calls)).not.toMatch(/T9000TEST|T8030UNRELATED01/);
+  mockLogger.info.mockClear();
+  read.mockResolvedValueOnce({ devices: [{ ...target, station_sn: "", parent_sn: "T8030FIXTURE01" }] });
+  const parentOnly = await transition.getSharedGuestCameras();
+  expect(parentOnly[0]).toMatchObject({ station_sn: "", permission: {}, baiamonte_read_only: true });
+  expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest archive parent metadata", { status: "reported" });
+  expect(JSON.stringify([parentOnly, mockLogger.info.mock.calls])).not.toContain("T8030FIXTURE01");
   for (const [station, status] of [["", "missing"], [target.device_sn, "self"]]) {
     read.mockResolvedValueOnce({ devices: [{ ...target, station_sn: station }] });
     expect(await transition.getSharedGuestCameras()).toHaveLength(1);
     expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest archive parent metadata", { status });
   }
   read.mockResolvedValueOnce({ devices: [target, { ...target, station_sn: "T8030CONFLICT01" }] });
+  expect(await transition.getSharedGuestCameras()).toHaveLength(1);
+  expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest archive parent metadata", { status: "conflicting" });
+  mockLogger.info.mockClear();
+  read.mockResolvedValueOnce({ devices: [{ ...target, parent_sn: "T8030CONFLICT01" }] });
   expect(await transition.getSharedGuestCameras()).toHaveLength(1);
   expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest archive parent metadata", { status: "conflicting" });
   read.mockResolvedValueOnce({ devices: [target, { ...target, device_sn: "T8170GUESTALT04" }] });
