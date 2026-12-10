@@ -33,6 +33,12 @@ def _coordinator(hass: HomeAssistant) -> EufySecurityDataUpdateCoordinator:
     return coordinator
 
 
+async def _require_admin(hass: HomeAssistant, call: ServiceCall) -> None:
+    user = await hass.auth.async_get_user(call.context.user_id) if call.context.user_id else None
+    if user is None or not user.is_admin:
+        raise Unauthorized()
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register bridge-level services."""
     hass.data.setdefault(DOMAIN, {})
@@ -65,11 +71,16 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         return await _coordinator(hass).search_evidence(**call.data)
 
     async def handle_homebase_tables(call: ServiceCall) -> dict:
-        user = await hass.auth.async_get_user(call.context.user_id) if call.context.user_id else None
-        if user is None or not user.is_admin:
-            raise Unauthorized()
+        await _require_admin(hass, call)
         try:
             return await _coordinator(hass).homebase_tables(**call.data)
+        except ValueError as exc:
+            raise ServiceValidationError(str(exc)) from exc
+
+    async def handle_live_diagnostic(call: ServiceCall) -> dict:
+        await _require_admin(hass, call)
+        try:
+            return await _coordinator(hass).live_diagnostic(call.data["camera_serial"])
         except ValueError as exc:
             raise ServiceValidationError(str(exc)) from exc
 
@@ -93,6 +104,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             vol.Optional("station_serial", default=""): cv.string,
             vol.Optional("recording_date"): cv.date,
         }),
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN, "live_diagnostic", handle_live_diagnostic,
+        schema=vol.Schema({vol.Required("camera_serial"): cv.string}),
         supports_response=SupportsResponse.ONLY,
     )
     hass.services.async_register(

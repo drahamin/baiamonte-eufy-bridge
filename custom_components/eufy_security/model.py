@@ -49,6 +49,7 @@ class Config:
     dashboard_port: int = ConfigField.dashboard_port.value
     show_sidebar_panel: bool = ConfigField.show_sidebar_panel.value
     s380_person_from_record: bool = False
+    live_diagnostic_camera: str = ""
     no_stream_in_hass: bool = ConfigField.no_stream_in_hass.value
     stream_linger_seconds: int = ConfigField.stream_linger_seconds.value
     name_for_custom1: str = ConfigField.name_for_custom1.value
