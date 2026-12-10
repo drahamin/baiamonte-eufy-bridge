@@ -1,3 +1,8 @@
+## Companion 9.6.92 — Recover stills after a camera reconnects
+
+- Clear a failed attempt cooldown when a camera explicitly disconnects or leaves inventory. Recheck inventory and connectivity immediately before every automatic capture.
+- Reserve a retry for a dated stale still when the same batch has multiple cameras with no usable image.
+
 ## 1.6.166 — Capture native C31 stills
 
 - Use the existing native one-frame path for T817L cameras on opted-in HomeBase Pro stations. Leave the compatibility path available when the native option or camera identity is unavailable.
