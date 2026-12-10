@@ -10,6 +10,7 @@ import { EufySecurityEvents, EufySecurityConfig, EufySecurityPersistentData } fr
 import { HTTPApi } from "./http/api";
 import { aicSnapshotCaptureTime, pictureWithCaptureEvidence, snapshotCaptureTime, snapshotRequestKey, SnapshotEvidenceSource } from "./http/snapshotMetadata";
 import { isSharedCloudCover, MegaTransition, MegaTransitionHost } from "./http/megaTransition";
+import { readGuestCover } from "./http/guestMedia";
 import {
   Devices,
   FullDevices,
@@ -1663,8 +1664,13 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
           .finally(finished);
         continue;
       }
-      getImage(this.api, item.device.getSerial(), item.value)
+      const guest = item.device.getRawDevice().baiamonte_native_source === "mega-guest";
+      const request = guest
+        ? readGuestCover(item.value, this.SNAPSHOT_CACHE_MAX_BYTES)
+        : getImage(this.api, item.device.getSerial(), item.value);
+      request
         .then((picture) => {
+          if (guest && this.devices[item.device.getSerial()] !== item.device) return;
           if (
             Buffer.isBuffer(picture.data) &&
             picture.data.length > 0 &&

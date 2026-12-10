@@ -263,6 +263,22 @@ export const isSharedCloudCover = (path: string): boolean => {
   }
 };
 
+export function latestSharedLocalEvent(value: unknown, serial: string, now: number): {
+  count: number; cover?: NativeMegaDashboardCover;
+} {
+  const records = Array.isArray(value) ? value : findMegaArray(value, "records");
+  const latest = records.slice(0, 40).map(recordOf).filter(row => row.device_sn === serial &&
+    (row.storage_type === 1 || row.storage_type === 3) && typeof row.start_time === "number" &&
+    Number.isSafeInteger(row.start_time) && row.start_time >= now - 7 * 86400 && row.start_time <= now
+  ).sort((a, b) => (b.start_time as number) - (a.start_time as number));
+  const event = latest[0];
+  if (!event) return { count: 0 };
+  const url = HTTPApi.selectDashboardCoverDeep(event)?.path ?? safeString(event.thumb_path);
+  return isSharedCloudCover(url)
+    ? { count: latest.length, cover: { path: url, time: event.start_time as number } }
+    : { count: latest.length };
+}
+
 /** A current-only guest camera exposes inventory and saved evidence, never a device session. */
 export const translateSharedGuestCamera = (
   device: NativeMegaDevice,
@@ -533,8 +549,20 @@ export class MegaTransition {
       rootMainLogger.info("Separate Guest camera discovery", { status: guests.length ? "ambiguous" : "not_returned" });
       return primary;
     }
+    const guest = { ...guests[0], baiamonte_separate_guest_profile: true };
     rootMainLogger.info("Separate Guest camera discovery", { status: "discovered" });
-    return [...primary, { ...guests[0], baiamonte_separate_guest_profile: true }];
+    try {
+      const raw = await profile.client.getGuestLocalEventHistory(guest.device_sn);
+      const { count, cover } = latestSharedLocalEvent(raw, guest.device_sn, Math.trunc(Date.now() / 1000));
+      rootMainLogger.info("Separate Guest saved-event history", { status: "read", count, hasStill: !!cover });
+      if (cover && (!guest.cover_time || cover.time >= guest.cover_time)) {
+        guest.cover_path = cover.path;
+        guest.cover_time = cover.time;
+      }
+    } catch {
+      rootMainLogger.info("Separate Guest saved-event history", { status: "unavailable" });
+    }
+    return [...primary, guest];
   }
 
   private async readSharedGuestCameras(mega: MegaHTTPApi, camera?: string): Promise<DeviceListResponse[]> {
