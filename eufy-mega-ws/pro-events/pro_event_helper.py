@@ -1485,6 +1485,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
     started = False
     capture_keepalive: asyncio.Task | None = None
     signalling_authorized = relay_granted = offer_received = answer_sent = False
+    remote_candidate = candidate_rejected = 0
     prefer_tcp_relay = (
         isinstance(collector, SnapshotCollector) and config.get("_c31TcpRelay") is True
     ) or (
@@ -1624,6 +1625,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
             await signal.join()
             answered = False
             pending_candidates: list[str] = []
+            seen_candidates: set[str] = set()
             remote_description = {"mid": "2", "index": 0}
 
             async def heartbeat_loop() -> None:
@@ -1636,10 +1638,19 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                     await asyncio.sleep(10)
 
             async def add_candidate(value: str) -> None:
-                candidate = candidate_from_sdp(value.split(":", 1)[1])
+                nonlocal remote_candidate, candidate_rejected
+                if value in seen_candidates or len(seen_candidates) >= 128:
+                    return
+                seen_candidates.add(value)
+                try:
+                    candidate = candidate_from_sdp(value.split(":", 1)[1])
+                except (ValueError, AssertionError, IndexError):
+                    candidate_rejected += 1
+                    return
                 candidate.sdpMid = remote_description["mid"]
                 candidate.sdpMLineIndex = remote_description["index"]
                 await peer.addIceCandidate(candidate)
+                remote_candidate += 1
 
             async def receive_signals() -> None:
                 nonlocal answered, heartbeat
@@ -1819,6 +1830,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 "signalling_authorized": int(signalling_authorized), "relay_granted": int(relay_granted),
                 "relay_tcp_preferred": int(prefer_tcp_relay), "offer_received": int(offer_received),
                 "answer_sent": int(answer_sent),
+                "remote_candidate": remote_candidate, "candidate_rejected": candidate_rejected,
                 **({"media_link": profile[0], "media_version": profile[1], "media_sign": profile[3],
                     "media_codec": profile[4], "media_width": profile[5], "media_height": profile[6]}
                    if (profile := next(iter(collector.buffer.profiles), None)) is not None else {})}}))
