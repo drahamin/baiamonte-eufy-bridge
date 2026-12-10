@@ -736,7 +736,9 @@ describe("p2p/utils", () => {
     describe("EufyMediaFrameDecoder", () => {
         it("authenticates the ECIES media key and decrypts the GCM frame body", () => {
             const receiver = createECDH("prime256v1");
-            receiver.generateKeys();
+            const receiverKey = Buffer.alloc(32);
+            receiverKey[31] = 7;
+            receiver.setPrivateKey(receiverKey);
             const sender = createECDH("prime256v1");
             sender.generateKeys();
             const mediaKey = Buffer.alloc(32, 0x2a);
@@ -758,7 +760,7 @@ describe("p2p/utils", () => {
             frame.writeUInt8(1, 4);
             const payload = Buffer.concat([frame, envelope, cipher.getAuthTag(), nonce, ciphertext]);
 
-            const decoder = new EufyMediaFrameDecoder(receiver.getPrivateKey());
+            const decoder = new EufyMediaFrameDecoder(receiverKey);
             expect(decoder.decode(payload)).toEqual(plaintext);
             payload[payload.length - 1] ^= 0xff;
             expect(decoder.decode(payload)).toBeUndefined();
