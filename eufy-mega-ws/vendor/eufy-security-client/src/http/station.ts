@@ -8393,11 +8393,12 @@ export class Station extends TypedEmitter<StationEvents> {
   public deferC31LiveForCurrentRead(device: Device): Promise<void> | undefined {
     const operation = this.proOperation;
     if (device.getStationSerial() !== this.getSerial() || device.getModel() !== "T817L" ||
-        !this.isStationHomeBasePro() || !this.proReadCompletion ||
-        (operation !== "stored-image" && operation !== "event-index")) return undefined;
+        !this.isStationHomeBasePro()) return undefined;
     if (this.proLiveWaitingForRead) throw new StationBusyError();
+    if (!this.proReadCompletion || (operation !== "stored-image" && operation !== "event-index")) return undefined;
     this.proLiveWaitingForRead = true;
-    const waitMs = operation === "event-index" ? 12_000 : 5_000;
+    // Keep the handoff within the companion's 30-second command response budget.
+    const waitMs = operation === "event-index" ? 20_000 : 5_000;
     rootHTTPLogger.info("HomeBase Pro C31 preview waiting for its media slot", { operation, waitMs });
     let timer: NodeJS.Timeout | undefined;
     return Promise.race([
@@ -15976,7 +15977,7 @@ export class Station extends TypedEmitter<StationEvents> {
     if (this.isStationHomeBasePro() || Station.isStationHomeBaseProBySn(this.getSerial())) {
       const helper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
       if (!helper) throw new NotSupportedError("HomeBase Pro evidence helper is unavailable");
-      if (this.proOperation || this.mediaStations.size > 0) {
+      if (this.proOperation || this.proLiveWaitingForRead || this.mediaStations.size > 0) {
         throw new StationBusyError();
       }
       if (typeof cover_path !== "string" || cover_path.length === 0 || cover_path.length > 1024 ||
@@ -16087,8 +16088,8 @@ export class Station extends TypedEmitter<StationEvents> {
     }
     const helper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
     if (this.isStationHomeBasePro() && helper) {
-      if (this.proOperation) {
-        throw new StationBusyError("A HomeBase Pro event query is already running");
+      if (this.proOperation || this.proLiveWaitingForRead) {
+        throw new StationBusyError();
       }
       this.proOperation = "event-index";
       this.proReadCompletion = this.databaseQueryAicEventsWebRtc(helper, startDate, endDate, count)

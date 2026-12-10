@@ -99,7 +99,7 @@ it.each([false, true])("binds the authenticated C31 worker and scopes the longer
 
 it.each([
   ["stored-image", 5_000],
-  ["event-index", 12_000],
+  ["event-index", 20_000],
 ])("waits once for an active %s read up to %s milliseconds", async (operation, waitMs) => {
   jest.useFakeTimers();
   const station = {
@@ -114,6 +114,23 @@ it.each([
     const waiting = defer(device as never);
     expect(station.proLiveWaitingForRead).toBe(true);
     expect(() => defer(device as never)).toThrow("busy");
+    if (operation === "event-index") {
+      const startIndex = Station.prototype.databaseQueryAicEvents.bind(station as never);
+      const startImage = Station.prototype.downloadImage.bind(station as never);
+      const original = process.env.BAIAMONTE_PRO_EVENT_HELPER;
+      process.env.BAIAMONTE_PRO_EVENT_HELPER = "/unused-fixture-helper";
+      Object.assign(station, { hasCommand: () => true, mediaStations: new Map() });
+      station.proOperation = undefined as never;
+      try {
+        expect(() => startIndex(new Date(0), new Date(1))).toThrow("busy");
+        expect(() => startImage("/fixture/image")).toThrow("busy");
+        expect(() => defer(device as never)).toThrow("busy");
+      } finally {
+        station.proOperation = operation;
+        if (original === undefined) delete process.env.BAIAMONTE_PRO_EVENT_HELPER;
+        else process.env.BAIAMONTE_PRO_EVENT_HELPER = original;
+      }
+    }
     const expired = expect(waiting).rejects.toThrow("busy");
     await jest.advanceTimersByTimeAsync(waitMs);
     await expired;
