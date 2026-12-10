@@ -8492,18 +8492,23 @@ export class Station extends TypedEmitter<StationEvents> {
       video.end();
       this.proLive = undefined;
       this.proOperation = undefined;
+      const marker = "Native RTC diagnostics: ";
+      const line = diagnostics.split("\n").findLast((entry) => entry.includes(marker));
+      const match = line?.slice(line.indexOf(marker) + marker.length).match(
+        /^\{"phase":"(inputs|login|ice|connected|unknown)","counts":\{(?:[a-z_0-9",:]+)?\}\}$/,
+      );
       if (!announced) {
-        const marker = "Native RTC diagnostics: ";
-        const line = diagnostics.split("\n").findLast((entry) => entry.includes(marker));
-        const match = line?.slice(line.indexOf(marker) + marker.length).match(
-          /^\{"phase":"(inputs|login|ice|connected|unknown)","counts":\{(?:[a-z_0-9",:]+)?\}\}$/,
-        );
         rootHTTPLogger.warn("HomeBase Pro live worker closed without a decodable frame", {
           code,
           transport,
           stopped: stopping,
           elapsedMs: Date.now() - startedAt,
           ...(match && { diagnostics: match[0] }),
+        });
+      } else if (match) {
+        rootHTTPLogger.info("HomeBase Pro C31 native live session completed", {
+          stopped: stopping,
+          diagnostics: match[0],
         });
       }
       this.onStopLivestream(channel);
