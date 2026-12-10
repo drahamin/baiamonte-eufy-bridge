@@ -61,6 +61,8 @@ const diagnosticKinds = new Set([
   "ice_selected_direct",
   "ice_selected_relay",
   "pm_start_reply",
+  "pm_start_accepted",
+  "pm_start_rejected",
   "pm_start_other_reply",
   "pm_video_rtp",
   "pm_video_channel_rejected",

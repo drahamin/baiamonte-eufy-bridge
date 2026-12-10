@@ -93,6 +93,7 @@ export class IceAgent extends EventEmitter<IceEvents> {
     private readonly ufrag: string,
     private readonly pwd: string,
     private readonly juice = false,
+    private readonly waitForPeerNomination = false,
   ) {
     super();
     this.controlling = juice;
@@ -232,7 +233,13 @@ export class IceAgent extends EventEmitter<IceEvents> {
       this.sendVia(via, ok);
       let pair = this.pairs.find((p) => p.relay === via.relay && same(p.remote, via.remote));
       if (!pair) this.pairs.push((pair = via));
-      if (!this.selected) this.check(pair);
+      if (!this.selected) {
+        if (this.waitForPeerNomination && !this.controlling &&
+            m.attrs.get(Attr.CONTROLLING)?.length === 8 && m.attrs.get(Attr.USE_CANDIDATE)?.length === 0 &&
+            user === `${this.ufrag}:${this.remote.ufrag}`) {
+          this.select(pair);
+        } else this.check(pair);
+      }
     } else if (m.type === Stun.BINDING_OK) {
       const key = m.id.toString("hex");
       const pair = this.checks.get(key);
@@ -241,12 +248,8 @@ export class IceAgent extends EventEmitter<IceEvents> {
       this.emit("diagnostic", "ice_response");
       this.checks.delete(key);
       this.checkRoles.delete(key);
-      if (this.selected) return;
-      this.selected = pair;
-      this.checks.clear(); this.checkRoles.clear();
-      if (this.controlling) this.check(pair);
-      this.emit("diagnostic", pair.relay ? "ice_selected_relay" : "ice_selected_direct");
-      this.emit("connected");
+      if (this.selected || (this.waitForPeerNomination && !this.controlling)) return;
+      this.select(pair);
     } else if (m.type === (Stun.BINDING | Stun.CLASS)) {
       this.emit("diagnostic", "ice_error");
       const key = m.id.toString("hex"), pair = this.checks.get(key);
@@ -261,6 +264,15 @@ export class IceAgent extends EventEmitter<IceEvents> {
       this.emit("diagnostic", "ice_role_changed");
       this.check(pair);
     }
+  }
+
+  private select(pair: Pair): void {
+    this.selected = pair;
+    this.checks.clear();
+    this.checkRoles.clear();
+    if (this.controlling) this.check(pair);
+    this.emit("diagnostic", pair.relay ? "ice_selected_relay" : "ice_selected_direct");
+    this.emit("connected");
   }
 
   private relayPair(remote: Address): void {
@@ -421,8 +433,8 @@ export function turnServer(turn: unknown, port?: number): TurnServer | undefined
  * Gathering starts on the first remote description; each local candidate goes out as an INFO `candidate` (byte 44 = 1)
  * and each station candidate is added; connected ends the CALL repeat.
  */
-export function pmIce(signal: RtcSignalClient, call: { uuid: string } & RtcCallSdp, ownSdp = true): IceAgent {
-  const agent = new IceAgent(call.ufrag, call.pwd);
+export function pmIce(signal: RtcSignalClient, call: { uuid: string } & RtcCallSdp, ownSdp = true, waitForPeerNomination = false): IceAgent {
+  const agent = new IceAgent(call.ufrag, call.pwd, false, waitForPeerNomination);
   const value = (line = "") => line.slice(line.indexOf(":") + 1).trim();
   let answered = false;
   const answer = (ufrag: string, pwd: string) => {

@@ -353,3 +353,41 @@ it("keeps candidate discovery alive if the OS refuses the native receive buffer"
  expect(Socket.prototype.setRecvBufferSize).toHaveBeenCalledWith(4*1024*1024);
  expect(diagnostic).toHaveBeenCalledWith("ice_buffer_short");expect(candidate).toHaveBeenCalled();
 });
+
+
+it("waits for the controlling HomeBase to nominate the live media path", () => {
+  const agent = new IceAgent("bridge", "bridge-password", false, true);
+  closers.push(() => agent.close());
+  type Pair = { remote: { address: string; port: number }; relay: boolean };
+  const state = agent as unknown as {
+    onPeer: (packet: Buffer, pair: Pair) => void;
+    sendVia: (pair: Pair, packet: Buffer) => void;
+    check: (pair: Pair) => void;
+    remote: { ufrag: string; pwd: string };
+  };
+  state.remote = { ufrag: "homebase", pwd: "homebase-password" };
+  const send = vi.spyOn(state, "sendVia").mockImplementation(() => undefined);
+  const diagnostics = vi.fn();
+  const connected = vi.fn();
+  agent.on("diagnostic", diagnostics).on("connected", connected);
+  const direct = { remote: { address: "192.0.2.1", port: 5000 }, relay: false };
+  const relay = { remote: { address: "192.0.2.2", port: 5001 }, relay: true };
+  state.check(direct);
+  const check = decodeStun(send.mock.calls[0]![1])!;
+  state.onPeer(encodeStun(Stun.BINDING_OK, check.id, [], Buffer.from(state.remote.pwd), true), direct);
+  expect(connected).not.toHaveBeenCalled();
+  expect(agent.connected).toBe(false);
+
+  const attributes: [number, Buffer][] = [
+    [Attr.USERNAME, Buffer.from("bridge:homebase")],
+    [Attr.CONTROLLING, Buffer.alloc(8, 1)],
+    [Attr.USE_CANDIDATE, Buffer.alloc(0)],
+  ];
+  state.onPeer(encodeStun(Stun.BINDING, Buffer.alloc(12), attributes, Buffer.from("bad-password"), true), relay);
+  expect(connected).not.toHaveBeenCalled();
+  state.onPeer(encodeStun(Stun.BINDING, Buffer.alloc(12), attributes, Buffer.from("bridge-password"), true), relay);
+  expect(connected).toHaveBeenCalledOnce();
+  expect(diagnostics).toHaveBeenCalledWith("ice_selected_relay");
+  agent.write(Buffer.from("live-command"));
+  expect(send).toHaveBeenLastCalledWith(relay, Buffer.from("live-command"));
+});
