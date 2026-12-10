@@ -56,6 +56,9 @@ configuration:
   pro_rtc_transport:
     name: Pro RTC transport
     description: Web keeps the established path. Auto tries native read-only control with a bounded web fallback. Native is for connection testing; explicit live stills continue through Web.
+  pro_native_recording:
+    name: Native HomeBase Pro recording trial
+    description: Try native RTC for saved HomeBase Pro recordings.
   pro_signalling_mode:
     name: Pro connection format
     description: Use the full call format for Pro firmware that does not answer compact calls. Compact remains the default.

@@ -2,7 +2,7 @@
 import ast
 import importlib.util
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 ROOT=Path(__file__).parents[1]
 spec=importlib.util.spec_from_file_location("connector",ROOT/"custom_components/eufy_security/native_connector.py")
@@ -63,7 +63,7 @@ def test_missing_roster_and_failed_read_retain_last_success_but_empty_clears():
     from datetime import timedelta
     tree=ast.parse((ROOT/"custom_components/eufy_security/coordinator.py").read_text())
     node=next(n for n in ast.walk(tree) if isinstance(n,ast.AsyncFunctionDef) and n.name=="search_evidence")
-    scope={"datetime":datetime,"timezone":timezone,"timedelta":timedelta,"asyncio":asyncio,"connector_info":module.connector_info,"WebSocketConnectionException":ConnectionError,"FailedCommandException":type("CommandFailure",(Exception,),{}),"join_aic_event_data":lambda raw:[],"normalize_face_roster":lambda raw,serial:raw}
+    scope={"date":date,"datetime":datetime,"timezone":timezone,"timedelta":timedelta,"asyncio":asyncio,"connector_info":module.connector_info,"WebSocketConnectionException":ConnectionError,"FailedCommandException":type("CommandFailure",(Exception,),{}),"join_aic_event_data":lambda raw:[],"normalize_face_roster":lambda raw,serial:raw}
     exec(compile(ast.Module(body=[node],type_ignores=[]),"search","exec"),scope)
     async def exercise():
         cache={"people":[{"name":"Alice"}],"updated_at":"2026-01-01T00:00:00Z","roster_updated_at":"2026-01-01T00:00:00Z","status":"loaded"}
