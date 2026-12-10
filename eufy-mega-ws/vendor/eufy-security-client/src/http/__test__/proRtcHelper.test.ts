@@ -128,4 +128,24 @@ describe("bounded Pro worker lifetime", () => {
     await expect(result).rejects.not.toThrow("record_id");
     await expect(result).rejects.not.toThrow("media_codec");
   });
+
+  it("preserves the earlier saved WebRTC failure separately from the retry", async () => {
+    const p = child();
+    const result = runProRtcHelper("python", "helper", { mode: "recording" });
+    const error = expect(result).rejects.toThrow('"prior_ice_connected":0');
+    for (const counts of [
+      { peer_connected: 0, ice_connected: 0, startup_deadline: 1, private_marker: 12 },
+      { peer_connected: 0, ice_connected: 1, dtls_connecting: 1, startup_deadline: 1 },
+    ]) {
+      p.stderr.emit("data", Buffer.from("Pro recording diagnostics: " +
+        JSON.stringify({ phase: "recording", counts }) + "\n"));
+    }
+    p.emit("close", 1);
+    await error;
+    await expect(result).rejects.toThrow('"ice_connected":1');
+    await expect(result).rejects.toThrow('"dtls_connecting":1');
+    await expect(result).rejects.toThrow('"prior_startup_deadline":1');
+    await expect(result).rejects.not.toThrow("private_marker");
+  });
+
 });

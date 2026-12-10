@@ -207,6 +207,30 @@ def test_unopened_recording_connection_has_a_25_second_startup_budget():
     assert isinstance(collector.error,ns['RecordingConnectionUnavailable'])
 
 
+@pytest.mark.parametrize("command_opens", [True, False])
+def test_saved_playback_allows_only_eight_seconds_after_ice_connected(command_opens):
+    import asyncio
+    from types import SimpleNamespace
+
+    sleeps = []
+    collector = SimpleNamespace(start_sent=False, error=None, done=asyncio.Event())
+
+    async def sleep(seconds):
+        sleeps.append(seconds)
+        if command_opens and len(sleeps) == 104:
+            collector.start_sent = True
+            collector.done.set()
+
+    ns = recording_recovery_functions(asyncio=SimpleNamespace(sleep=sleep))
+    asyncio.run(ns["wait_for_recording"](collector, lambda: True))
+    assert sum(sleeps) == (26 if command_opens else 33)
+    if command_opens:
+        assert collector.error is None
+    else:
+        assert collector.startup_deadline_hit
+        assert isinstance(collector.error, ns["RecordingConnectionUnavailable"])
+
+
 def test_connection_retry_happens_after_cleanup_and_only_once(monkeypatch):
     monkeypatch.setenv('BAIAMONTE_PRO_SIGNALING_MODE', 'scall')
     import asyncio

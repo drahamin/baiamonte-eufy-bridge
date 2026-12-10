@@ -449,6 +449,7 @@ def recording_transport_counts(peer) -> dict[str, int]:
     return {
         "dtls_connected": int(dtls is not None and dtls.state == "connected"),
         "dtls_failed": int(dtls is not None and dtls.state == "failed"),
+        "dtls_connecting": int(dtls is not None and dtls.state == "connecting"),
         "dtls_fingerprint_rejected": int(getattr(dtls, "pro_fingerprint_rejected", False)),
         "sctp_connected": int(sctp is not None and sctp.state == "connected"),
     }
@@ -1293,16 +1294,22 @@ async def run_c31_snapshot(config, signalling_mode):
         )
 
 
-async def wait_for_recording(collector):
-    # Match the app player's bounded startup wait instead of spending the full
-    # recording deadline on a peer which never opens its command channel.
+async def wait_for_recording(collector, handshake_in_progress=None):
+    # Keep the original deadline for a peer that never reaches ICE. An ICE
+    # connection still establishing DTLS/SCTP needs a short separate window.
     for _ in range(100):
         if collector.done.is_set():
             return
         if collector.start_sent:
             break
         await asyncio.sleep(0.25)
+    if not collector.start_sent and not collector.done.is_set() and handshake_in_progress and handshake_in_progress():
+        for _ in range(32):
+            if collector.done.is_set() or collector.start_sent:
+                break
+            await asyncio.sleep(0.25)
     if not collector.start_sent and not collector.done.is_set():
+        collector.startup_deadline_hit = True
         collector.error = RecordingConnectionUnavailable("Stored-recording connection did not open")
         collector.done.set()
     await collector.done.wait()
@@ -1342,6 +1349,7 @@ class RecordingCollector(EventCollector):
         self.phase = "recording"
         self.start_sent = self.start_accepted = self.start_refused = self.stop_sent = False
         self.start_segment = 0
+        self.startup_deadline_hit = False
         self.ack_error = 0
         self.end_markers = self.end_flag = self.end_link = self.end_channel = 0
 
@@ -1805,7 +1813,11 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
             receiver.add_done_callback(signalling_finished)
             try:
                 if isinstance(collector, RecordingCollector):
-                    await asyncio.wait_for(wait_for_recording(collector), timeout=110)
+                    await asyncio.wait_for(wait_for_recording(
+                        collector,
+                        lambda: peer.iceConnectionState in {"connected", "completed"}
+                        and peer.connectionState in {"connecting", "connected"},
+                    ), timeout=110)
                 elif isinstance(collector, LiveCollector):
                     await wait_for_live_view(collector, lambda: offer_received, lambda: relay_granted)
                 elif config.get("c31OfferRecovery") is True and isinstance(collector, SnapshotCollector):
@@ -1876,6 +1888,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 "command_open": int(command_open),
                 "ice_connected": int(peer.iceConnectionState in {"connected", "completed"}),
                 "peer_connected": int(connected),
+                "startup_deadline": int(collector.startup_deadline_hit),
                 **recording_transport_counts(peer),
                 "signalling_authorized": int(signalling_authorized), "relay_granted": int(relay_granted),
                 "relay_tcp_preferred": int(prefer_tcp_relay), "offer_received": int(offer_received),
