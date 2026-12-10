@@ -174,7 +174,8 @@ def test_pro_capture_commits_current_pixels_without_any_p2p_start(force):
         request = AsyncMock(return_value=dict(data=base64.b64encode(fresh).decode(),capturedAt=now.isoformat()))
         persist = AsyncMock(return_value=True)
         coordinator = SimpleNamespace(_pro_evidence_lock=asyncio.Lock(),devices={'camera':product},
-            _api=SimpleNamespace(capture_live_snapshot=request),async_persist_snapshot_capture=persist)
+            _api=SimpleNamespace(capture_live_snapshot=request),async_persist_snapshot_capture=persist,
+            async_physical_capture_blocked=AsyncMock(return_value=False))
         camera = SimpleNamespace(coordinator=coordinator,product=product,_scheduled_snapshot_lock=asyncio.Lock(),
             async_update_token=lambda:None,async_write_ha_state=lambda:None,_last_image=old)
         camera._commit_snapshot_capture=MethodType(extracted_method("_commit_snapshot_capture",ns),camera)
@@ -215,7 +216,8 @@ def test_pro_routing_does_not_require_legacy_p2p_commands():
         station=SimpleNamespace(model='T9000')
         call=AsyncMock(return_value=True)
         camera=SimpleNamespace(product=SimpleNamespace(image_last_updated=None,commands=[],
-                   properties={'stationSerialNumber':'pro'}),coordinator=SimpleNamespace(stations={'pro':station}),
+                   properties={'stationSerialNumber':'pro'}),coordinator=SimpleNamespace(stations={'pro':station},
+                   async_physical_capture_blocked=AsyncMock(return_value=False)),
                    _capture_pro_snapshot=call)
         assert await capture(camera,force=True)
         call.assert_awaited_once_with(station, force=True)

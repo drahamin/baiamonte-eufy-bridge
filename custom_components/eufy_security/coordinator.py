@@ -23,6 +23,7 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DISCONNECTED, DOMAIN
+from .capture_guard import MARKER as CAPTURE_GUARD_MARKER, physical_capture_blocked
 from .eufy_security_api.api_client import ApiClient
 from .eufy_security_api.camera import StreamStatus
 from .eufy_security_api.exceptions import (
@@ -113,6 +114,14 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         self._listener_flush_handle: asyncio.TimerHandle | None = None
         self._snapshot_cache_dir = self.hass.config.path(
             ".storage", "baiamonte_eufy_snapshots"
+        )
+        self._capture_guard_path = self.hass.config.path(".storage", CAPTURE_GUARD_MARKER)
+        self._capture_guard_entry_id = config_entry.entry_id
+
+    async def async_physical_capture_blocked(self) -> bool:
+        """Check the local rollout interlock at physical capture admission."""
+        return await asyncio.to_thread(
+            physical_capture_blocked, self._capture_guard_path, self._capture_guard_entry_id
         )
 
     async def initialize(self):
@@ -748,6 +757,9 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
     async def _refresh_due_camera_snapshots(self) -> dict:
         """Refresh at most three old stills sequentially, leaving user streams alone."""
         summary = {"attempted": 0, "captured": 0, "deferred": False}
+        if await self.async_physical_capture_blocked():
+            summary["deferred"] = True
+            return summary
         if not self.available or self._pro_evidence_lock.locked() or any(
             getattr(device, "stream_status", StreamStatus.IDLE) != StreamStatus.IDLE
             for device in self.devices.values()
@@ -778,6 +790,9 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                                updated.timestamp() if known else 0, refresh, product))
         for _, _, refresh, product in sorted(candidates, key=lambda value: value[:2])[:3]:
             async with self._snapshot_session_lock:
+                if await self.async_physical_capture_blocked():
+                    summary["deferred"] = True
+                    break
                 if (product.properties.get("enabled") is False
                         or not background_capture_has_power(product.properties)):
                     continue

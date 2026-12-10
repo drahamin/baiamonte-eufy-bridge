@@ -406,6 +406,8 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         """Capture one bounded frame when requested or every source is stale."""
         if getattr(self.product, "retired", False):
             return False
+        if await self.coordinator.async_physical_capture_blocked():
+            return False
         if not force and self.product.properties.get("enabled") is False:
             return False
         updated_at = self.product.image_last_updated
@@ -428,6 +430,8 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
             return False
 
         async with self._scheduled_snapshot_lock:
+            if await self.coordinator.async_physical_capture_blocked():
+                return False
             if not force and self.product.stream_status != StreamStatus.IDLE:
                 return False
             started = False
@@ -447,6 +451,8 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
                 # a camera permanently unable to establish its first cache.
                 if not self.is_streaming:
                     for attempt in range(2):
+                        if await self.coordinator.async_physical_capture_blocked():
+                            return False
                         try:
                             async with asyncio.timeout(STREAM_START_TIMEOUT_SECONDS):
                                 started = await self.product.start_livestream()
@@ -562,6 +568,8 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         if self._scheduled_snapshot_lock.locked() or self.coordinator._pro_evidence_lock.locked():
             return False
         async with self._scheduled_snapshot_lock, self.coordinator._pro_evidence_lock:
+            if await self.coordinator.async_physical_capture_blocked():
+                return False
             if any(
                 device.properties.get("stationSerialNumber") == station.serial_no
                 and getattr(device, "stream_status", StreamStatus.IDLE) != StreamStatus.IDLE

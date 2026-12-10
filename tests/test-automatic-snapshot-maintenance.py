@@ -27,6 +27,7 @@ def harness():
     exec(compile(ast.Module(body=[node],type_ignores=[]),'coordinator.py','exec'),ns)
     clock=[10000.0]
     owner=SimpleNamespace(available=True, devices={}, camera_snapshot_refreshers=[],
+        async_physical_capture_blocked=AsyncMock(return_value=False),
         _scheduled_snapshot_attempts={},_pro_evidence_lock=asyncio.Lock(),_snapshot_session_lock=asyncio.Lock(),hass=SimpleNamespace(loop=SimpleNamespace(time=lambda:clock[0])))
     calls=[]
     def add(serial, hours=20, *, source='capture', present=True, connected=True, state='idle', result=False):
@@ -42,6 +43,55 @@ def harness():
         if present:owner.devices[serial]=product
         return product
     return ns[node.name],owner,add,calls,clock,fake_asyncio
+
+
+def test_rollout_guard_keeps_due_capture_unattempted_and_release_resumes():
+    async def exercise():
+        run, owner, add, calls, *_ = harness()
+        add("due", hours=27, result=True)
+        owner.async_physical_capture_blocked.return_value = True
+        assert await run(owner) == {"attempted": 0, "captured": 0, "deferred": True}
+        assert calls == [] and owner._scheduled_snapshot_attempts == {}
+        # The marker can also become active while waiting for admission.
+        owner.async_physical_capture_blocked.side_effect = [False, True]
+        assert await run(owner) == {"attempted": 0, "captured": 0, "deferred": True}
+        assert calls == []
+        owner.async_physical_capture_blocked.side_effect = None
+        owner.async_physical_capture_blocked.return_value = False
+        assert await run(owner) == {"attempted": 1, "captured": 1, "deferred": False}
+        assert calls == [("due", False)]
+    asyncio.run(exercise())
+
+
+def test_startup_still_queries_saved_index_without_dispatching_physical_capture():
+    async def exercise():
+        run, owner, add, calls, *_ = harness()
+        add("due-at-startup", hours=27, result=True)
+        owner.async_physical_capture_blocked.return_value = True
+        owner.refresh_latest_snapshots = AsyncMock(return_value={
+            "updated": 0, "unchanged": 1, "indexed_events": 1,
+        })
+        owner._refresh_due_camera_snapshots = MethodType(run, owner)
+        sleeps = []
+
+        async def sleep(seconds):
+            sleeps.append(seconds)
+            if len(sleeps) == 2:
+                raise asyncio.CancelledError
+
+        ns = dict(asyncio=SimpleNamespace(sleep=sleep, timeout=asyncio.timeout,
+            CancelledError=asyncio.CancelledError, TimeoutError=TimeoutError),
+            _LOGGER=logging.getLogger("test"), WebSocketConnectionException=ConnectionError)
+        filename = ROOT / "custom_components/eufy_security/coordinator.py"
+        tree = ast.parse(filename.read_text())
+        node = next(n for n in ast.walk(tree)
+                    if isinstance(n, ast.AsyncFunctionDef) and n.name == "_daily_snapshot_loop")
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(filename), "exec"), ns)
+        await ns[node.name](owner)
+        owner.refresh_latest_snapshots.assert_awaited_once_with(source="cloud", recover_missing=False)
+        assert sleeps == [60, 1800]
+        assert calls == []
+    asyncio.run(exercise())
 
 
 def test_attempt_cap_cooldown_and_oldest_first_keep_failed_cameras_from_starving_others():
