@@ -34,11 +34,22 @@ from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSession
 from aiortc.sdp import candidate_from_sdp
 from aioice import TransportPolicy
 from aiortc.rtcdtlstransport import RTCCertificate
-from OpenSSL import crypto
+from OpenSSL import SSL, crypto
 
 # HomeBase Pro presents an RSA certificate. aiortc defaults to ECDSA-only
 # suites, so add the current browser-compatible RSA suites as well.
 _original_ssl_context = RTCCertificate._create_ssl_context
+
+
+def _record_dtls_alert(connection, where: int, result: int) -> None:
+    if where & SSL.SSL_CB_ALERT:
+        direction = "read" if where & SSL.SSL_CB_READ else "write"
+        # The OpenSSL callback packs TLS alert level and a protocol enum into
+        # two bytes. Keep only the first fatal alert in each direction.
+        if (result >> 8) == 2:
+            name = f"pro_dtls_fatal_alert_{direction}"
+            if not hasattr(connection, name):
+                setattr(connection, name, result & 0xFF)
 
 
 def _compatible_ssl_context(self, srtp_profiles):
@@ -50,6 +61,7 @@ def _compatible_ssl_context(self, srtp_profiles):
         b"ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES128-SHA:"
         b"ECDHE-ECDSA-AES256-SHA:ECDHE-RSA-AES256-SHA"
     )
+    context.set_info_callback(_record_dtls_alert)
     return context
 
 
@@ -526,7 +538,12 @@ def require_recording_local_relay(peer) -> None:
 def recording_transport_counts(peer) -> dict[str, int]:
     sctp = peer.sctp
     dtls = sctp.transport if sctp is not None else None
+    ssl = getattr(dtls, "_ssl", None)
     return {
+        "dtls_role_client": int(getattr(dtls, "_role", None) == "client"),
+        "dtls_role_server": int(getattr(dtls, "_role", None) == "server"),
+        "dtls_fatal_alert_read": getattr(ssl, "pro_dtls_fatal_alert_read", 0),
+        "dtls_fatal_alert_write": getattr(ssl, "pro_dtls_fatal_alert_write", 0),
         "dtls_connected": int(dtls is not None and dtls.state == "connected"),
         "dtls_failed": int(dtls is not None and dtls.state == "failed"),
         "dtls_connecting": int(dtls is not None and dtls.state == "connecting"),

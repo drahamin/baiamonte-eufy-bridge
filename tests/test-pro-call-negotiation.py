@@ -232,6 +232,30 @@ def test_relay_timeout_without_dispatch_can_retry_both_connection_stages(has_off
     asyncio.run(exercise())
 
 
+def test_saved_dtls_diagnostics_preserve_first_fatal_alert_and_direction():
+    flags = SimpleNamespace(SSL_CB_ALERT=0x4000, SSL_CB_READ=4)
+    callback = next(node for node in TREE.body if isinstance(node, ast.FunctionDef)
+                    and node.name == "_record_dtls_alert")
+    ns = {"SSL": flags}
+    exec(compile(ast.Module(body=[callback], type_ignores=[]), str(PATH), "exec"), ns)
+    connection = SimpleNamespace()
+    observe = ns["_record_dtls_alert"]
+    observe(connection, 0, 0x250)
+    observe(connection, 0x4004, (1 << 8) | 90)
+    assert vars(connection) == {}
+    observe(connection, 0x4004, (2 << 8) | 40)
+    observe(connection, 0x4004, (2 << 8) | 80)
+    observe(connection, 0x4000, (2 << 8) | 47)
+    peer = SimpleNamespace(sctp=SimpleNamespace(
+        state="new", transport=SimpleNamespace(state="failed", _role="client", _ssl=connection)
+    ))
+    counts = namespace()["recording_transport_counts"](peer)
+    assert counts["dtls_fatal_alert_read"] == 40
+    assert counts["dtls_fatal_alert_write"] == 47
+    assert counts["dtls_role_client"] == 1
+    assert counts["dtls_role_server"] == 0
+
+
 @pytest.mark.parametrize(
     ("sctp", "expected"),
     [

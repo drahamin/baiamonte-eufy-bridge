@@ -30,6 +30,7 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
       const savedMilestones = [
         "relay_tcp_preferred", "offer_received", "answer_sent", "ice_connected", "peer_connected",
         "dtls_connecting", "dtls_connected", "dtls_failed", "dtls_fingerprint_rejected",
+        "dtls_role_client", "dtls_role_server", "dtls_fatal_alert_read", "dtls_fatal_alert_write",
         "sctp_connected", "command_open", "startup_deadline",
         "remote_hangup",
         ...["inline", "trickle"].flatMap(source =>
