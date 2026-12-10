@@ -350,11 +350,10 @@ def pro_call_info(data: dict[str, Any]) -> tuple[Any, Any]:
     """Normalize the two SDP and candidate envelopes accepted by the upstream RTC SDK."""
     if data.get("format") == "CANDIDATE":
         return None, data.get("value")
-    if data.get("candidate") is not None:
-        return None, data["candidate"]
+    candidate = data.get("candidate")
     if data.get("format") == "SDP":
-        return data.get("value") or data.get("sdp"), None
-    return data.get("sdp"), None
+        return data.get("value") or data.get("sdp"), candidate
+    return data.get("sdp"), candidate
 
 
 def offer_sdp(ice: dict[str, str], setup: str) -> str:
@@ -1486,6 +1485,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
     started = False
     capture_keepalive: asyncio.Task | None = None
     signalling_authorized = relay_granted = offer_received = answer_sent = False
+    remote_candidate = candidate_rejected = 0
     prefer_tcp_relay = (
         isinstance(collector, SnapshotCollector) and config.get("_c31TcpRelay") is True
     ) or (
@@ -1625,6 +1625,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
             await signal.join()
             answered = False
             pending_candidates: list[str] = []
+            seen_candidates: set[str] = set()
             remote_description = {"mid": "2", "index": 0}
 
             async def heartbeat_loop() -> None:
@@ -1637,10 +1638,19 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                     await asyncio.sleep(10)
 
             async def add_candidate(value: str) -> None:
-                candidate = candidate_from_sdp(value.split(":", 1)[1])
+                nonlocal remote_candidate, candidate_rejected
+                if value in seen_candidates or len(seen_candidates) >= 128:
+                    return
+                seen_candidates.add(value)
+                try:
+                    candidate = candidate_from_sdp(value.split(":", 1)[1])
+                except (ValueError, AssertionError, IndexError):
+                    candidate_rejected += 1
+                    return
                 candidate.sdpMid = remote_description["mid"]
                 candidate.sdpMLineIndex = remote_description["index"]
                 await peer.addIceCandidate(candidate)
+                remote_candidate += 1
 
             async def receive_signals() -> None:
                 nonlocal answered, heartbeat
@@ -1666,11 +1676,14 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                         log("RTC signalling authorization accepted")
                         await signal.action(signalling_mode, {})
                     elif inner.get("action") == 3 and isinstance(data, dict):
-                        if inner.get("dataType") in {"scall", "call"} and data.get("status") == 100:
-                            # aiortc creates ICE transports when the offer is applied.
-                            # Supply the grant before that happens, without persisting credentials.
-                            rtc_config.iceServers = pro_turn_servers(data.get("turn"), prefer_tcp=prefer_tcp_relay)
-                            relay_granted = bool(rtc_config.iceServers)
+                        if (inner.get("dataType") in {"scall", "call"} and
+                                data.get("status") in {100, 200} and not answered):
+                            # The relay grant can accompany either call response. Apply a valid
+                            # grant before aiortc creates ICE, and keep it on a bare acceptance.
+                            servers = pro_turn_servers(data.get("turn"), prefer_tcp=prefer_tcp_relay)
+                            if servers:
+                                rtc_config.iceServers = servers
+                                relay_granted = True
                         if inner.get("dataType") in {"scall", "call"} and data.get("status") == 200:
                             await signal.action("ack", {})
                             log("RTC accepted call acknowledged")
@@ -1680,7 +1693,9 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                             collector.error = RuntimeError("HomeBase Pro RTC session is busy or timed out")
                             collector.done.set()
                             return
-                        if inner.get("dataType") != "info" and data.get("format") not in {"SDP", "CANDIDATE"}:
+                        if (inner.get("dataType") != "info" and data.get("format") not in {"SDP", "CANDIDATE"}
+                                and not (inner.get("dataType") in {"scall", "call"} and data.get("status") == 200
+                                         and data.get("sdp"))):
                             continue
                         offer, candidate = pro_call_info(data)
                         if offer and not answered:
@@ -1727,7 +1742,10 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                                 await add_candidate(candidate)
                             pending_candidates.clear()
                             heartbeat = asyncio.create_task(heartbeat_loop())
-                        elif isinstance(candidate, str) and candidate.startswith("candidate:") and len(candidate) <= 4096:
+                        if isinstance(candidate, str) and len(candidate) <= 4096:
+                            candidate = candidate.removeprefix("a=")
+                            if not candidate.startswith("candidate:"):
+                                continue
                             if answered and peer.remoteDescription is not None:
                                 await add_candidate(candidate)
                             elif len(pending_candidates) < 64:
@@ -1812,6 +1830,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 "signalling_authorized": int(signalling_authorized), "relay_granted": int(relay_granted),
                 "relay_tcp_preferred": int(prefer_tcp_relay), "offer_received": int(offer_received),
                 "answer_sent": int(answer_sent),
+                "remote_candidate": remote_candidate, "candidate_rejected": candidate_rejected,
                 **({"media_link": profile[0], "media_version": profile[1], "media_sign": profile[3],
                     "media_codec": profile[4], "media_width": profile[5], "media_height": profile[6]}
                    if (profile := next(iter(collector.buffer.profiles), None)) is not None else {})}}))

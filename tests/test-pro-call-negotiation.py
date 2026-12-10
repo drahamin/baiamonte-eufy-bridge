@@ -50,17 +50,18 @@ def test_relay_grant_is_bounded_and_never_accepts_uri_injection():
         assert ns["pro_turn_servers"]({**grant, **changes}) == []
 
 
-def test_acceptance_is_acknowledged_before_the_hub_offers():
+@pytest.mark.parametrize("grant_status", [100, 200])
+def test_acceptance_is_acknowledged_before_the_hub_offers(grant_status):
     async def exercise():
         sent = []
         grant = {"turn_user": "user", "turn_password": "secret", "turn_addr": "relay.example.com", "turn_port": 3478}
-        messages = [({"action": 3, "dataType": "call"}, {"status": 100, "turn": grant}),
-                    ({"action": 3, "dataType": "call"}, {"status": 200})]
+        messages = [({"action": 3, "dataType": "call"}, {"status": status, **({"turn": grant} if status == grant_status else {})})
+                    for status in (100, 200)]
         class Socket:
             def __aiter__(self): return self
             async def __anext__(self):
                 if not messages: raise StopAsyncIteration
-                if len(messages) == 1:
+                if len(messages) == 1 and grant_status == 100:
                     assert rtc_config.iceServers
                 return messages.pop(0)
         class Signalling:
@@ -86,6 +87,7 @@ def test_pro_call_info_accepts_full_and_compact_envelopes():
     assert info({"format": "SDP", "value": {"ice": {}}}) == ({"ice": {}}, None)
     assert info({"format": "CANDIDATE", "value": "candidate:one"}) == (None, "candidate:one")
     assert info({"candidate": "candidate:two"}) == (None, "candidate:two")
+    assert info({"sdp": FULL, "candidate": "a=candidate:three"}) == (FULL, "a=candidate:three")
     assert info({"status": 100}) == (None, None)
 
 
