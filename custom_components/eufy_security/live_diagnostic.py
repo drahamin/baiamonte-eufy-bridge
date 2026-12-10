@@ -9,6 +9,7 @@ _SERIAL = re.compile(r"T817L[A-Z0-9]{8,20}")
 _REPLY_SECONDS = 5
 _START_SECONDS = 17  # Covers the bridge's bounded HomeBase index handoff.
 _MEDIA_SECONDS = 32
+_RETIRE_SECONDS = 5
 _MAX_MESSAGE_BYTES = 16 * 1024 * 1024
 
 
@@ -102,7 +103,14 @@ async def _verify_idle(session, port, serial, report, started_at):
     try:
         probe = _ProbeSocket(socket, serial, report, started_at)
         await probe.command("set_api_schema", schemaVersion=21)
-        return await probe.idle()
+        deadline = monotonic() + _RETIRE_SECONDS
+        while True:
+            if await probe.idle():
+                return True
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                return False
+            await asyncio.sleep(min(0.25, remaining))
     finally:
         await _close_socket(socket)
 
