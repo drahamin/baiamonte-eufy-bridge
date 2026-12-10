@@ -134,8 +134,8 @@ describe("bounded Pro worker lifetime", () => {
     const result = runProRtcHelper("python", "helper", { mode: "recording" });
     const error = expect(result).rejects.toThrow('"prior_ice_connected":0');
     for (const counts of [
-      { peer_connected: 0, ice_connected: 0, startup_deadline: 1, private_marker: 12 },
-      { peer_connected: 0, ice_connected: 1, dtls_connecting: 1, startup_deadline: 1 },
+      { peer_connected: 0, ice_connected: 0, startup_deadline: 1, private_marker: 12, remote_hangup: 1 },
+      { peer_connected: 0, ice_connected: 1, dtls_connecting: 1, startup_deadline: 1, remote_inline_srflx: 2 },
     ]) {
       p.stderr.emit("data", Buffer.from("Pro recording diagnostics: " +
         JSON.stringify({ phase: "recording", counts }) + "\n"));
@@ -143,6 +143,8 @@ describe("bounded Pro worker lifetime", () => {
     p.emit("close", 1);
     await error;
     await expect(result).rejects.toThrow('"ice_connected":1');
+    await expect(result).rejects.toThrow('"remote_inline_srflx":2');
+    await expect(result).rejects.toThrow('"prior_remote_hangup":1');
     await expect(result).rejects.toThrow('"dtls_connecting":1');
     await expect(result).rejects.toThrow('"prior_startup_deadline":1');
     await expect(result).rejects.not.toThrow("private_marker");
