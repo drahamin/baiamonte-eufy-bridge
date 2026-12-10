@@ -329,6 +329,24 @@ def test_complete_retained_frame_count_and_timing_can_finish_without_a_notificat
     assert b.result(42,7)['recording']['packets']==4
 
 
+@pytest.mark.parametrize(
+    ("frames", "span", "gap", "complete"),
+    [(170, 11414, 0, True), (169, 11414, 0, False),
+     (170, 11300, 0, False), (170, 11414, 110, False)],
+)
+def test_small_catalog_frame_overcount_requires_complete_continuous_timing(frames, span, gap, complete):
+    buffer = mod.RecordingBuffer(duration_ms=11481, expected_frames=172)
+    for position in range(frames):
+        elapsed = round(position * span / (frames - 1))
+        if position == 1 and gap:
+            elapsed = gap
+        buffer.add(packet(pts=1000 + elapsed), 4)
+    assert buffer.metadata_complete() is complete
+    if complete:
+        buffer.mark_metadata_complete()
+        assert buffer.metadata_count_tolerance
+
+
 def test_time_alone_or_frame_count_alone_cannot_complete_a_clip():
     b=mod.RecordingBuffer(duration_ms=1000,expected_frames=16)
     b.add(packet(pts=1000),4);b.add(packet(pts=2000),4)

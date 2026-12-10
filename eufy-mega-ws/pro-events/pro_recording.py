@@ -1,6 +1,7 @@
 """Bounded Pro record-ID playback, derived from the 6.1.51 app's 6001 request."""
 import base64
 import json
+import math
 import struct
 
 MAX_RECORDING_BYTES = 8 * 1024 * 1024
@@ -49,6 +50,8 @@ class RecordingBuffer:
         self.channel = None
         self.first_pts = self.last_pts = None
         self.frame_timestamps = set()
+        self.max_timestamp_gap_ms = 0
+        self.metadata_count_tolerance = False
         self.complete = False
         self.profiles = set()
 
@@ -104,6 +107,8 @@ class RecordingBuffer:
         pts = struct.unpack_from("<Q", body, 14)[0]
         if self.last_pts is not None and pts < self.last_pts:
             raise ValueError("Pro recording timestamps moved backwards")
+        if self.last_pts is not None:
+            self.max_timestamp_gap_ms = max(self.max_timestamp_gap_ms, pts - self.last_pts)
         self.first_pts = pts if self.first_pts is None else self.first_pts
         self.last_pts = pts
         self.frame_timestamps.add(pts)
@@ -112,22 +117,32 @@ class RecordingBuffer:
         self.video.extend(body[22:])
         self.packets += 1
 
+    def _normal_metadata_count(self):
+        return max(2, self.expected_frames - 2, math.ceil(self.expected_frames * 0.99))
+
     def metadata_complete(self):
         if self.expected_frames is None or self.first_pts is None or self.last_pts is None:
             return False
-        # updateUI sets the app toolbar duration from frame_num; its finish
-        # fallback uses 99% frame progress, not the event's start/end window.
-        # Keep at most two index entries of tolerance plus full decode below.
-        import math
         frames = len(self.frame_timestamps)
-        required = max(2, self.expected_frames - 2, math.ceil(self.expected_frames * 0.99))
         span = self.last_pts - self.first_pts
-        return (frames >= required
-                and max(1, (frames - 1) * 1000 / 60) <= span <= self.expected_duration_ms + 1000)
+        if not max(1, (frames - 1) * 1000 / 60) <= span <= self.expected_duration_ms + 1000:
+            return False
+        if frames >= self._normal_metadata_count():
+            return True
+        # Some finalized rows count one or two more frames than the app exports.
+        # Require nearly the full catalog duration, a continuous timestamp
+        # sequence and a complete decode before using this narrow fallback.
+        frame_period = self.expected_duration_ms / self.expected_frames
+        return (
+            frames >= max(2, self.expected_frames - 2, math.ceil(self.expected_frames * 0.98))
+            and abs(self.expected_duration_ms - span) <= math.ceil(frame_period)
+            and self.max_timestamp_gap_ms <= math.ceil(frame_period * 1.5)
+        )
 
     def mark_metadata_complete(self):
         if not self.metadata_complete():
             raise ValueError("Stored recording did not reach its retained bounds")
+        self.metadata_count_tolerance = len(self.frame_timestamps) < self._normal_metadata_count()
         self.complete = True
 
     def result(self, record_id, camera_channel):

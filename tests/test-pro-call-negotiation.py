@@ -307,21 +307,22 @@ def test_recording_transport_diagnostics_are_available_at_terminal_cleanup(sctp,
     )) == expected
 
 
-@pytest.mark.parametrize("decoder_fails", [False, True])
-def test_recording_validation_logs_without_a_transport_object(decoder_fails):
+@pytest.mark.parametrize(("decoder_fails", "need_all"), [(False, False), (True, False), (False, True)])
+def test_recording_validation_logs_without_a_transport_object(decoder_fails, need_all):
     collector_class = next(node for node in TREE.body if isinstance(node, ast.ClassDef)
                            and node.name == "RecordingCollector")
     validate = next(node for node in collector_class.body if isinstance(node, ast.FunctionDef)
                     and node.name == "validate")
 
     class DecodeError(ValueError):
-        decoded = 3
-        code = 2
+        def __init__(self, code, decoded):
+            super().__init__("invalid recording")
+            self.code, self.decoded = code, decoded
 
     def decoder(*args, **kwargs):
         if decoder_fails:
-            raise DecodeError("invalid recording")
-        return 4
+            raise DecodeError(2, 3)
+        return 3 if need_all else 4
 
     messages = []
     protocol = SimpleNamespace(validate_recording=decoder, RecordingDecodeError=DecodeError,
@@ -330,9 +331,9 @@ def test_recording_validation_logs_without_a_transport_object(decoder_fails):
     exec(compile(ast.Module(body=[validate], type_ignores=[]), str(PATH), "exec"), ns)
     buffer = SimpleNamespace(packets=4, frame_timestamps=[0, 10, 20, 30], expected_frames=4,
                              expected_duration_ms=30, complete=True, first_pts=0,
-                             video=b"fixture", codec="h264", packet_sizes=[1, 2, 3, 4])
+                             video=b"fixture", codec="h264", packet_sizes=[1, 2, 3, 4], metadata_count_tolerance=need_all)
     collector = SimpleNamespace(buffer=buffer)
-    if decoder_fails:
+    if decoder_fails or need_all:
         with pytest.raises(DecodeError, match="invalid recording"):
             ns["validate"](collector)
     else:
@@ -340,7 +341,8 @@ def test_recording_validation_logs_without_a_transport_object(decoder_fails):
         assert collector.decoded_frames == 4
     assert len(messages) == 1
     counts = json.loads(messages[0].split(": ", 1)[1])["counts"]
-    assert (counts["decoded_frames"], counts["decode_error"]) == ((3, 2) if decoder_fails else (4, 0))
+    expected = (3, 2) if decoder_fails else (3, 3) if need_all else (4, 0)
+    assert (counts["decoded_frames"], counts["decode_error"]) == expected
 
 
 def test_saved_compact_offer_retains_embedded_candidates_and_fingerprint():

@@ -1556,6 +1556,8 @@ class RecordingCollector(EventCollector):
             self.decoded_frames = protocol.validate_recording(
                 self.buffer.video, self.buffer.codec, len(self.buffer.frame_timestamps), self.buffer.expected_frames,
                 packet_sizes=self.buffer.packet_sizes)
+            if getattr(self.buffer, "metadata_count_tolerance", False) and self.decoded_frames != len(self.buffer.frame_timestamps):
+                raise protocol.RecordingDecodeError(3, self.decoded_frames)
             diagnostics["decoded_frames"] = self.decoded_frames
         except protocol.RecordingDecodeError as error:
             diagnostics.update(decoded_frames=error.decoded, decode_error=error.code)
@@ -2063,6 +2065,8 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 "expected_frames": collector.buffer.expected_frames or 0,
                 "expected_duration_ms": collector.buffer.expected_duration_ms or 0,
                 "observed_span_ms": min(1000000, (collector.buffer.last_pts or 0) - (collector.buffer.first_pts or 0)),
+                "timestamp_max_gap_ms": min(1000000, collector.buffer.max_timestamp_gap_ms),
+                "metadata_count_tolerance": int(collector.buffer.metadata_count_tolerance),
                 "end_markers": collector.end_markers, "end_flag": collector.end_flag,
                 "end_link": collector.end_link, "end_channel": collector.end_channel,
                 "command_open": int(command_open),
