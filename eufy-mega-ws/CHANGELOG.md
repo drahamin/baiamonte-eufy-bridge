@@ -1,3 +1,7 @@
+## 1.6.125 — S380 saved recordings on hard drives
+
+Allow a saved S380 recording to use an exact catalog path on either confirmed hard-drive volume. Continue to validate the camera channel, month, and matching recording timestamp before issuing the stored download. Companion 9.6.78 remains compatible.
+
 ## 1.6.124 — S380 saved history with optional crop timestamps
 
 Keep S380 recording history when a crop row omits its event time or start time. Missing or invalid crop timestamps are returned as null, and the saved recording keeps the timestamps from the history row. Companion 9.6.78 remains compatible.

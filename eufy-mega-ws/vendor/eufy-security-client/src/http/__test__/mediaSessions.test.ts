@@ -182,6 +182,12 @@ describe("S380 stored download command", () => {
     );
     expect((station as any).p2pSession.sendCommandWithStringPayload).not.toHaveBeenCalled();
     expect(api.getCipher).not.toHaveBeenCalled();
+    const hardDrivePath = "/zx/hdd_data0/Camera02/202611/20261101120000/20261101120000.zxvideo";
+    await station.startDownload(cam as never, hardDrivePath, 999);
+    expect((station as any).p2pSession.sendCommandWithString).toHaveBeenLastCalledWith(
+      expect.objectContaining({ commandType: 1024, strValue: hardDrivePath, channel: 2 }),
+      expect.anything()
+    );
     await expect(
       station.startDownload(cam as never, "/zx/emmcdata/Camera03/202611/20261101120000/20261101120000.zxvideo")
     ).rejects.toThrow("Invalid S380 recording path");

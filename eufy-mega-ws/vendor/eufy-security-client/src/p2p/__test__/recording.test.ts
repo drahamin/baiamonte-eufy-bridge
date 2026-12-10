@@ -23,11 +23,26 @@ describe("S380 stored recording transport", () => {
       path.replace("Camera02", "Camera03"),
       path.replace("/202611/", "/202610/"),
       path + "/../x",
+      "20261101120000\n",
+      path + "\n",
       "h265_20261101120000",
       "/etc/passwd",
     ])
       expect(homeBase3RecordingPath(2, input)).toBeUndefined();
     for (const channel of [-1, 100, 1.5]) expect(homeBase3RecordingPath(channel, "20261101120000")).toBeUndefined();
+  });
+  it.each(["hdd_data0", "hdd_data1"])("keeps the exact retained path on %s", (volume) => {
+    const path = `/zx/${volume}/Camera02/202611/20261101120000/20261101120000.zxvideo`;
+    expect(homeBase3RecordingPath(2, path)).toBe(path);
+    for (const invalid of [
+      path.replace("Camera02", "Camera03"),
+      path.replace("/202611/", "/202610/"),
+      path.replace("01120000.zxvideo", "01120100.zxvideo"),
+      path.replace(volume, "hdd_data2"),
+      path.replace(`/${volume}/`, `/${volume}/../`),
+    ]) {
+      expect(homeBase3RecordingPath(2, invalid)).toBeUndefined();
+    }
   });
   it("preserves both parts of a 462076-byte stored keyframe without an RSA/ECC unwrap", () => {
     const chunks = [Buffer.alloc(400000, 7), Buffer.alloc(62076, 8)];
