@@ -101,6 +101,40 @@ def test_acceptance_is_acknowledged_before_the_hub_offers(grant_status):
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize("matching", [False, True])
+def test_recording_call_releases_only_its_own_hangup_before_dispatch(matching):
+    async def exercise():
+        async def messages():
+            yield ({"action": 3, "dataType": "hangup", "sn": "test-hub",
+                    "sessionId": "owned" if matching else "other"}, {})
+
+        class RecordingCollector:
+            start_sent = False
+            done = asyncio.Event()
+            error = None
+
+        collector = RecordingCollector()
+        ns = namespace()
+        ns.update(websocket=messages(), parse_signal=lambda raw: raw, command_open=False,
+                  signalling_mode="call", signal=SimpleNamespace(session_id="owned", station_serial="test-hub"),
+                  collector=collector, RecordingCollector=RecordingCollector,
+                  RecordingConnectionUnavailable=ConnectionError, log=lambda _: None)
+        node = next(n for n in ast.walk(TREE) if isinstance(n, ast.AsyncFunctionDef)
+                    and n.name == "receive_signals")
+        wrapper = ast.parse(
+            "async def receiver_scope():\n answered = remote_hangup = False\n"
+            " answer_task = None\n signalling_authorized = relay_granted = offer_received = False\n"
+        ).body[0]
+        wrapper.body.extend([node, ast.parse("await receive_signals()").body[0]])
+        ast.fix_missing_locations(wrapper)
+        exec(compile(ast.Module(body=[wrapper], type_ignores=[]), str(PATH), "exec"), ns)
+        await ns["receiver_scope"]()
+        assert collector.done.is_set() is matching
+        assert isinstance(collector.error, ConnectionError) is matching
+
+    asyncio.run(exercise())
+
+
 def test_recording_consumes_trickle_candidates_while_local_ice_gathers():
     async def exercise():
         gathering = asyncio.Event()

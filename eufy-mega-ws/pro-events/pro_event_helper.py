@@ -1854,12 +1854,17 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                         continue
                     if inner.get("action") == 3 and inner.get("dataType") == "hangup":
                         remote_hangup = True
-                    if inner.get("action") == 3 and inner.get("dataType") == "hangup" and not command_open and signalling_mode == "scall":
-                        log("RTC hub hung up before the command channel opened")
-                        error_type = RecordingConnectionUnavailable if isinstance(collector, RecordingCollector) and not collector.start_sent else RuntimeError
-                        collector.error = error_type("HomeBase Pro ended the call before its command channel opened")
-                        collector.done.set()
-                        return
+                        saved_playback = isinstance(collector, RecordingCollector)
+                        should_release = signalling_mode == "scall" or (
+                            saved_playback and inner.get("sessionId") == signal.session_id
+                            and inner.get("sn") == signal.station_serial
+                        )
+                        if not command_open and should_release:
+                            log("RTC hub hung up before the command channel opened")
+                            error_type = RecordingConnectionUnavailable if saved_playback and not collector.start_sent else RuntimeError
+                            collector.error = error_type("HomeBase Pro ended the call before its command channel opened")
+                            collector.done.set()
+                            return
                     if inner.get("action") == 1:
                         code = inner.get("code", 200)
                         if type(code) is int and code not in {0, 200}:
