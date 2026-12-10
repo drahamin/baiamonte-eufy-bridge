@@ -21,6 +21,14 @@ the startup log.
 | `trusted_device_name` | Optional label shown in Eufy's trusted-device list. |
 | `stations` | Optional station serial/IP pairs to speed local P2P discovery. |
 
+### Separate Guest camera
+
+Use the optional Guest profile when the existing share belongs to a different Eufy account from the bridge login. In the app's private Configuration tab, enable the Guest profile and enter that account's email, password, country code, and the camera's exact Eufy display name. Keep the main login fields in place.
+
+If the app log reports `verification_required`, enter the Eufy email code in the Guest verification field, save, and restart the app. You can clear the field after the profile reports `ready`.
+
+Only an explicitly Guest-marked, uniquely matched camera is projected. HomeBase-local playback under this login requires a separate verified saved-media route.
+
 The Smart Display E10 (`T87A0`) is exposed as a generic read-only device. Its official product
 catalog is currently empty, so this release intentionally advertises no E10 controls. A disabled-by-
 default `Present in Mega inventory` diagnostic is provided so Home Assistant can register the device.

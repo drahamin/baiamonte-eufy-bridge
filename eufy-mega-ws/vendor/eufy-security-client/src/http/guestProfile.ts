@@ -1,0 +1,116 @@
+import { createHash } from "node:crypto";
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import { MegaHTTPApi } from "./megaApi";
+import type { MegaSession } from "./megaInterfaces";
+import { ResponseErrorCode } from "./types";
+import { rootMainLogger } from "../logging";
+
+interface GuestOptions {
+  username: string;
+  password: string;
+  country: string;
+  camera: string;
+  code?: string;
+}
+
+interface GuestState {
+  binding: string;
+  status: "ready" | "verification_required" | "authentication_failed";
+  session?: MegaSession;
+  submittedCode?: string;
+}
+
+const digest = (fields: string[]): string =>
+  createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+
+export function guestOptions(value: unknown, primaryUsername: string): GuestOptions | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const row = value as Record<string, unknown>;
+  if (row.guest_profile_enabled !== true) return undefined;
+  const username = typeof row.guest_username === "string" ? row.guest_username.trim().toLowerCase() : "";
+  const password = typeof row.guest_password === "string" ? row.guest_password : "";
+  const country = typeof row.guest_country === "string" ? row.guest_country.trim().toUpperCase() : "";
+  const camera = typeof row.guest_camera_name === "string" ? row.guest_camera_name.trim().toLowerCase() : "";
+  const code = row.guest_verification_code;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(username) || username.length > 254 ||
+      username === primaryUsername.trim().toLowerCase() || !password || password.length > 512 ||
+      !/^[A-Z]{2}$/.test(country) || !camera || camera.length > 80 ||
+      (code !== undefined && code !== "" && (typeof code !== "string" || !/^\d{6}$/.test(code)))) return undefined;
+  return { username, password, country, camera, ...(typeof code === "string" && code ? { code } : {}) };
+}
+
+/** The optional account is a read-only inventory client with its own session and login challenge. */
+export class GuestDiscoveryProfile {
+  private pending?: Promise<{ client: MegaHTTPApi; camera: string } | undefined>;
+
+  constructor(
+    private readonly optionsPath: string,
+    private readonly persistentDir: string,
+    private readonly primaryUsername: string,
+  ) {}
+
+  public getClient(): Promise<{ client: MegaHTTPApi; camera: string } | undefined> {
+    this.pending ??= this.connect().finally(() => { this.pending = undefined; });
+    return this.pending;
+  }
+
+  private async connect(): Promise<{ client: MegaHTTPApi; camera: string } | undefined> {
+    const stateFile = path.join(this.persistentDir, "guest-discovery-session.json");
+    const status = (value: string): void => rootMainLogger.info("Separate Guest discovery profile", { status: value });
+    const save = async (state: GuestState): Promise<void> => {
+      const staging = stateFile + ".new";
+      await fs.writeFile(staging, JSON.stringify(state), { mode: 0o600 });
+      await fs.rename(staging, stateFile);
+    };
+    try {
+      const raw = JSON.parse(await fs.readFile(this.optionsPath, "utf8")) as Record<string, unknown>;
+      if (raw.guest_profile_enabled !== true) {
+        await fs.rm(stateFile, { force: true });
+        return undefined;
+      }
+      const options = guestOptions(raw, this.primaryUsername);
+      if (!options) { status("configuration_invalid"); return undefined; }
+      const binding = digest([options.username, options.password, options.country, options.camera]);
+      const stored = await fs.readFile(stateFile, "utf8").then(
+        data => JSON.parse(data) as GuestState,
+        () => undefined,
+      );
+      const state = stored?.binding === binding ? stored : undefined;
+      const submittedCode = options.code ? digest([binding, options.code]) : undefined;
+      if (state?.status === "authentication_failed" ||
+          (state?.status === "verification_required" && (!submittedCode || submittedCode === state.submittedCode))) {
+        status(state.status);
+        return undefined;
+      }
+
+      const mega = new MegaHTTPApi({ ab: options.country });
+      await mega.init();
+      if (state?.session) mega.restoreSession(state.session);
+      if (state?.status === "ready" && mega.hasValidSession()) return { client: mega, camera: options.camera };
+      if (state?.status !== "verification_required") {
+        await mega.estimateDomain();
+        await mega.keyExchange(mega.clusterHost("openapi"));
+      }
+      const login = await mega.login(options.username, options.password,
+        state?.status === "verification_required" ? options.code : undefined);
+      if (login.code === ResponseErrorCode.CODE_NEED_VERIFY_CODE) {
+        if (state?.status !== "verification_required") await mega.sendVerifyCode();
+        await save({ binding, status: "verification_required", session: mega.exportSession(), submittedCode });
+        status("verification_required");
+        return undefined;
+      }
+      if (login.code !== 0 || !mega.hasValidSession()) {
+        await save({ binding, status: "authentication_failed" });
+        status("authentication_failed");
+        return undefined;
+      }
+      await save({ binding, status: "ready", session: mega.exportSession() });
+      status("ready");
+      return { client: mega, camera: options.camera };
+    } catch {
+      status("unavailable");
+      return undefined;
+    }
+  }
+}

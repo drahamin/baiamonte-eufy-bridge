@@ -365,6 +365,30 @@ it("discovers a portal-only guest camera without retaining bridge control fields
     device_type: 19, params: [], permission: {}, baiamonte_read_only: true });
 });
 
+it("limits a separate authenticated Guest profile to one explicit matching camera", async () => {
+  const transition = new MegaTransition(host);
+  const target = { ...sharedGuest, device_sn: "T8170GUESTALT01", device_name: "Target Fixture" };
+  const other = { ...sharedGuest, device_sn: "T8170GUESTALT02", device_name: "Other Fixture" };
+  const owner = { ...target, device_sn: "T8170GUESTALT03", member: { member_type: 2 } };
+  const read = jest.fn(async () => ({ devices: [target, other, owner] }));
+  (transition as any).guestProfile = {
+    getClient: async () => ({
+      camera: "target fixture",
+      client: {
+        getSharedHomeInventoryDecrypted: read,
+        getSharedHomeScopesDecrypted: async () => ({ house_infos: [] }),
+        getDeviceRelationsDecrypted: async () => ({ devices: [] }),
+      },
+    }),
+  };
+  const rows = await transition.getSharedGuestCameras();
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ device_sn: target.device_sn, station_sn: "",
+    params: [], permission: {}, baiamonte_separate_guest_profile: true });
+  read.mockResolvedValueOnce({ devices: [target, { ...target, device_sn: "T8170GUESTALT04" }] });
+  expect(await transition.getSharedGuestCameras()).toEqual([]);
+});
+
 it("scopes the saved-event request to the discovered Home and filters unrelated cameras", async () => {
   const api = Object.create(HTTPApi.prototype) as HTTPApi;
   api.setSharedGuestHomes(new Map([[sharedGuest.device_sn, "guest-home"]]));
