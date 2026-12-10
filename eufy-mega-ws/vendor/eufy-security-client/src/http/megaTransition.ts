@@ -267,7 +267,7 @@ export function latestSharedLocalEvent(value: unknown, serial: string, now: numb
   count: number; cover?: NativeMegaDashboardCover; clipLocator?: "vendor_https" | "local_reference";
   received: number; exact: number; local: number; arrayFound: boolean;
 } {
-  const records = Array.isArray(value) ? value : findMegaArrayOrUndefined(value, "records");
+  const records = findMegaArrayOrUndefined(value, "event_infos");
   const ownRows = (records ?? []).slice(0, 40).map(recordOf).filter(row => row.device_sn === serial);
   const localRows = ownRows.filter(row =>
     row.storage_type === StorageType.LOCAL || row.storage_type === StorageType.LOCAL_AND_CLOUD
@@ -575,7 +575,7 @@ export class MegaTransition {
       const raw = await profile.client.getGuestLocalEventHistory(guest.device_sn, guest.house_id);
       const { cover, clipLocator, ...counts } = latestSharedLocalEvent(raw, guest.device_sn, Math.trunc(Date.now() / 1000));
       rootMainLogger.info("Separate Guest saved-event history", {
-        status: "read", ...counts, homeScoped: !!guest.house_id, hasStill: !!cover, clipLocator: clipLocator ?? "none",
+        status: "read", route: "app_event_list", ...counts, homeScoped: !!guest.house_id, hasStill: !!cover, clipLocator: clipLocator ?? "none",
       });
       if (cover) {
         guest.cover_path = cover.path;

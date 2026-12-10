@@ -1,3 +1,8 @@
+## 1.6.163 — Use the app's Guest saved-event index
+
+- Query the regional event service with the isolated Guest session and one exact shared camera.
+- Parse the app's event_infos response and keep saved-media lookup separate from live controls.
+
 ## Companion 9.6.90 — Capture clearer stills for small motion covers
 
 - Give a small landscape motion thumbnail a chance to be replaced by a decoded camera frame in a spare scheduled capture slot.

@@ -4,7 +4,7 @@ import md5 from "crypto-js/md5";
 
 import { rootHTTPLogger } from "../logging";
 import { encryptAPIData } from "./utils";
-import { HOMEBASE_PRO_LTE_STATUS_PARAM, ParamType, ResponseErrorCode } from "./types";
+import { HOMEBASE_PRO_LTE_STATUS_PARAM, ParamType, ResponseErrorCode, StorageType } from "./types";
 import { CommandType } from "../p2p/types";
 import {
   MEGA_PRESET_KEY,
@@ -1258,17 +1258,24 @@ export class MegaHTTPApi {
     const token = this.authToken;
     if (!token || !this.hasValidSession() || !/^[A-Z0-9]{8,32}$/.test(serial))
       throw new Error("Guest saved events require a scoped authenticated camera");
-    const region = /-(us|eu|ie)-pr\.eufy\.com$/.exec(this.clusterHost("openapi"))?.[1];
-    if (!region) throw new Error("Unsupported security service region");
-    const host = region === "us" ? "security-app.eufylife.com" : `security-app-${region}.eufylife.com`;
-    const end = Math.trunc(Date.now() / 1000);
-    const { result, identity } = await this.callWithIdentity(host, "/v3/event/app/get_all_video_record", {
-      device_sn: serial, start_time: end - 7 * 86400, end_time: end,
-      house_id: houseId && /^[a-zA-Z0-9_-]{1,128}$/.test(houseId) ? houseId : "HOUSEID_ALL_DEVICE",
-      station_sn: "", num: 40, id: 0, id_type: 1, is_favorite: false,
-      storage: 1, shared: true, pullup: true, exclude_guest: false, transaction: String(Date.now()),
-    }, AbortSignal.timeout(12_000), token);
-    if (result.code !== 0) throw new Error("Guest saved event lookup was rejected");
+    const host = this.clusterHost("event");
+    if (!/^app-event-(us|eu|ie)-pr\.eufy\.com$/.test(host))
+      throw new Error("Unsupported event service region");
+    const now = Date.now();
+    const end = Math.trunc(now / 1000);
+    const { result, identity } = await this.callWithIdentity(host, "/app/events/list", {
+      device_sns: [serial], station_sns: [], start_time: end - 7 * 86400, end_time: end,
+      house_id: houseId && /^[a-zA-Z0-9_-]{1,128}$/.test(houseId) ? houseId : null,
+      num: 40, id: 0, id_type: 1, is_favorite: false,
+      storage: StorageType.LOCAL, shared: true, pullup: true, exclude_guest: false, transaction: now,
+      categories: ["eufy_home"], add_pns: [],
+    }, AbortSignal.timeout(12_000), token, { category: "eufy_home" });
+    if (result.code !== 0) {
+      rootHTTPLogger.info("Guest app event-list request rejected", {
+        vendorCode: Number.isSafeInteger(result.code) ? result.code : null,
+      });
+      throw new Error("Guest saved event lookup was rejected");
+    }
     return typeof result.data === "string" ? JSON.parse(this.decryptForCluster(identity, result.data)) : result.data;
   }
 

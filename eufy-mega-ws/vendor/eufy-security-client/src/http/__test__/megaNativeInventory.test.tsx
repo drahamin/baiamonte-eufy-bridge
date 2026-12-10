@@ -397,22 +397,22 @@ it("selects a still only from the newest matching saved local event", () => {
     thumb_path: "https://images.eufy.com/signed.png" };
   const other = { ...local, device_sn: "T8160FIXTURE002", start_time: now - 5 };
   const cloud = { ...local, storage_type: 2, start_time: now - 10 };
-  expect(latestSharedLocalEvent([other, cloud, local], serial, now)).toEqual({
+  expect(latestSharedLocalEvent({ event_infos: [other, cloud, local] }, serial, now)).toEqual({
     count: 1, received: 3, exact: 2, local: 1, arrayFound: true,
     cover: { time: now - 120, path: local.thumb_path },
   });
   const newerWithoutStill = { ...local, thumb_path: "", storage_type: "1", start_time: String(now - 60) };
-  expect(latestSharedLocalEvent({ data: { records: [local, newerWithoutStill] } }, serial, now)).toEqual({ count: 2, received: 2, exact: 2, local: 2, arrayFound: true });
-  expect(latestSharedLocalEvent([
+  expect(latestSharedLocalEvent({ data: { event_infos: [local, newerWithoutStill] } }, serial, now)).toEqual({ count: 2, received: 2, exact: 2, local: 2, arrayFound: true });
+  expect(latestSharedLocalEvent({ event_infos: [
     local,
     { ...newerWithoutStill, storage_path: "/retained/example" },
-  ], serial, now)).toEqual({ count: 2, received: 2, exact: 2, local: 2, arrayFound: true, clipLocator: "local_reference" });
+  ] }, serial, now)).toEqual({ count: 2, received: 2, exact: 2, local: 2, arrayFound: true, clipLocator: "local_reference" });
 });
 
 it("distinguishes a missing Guest event envelope from a verified empty array", () => {
   const now = 1796890500;
   expect(latestSharedLocalEvent({ data: { unexpected: [] } }, sharedGuest.device_sn, now).arrayFound).toBe(false);
-  expect(latestSharedLocalEvent({ data: { records: [] } }, sharedGuest.device_sn, now).arrayFound).toBe(true);
+  expect(latestSharedLocalEvent({ data: { event_infos: [] } }, sharedGuest.device_sn, now).arrayFound).toBe(true);
 });
 
 it("passes the discovered Guest Home selector along with the exact camera", async () => {
@@ -421,18 +421,19 @@ it("passes the discovered Guest Home selector along with the exact camera", asyn
   Object.assign(api, {
     authToken: "fixture",
     hasValidSession: () => true,
-    clusterHost: () => "openapi-us-pr.eufy.com",
+    clusterHost: (service: string) => `app-${service}-us-pr.eufy.com`,
     callWithIdentity: call,
   });
   await expect(api.getGuestLocalEventHistory(sharedGuest.device_sn, "guest-home")).resolves.toEqual([]);
   expect(call).toHaveBeenLastCalledWith(
-    "security-app.eufylife.com", "/v3/event/app/get_all_video_record",
-    expect.objectContaining({ device_sn: sharedGuest.device_sn, house_id: "guest-home",
-      id_type: 1, shared: true, exclude_guest: false, storage: 1 }),
-    expect.any(AbortSignal), "fixture",
+    "app-event-us-pr.eufy.com", "/app/events/list",
+    expect.objectContaining({ device_sns: [sharedGuest.device_sn], station_sns: [], house_id: "guest-home",
+      id_type: 1, shared: true, exclude_guest: false, storage: 1, transaction: expect.any(Number) }),
+    expect.any(AbortSignal), "fixture", { category: "eufy_home" },
   );
   await api.getGuestLocalEventHistory(sharedGuest.device_sn);
-  expect(call.mock.lastCall?.[2].house_id).toBe("HOUSEID_ALL_DEVICE");
+  expect(call.mock.lastCall?.[2].house_id).toBeNull();
+  expect(call.mock.lastCall?.[2].device_sns).toEqual([sharedGuest.device_sn]);
 });
 
 it("scopes the saved-event request to the discovered Home and filters unrelated cameras", async () => {
