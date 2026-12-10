@@ -79,6 +79,7 @@ export interface IncomingCommandDeviceSetProperty extends IncomingCommandDeviceB
 
 export interface IncomingCommandDeviceStartLivestream extends IncomingCommandDeviceBase {
   command: DeviceCommand.startLivestream;
+  exclusive?: boolean;
 }
 
 export interface IncomingCommandDeviceStopLivestream extends IncomingCommandDeviceBase {

@@ -538,6 +538,45 @@ describe("DeviceMessageHandler", () => {
       },
     );
 
+    it("refuses an exclusive preview when another viewer is active", async () => {
+      mockStation.isLiveStreaming.mockReturnValue(true);
+      await expect(DeviceMessageHandler.handle(
+        { ...message, exclusive: true }, mockDriver, mockClient,
+      )).rejects.toThrow("already has an active viewer");
+      expect(mockStation.startLivestream).not.toHaveBeenCalled();
+      expect(mockStation.stopLivestream).not.toHaveBeenCalled();
+      expect(mockClient.receiveLivestream["DEVICE001"]).not.toBe(true);
+    });
+
+    it("rechecks ownership after an exclusive preview waits for a HomeBase read", async () => {
+      let releaseRead!: () => void;
+      mockStation.deferC31LiveForCurrentRead.mockReturnValue(new Promise<void>((resolve) => {
+        releaseRead = resolve;
+      }));
+      mockStation.isLiveStreaming.mockReturnValue(false);
+      const preview = DeviceMessageHandler.handle({ ...message, exclusive: true }, mockDriver, mockClient);
+      const rejected = expect(preview).rejects.toThrow("already has an active viewer");
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      mockStation.isLiveStreaming.mockReturnValue(true);
+      releaseRead();
+      await rejected;
+      expect(mockStation.startLivestream).not.toHaveBeenCalled();
+      expect(mockStation.stopLivestream).not.toHaveBeenCalled();
+      expect(mockClient.receiveLivestream["DEVICE001"]).not.toBe(true);
+    });
+
+    it("stopping an exclusive preview leaves a later ordinary viewer streaming", async () => {
+      mockStation.isLiveStreaming.mockReturnValue(false);
+      await DeviceMessageHandler.handle({ ...message, exclusive: true }, mockDriver, mockClient);
+      const other = createMockClient(21);
+      mockStation.isLiveStreaming.mockReturnValue(true);
+      await DeviceMessageHandler.handle(message, mockDriver, other);
+      await DeviceMessageHandler.handle({ ...message, command: DeviceCommand.stopLivestream }, mockDriver, mockClient);
+      expect(mockStation.startLivestream).toHaveBeenCalledTimes(1);
+      expect(mockStation.stopLivestream).not.toHaveBeenCalled();
+      expect(other.receiveLivestream["DEVICE001"]).toBe(true);
+    });
+
     it("sends event when another client joins existing livestream", async () => {
       mockClient = createMockClient(13);
       mockStation.isLiveStreaming.mockReturnValue(true);
