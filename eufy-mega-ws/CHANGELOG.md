@@ -1,3 +1,8 @@
+## 1.6.154 — Recover a stalled HomeBase Pro saved playback handshake
+
+- Reuse the gathered DTLS 1.2 retry when ICE connected and client-side DTLS remained in progress through the startup deadline.
+- Keep fingerprint checks and require the original attempt to end before any saved playback command was sent.
+
 ## 1.6.153 — Accept variable frame spacing in a fully decoded saved clip
 
 - Permit a bounded timestamp gap in the small catalog frame-count exception, while still requiring near-full duration and successful decode of every received frame.

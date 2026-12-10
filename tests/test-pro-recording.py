@@ -188,8 +188,9 @@ def recording_recovery_functions(**extra):
     import asyncio
     helper=ROOT/'eufy-mega-ws/pro-events/pro_event_helper.py'
     tree=ast.parse(helper.read_text())
-    names={'RecordingConnectionUnavailable','RecordingDtlsUnavailable','wait_for_recording','run_recording_with_recovery'}
-    nodes=[n for n in tree.body if isinstance(n,(ast.ClassDef,ast.AsyncFunctionDef)) and n.name in names]
+    names={'RecordingConnectionUnavailable','RecordingDtlsUnavailable','recording_deadline_error',
+           'wait_for_recording','run_recording_with_recovery'}
+    nodes=[n for n in tree.body if isinstance(n,(ast.ClassDef,ast.FunctionDef,ast.AsyncFunctionDef)) and n.name in names]
     from contextvars import ContextVar
     ns={'asyncio':asyncio,'os':__import__('os'),'log':lambda text:None,
         '_recording_dtls12':ContextVar('recording_dtls12_fixture', default=False),**extra}
@@ -233,7 +234,8 @@ def test_saved_playback_allows_only_eight_seconds_after_ice_connected(command_op
         assert isinstance(collector.error, ns["RecordingConnectionUnavailable"])
 
 
-def test_saved_playback_dtls_deadline_selects_gathered_answer_recovery():
+@pytest.mark.parametrize("client_role", [False, True])
+def test_saved_playback_dtls_deadline_selects_gathered_answer_recovery(client_role):
     import asyncio
     from types import SimpleNamespace
 
@@ -244,10 +246,22 @@ def test_saved_playback_dtls_deadline_selects_gathered_answer_recovery():
 
     ns = recording_recovery_functions(asyncio=SimpleNamespace(sleep=sleep))
     collector = SimpleNamespace(start_sent=False, error=None, done=asyncio.Event())
-    asyncio.run(ns["wait_for_recording"](collector, lambda: True, lambda: True))
+    counts = dict(dtls_fingerprint_rejected=0, dtls_connecting=1, dtls_role_client=int(client_role))
+    asyncio.run(ns["wait_for_recording"](
+        collector, lambda: True, lambda: ns["recording_deadline_error"](True, counts),
+    ))
     assert sum(waits) == 33
     assert collector.startup_deadline_hit
     assert isinstance(collector.error, ns["RecordingDtlsUnavailable"])
+    assert collector.error.retry_dtls12 is client_role
+
+
+def test_recording_deadline_never_retries_a_rejected_fingerprint():
+    ns = recording_recovery_functions()
+    counts = dict(dtls_fingerprint_rejected=1, dtls_connecting=1, dtls_role_client=1)
+    error = ns["recording_deadline_error"](True, counts)
+    assert type(error) is RuntimeError
+    assert "fingerprint mismatch" in str(error)
 
 
 def test_connection_retry_happens_after_cleanup_and_only_once(monkeypatch):
@@ -279,8 +293,8 @@ def test_connection_retry_happens_after_cleanup_and_only_once(monkeypatch):
     assert calls==['attempt','attempt']
 
 
-@pytest.mark.parametrize("peer_decode_error", [False, True])
-def test_dtls_failure_retries_the_connected_ice_route_with_gathered_answer(monkeypatch, peer_decode_error):
+@pytest.mark.parametrize("retry_dtls12", [False, True])
+def test_dtls_failure_retries_the_connected_ice_route_with_gathered_answer(monkeypatch, retry_dtls12):
     import asyncio
     from types import SimpleNamespace
 
@@ -291,7 +305,7 @@ def test_dtls_failure_retries_the_connected_ice_route_with_gathered_answer(monke
     async def run(config, *, signalling_mode):
         calls.append((config, signalling_mode, ns["_recording_dtls12"].get()))
         if len(calls) == 1:
-            raise ns["RecordingDtlsUnavailable"]("closed before dispatch", peer_decode_error=peer_decode_error)
+            raise ns["RecordingDtlsUnavailable"]("closed before dispatch", retry_dtls12=retry_dtls12)
         return {"data": {"clip": "fixture"}}
 
     async def sleep(seconds):
@@ -299,7 +313,7 @@ def test_dtls_failure_retries_the_connected_ice_route_with_gathered_answer(monke
 
     ns.update(run=run, asyncio=SimpleNamespace(sleep=sleep))
     result = asyncio.run(ns["run_recording_with_recovery"]({}))
-    assert calls == [({}, "scall", False), ({"_recordingGatheredAnswer": True}, "scall", peer_decode_error)]
+    assert calls == [({}, "scall", False), ({"_recordingGatheredAnswer": True}, "scall", retry_dtls12)]
     assert not ns["_recording_dtls12"].get()
     assert result["recordingConnectionRetries"] == 1
 

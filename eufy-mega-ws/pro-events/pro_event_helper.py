@@ -1373,9 +1373,9 @@ class RecordingConnectionUnavailable(RuntimeError):
 class RecordingDtlsUnavailable(RecordingConnectionUnavailable):
     """ICE connected but the secure channel failed before playback dispatch."""
 
-    def __init__(self, reason: str, *, peer_decode_error: bool = False) -> None:
+    def __init__(self, reason: str, *, retry_dtls12: bool = False) -> None:
         super().__init__(reason)
-        self.peer_decode_error = peer_decode_error
+        self.retry_dtls12 = retry_dtls12
 
 
 class C31ConnectionUnavailable(RuntimeError):
@@ -1405,7 +1405,18 @@ async def run_c31_snapshot(config, signalling_mode):
         )
 
 
-async def wait_for_recording(collector, handshake_in_progress=None, dtls_pending=None):
+def recording_deadline_error(ice_connected: bool, counts):
+    if counts["dtls_fingerprint_rejected"]:
+        return RuntimeError("HomeBase Pro DTLS fingerprint mismatch")
+    if ice_connected and counts["dtls_connecting"]:
+        return RecordingDtlsUnavailable(
+            "Stored-recording DTLS did not open before the deadline",
+            retry_dtls12=bool(counts["dtls_role_client"]),
+        )
+    return RecordingConnectionUnavailable("Stored-recording connection did not open")
+
+
+async def wait_for_recording(collector, handshake_in_progress=None, deadline_error=None):
     # Keep the original deadline for a peer that never reaches ICE. An ICE
     # connection still establishing DTLS/SCTP needs a short separate window.
     for _ in range(100):
@@ -1421,10 +1432,10 @@ async def wait_for_recording(collector, handshake_in_progress=None, dtls_pending
             await asyncio.sleep(0.25)
     if not collector.start_sent and not collector.done.is_set():
         collector.startup_deadline_hit = True
-        if dtls_pending and dtls_pending():
-            collector.error = RecordingDtlsUnavailable("Stored-recording DTLS did not open before the deadline")
-        else:
-            collector.error = RecordingConnectionUnavailable("Stored-recording connection did not open")
+        collector.error = (
+            deadline_error() if deadline_error
+            else RecordingConnectionUnavailable("Stored-recording connection did not open")
+        )
         collector.done.set()
     await collector.done.wait()
 
@@ -1441,7 +1452,7 @@ async def run_recording_with_recovery(config):
         if isinstance(exc, RecordingDtlsUnavailable):
             # Keep the ICE route that connected. The older saved reader sent a
             # complete gathered answer and an explicit scall acknowledgement.
-            token = _recording_dtls12.set(exc.peer_decode_error)
+            token = _recording_dtls12.set(exc.retry_dtls12)
             try:
                 result = await run({**config, "_recordingGatheredAnswer": True}, signalling_mode=signalling_mode)
             finally:
@@ -1731,7 +1742,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                     # for this recording retry while retaining secure DTLS.
                     collector.error = RecordingDtlsUnavailable(
                         "Stored-recording DTLS failed before command dispatch",
-                        peer_decode_error=bool(counts["dtls_role_client"] and counts["dtls_fatal_alert_read"] == 50),
+                        retry_dtls12=bool(counts["dtls_role_client"] and counts["dtls_fatal_alert_read"] == 50),
                     )
             collector.done.set()
 
@@ -1991,14 +2002,10 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                     def ice_connected() -> bool:
                         return peer.iceConnectionState in {"connected", "completed"}
 
-                    def dtls_pending() -> bool:
-                        counts = recording_transport_counts(peer)
-                        return ice_connected() and bool(counts["dtls_connecting"]) and not counts["dtls_fingerprint_rejected"]
-
                     await asyncio.wait_for(wait_for_recording(
                         collector,
                         lambda: ice_connected() and peer.connectionState in {"connecting", "connected"},
-                        dtls_pending,
+                        lambda: recording_deadline_error(ice_connected(), recording_transport_counts(peer)),
                     ), timeout=110)
                 elif isinstance(collector, LiveCollector):
                     await wait_for_live_view(collector, lambda: offer_received, lambda: relay_granted)
