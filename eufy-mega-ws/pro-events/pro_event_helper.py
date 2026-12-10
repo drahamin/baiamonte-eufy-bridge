@@ -1652,9 +1652,50 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 await peer.addIceCandidate(candidate)
                 remote_candidate += 1
 
+            answer_task: asyncio.Task | None = None
+
+            async def complete_answer(answer, full_offer: bool) -> None:
+                nonlocal answer_sent, heartbeat
+                await peer.setLocalDescription(answer)
+                ufrag, password, fingerprint, candidates = local_ice(peer.localDescription.sdp)
+                if signalling_mode == "scall":
+                    await signal.action("ack", {})
+                await signal.action(
+                    "info",
+                    {
+                        "timestamp": int(time.time()),
+                        "account": signal.account(),
+                        "sdp": peer.localDescription.sdp if full_offer else json.dumps(
+                            {
+                                "ice": {
+                                    "ufrag": ufrag,
+                                    "pwd": password,
+                                    "fingerprint": fingerprint.upper(),
+                                    "fingerprint_type": "sha-256",
+                                },
+                                "setup": "active",
+                            }
+                        ),
+                    },
+                )
+                answer_sent = True
+                for candidate in candidates:
+                    await signal.action(
+                        "info",
+                        {"timestamp": int(time.time()), "account": signal.account(), "candidate": candidate},
+                    )
+                heartbeat = asyncio.create_task(heartbeat_loop())
+
+            def answer_finished(task: asyncio.Task) -> None:
+                if task.cancelled():
+                    return
+                if task.exception() is not None and not collector.done.is_set():
+                    collector.error = RuntimeError("HomeBase Pro WebRTC connection closed")
+                    collector.done.set()
+
             async def receive_signals() -> None:
-                nonlocal answered, heartbeat
-                nonlocal signalling_authorized, relay_granted, offer_received, answer_sent
+                nonlocal answered, answer_task
+                nonlocal signalling_authorized, relay_granted, offer_received
                 async for raw in websocket:
                     inner, data = parse_signal(raw)
                     if not isinstance(inner, dict):
@@ -1710,38 +1751,16 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                                 channels[label] = peer.createDataChannel(label)
                                 attach(channels[label])
                             answer = await peer.createAnswer()
-                            await peer.setLocalDescription(answer)
-                            ufrag, password, fingerprint, candidates = local_ice(peer.localDescription.sdp)
-                            if signalling_mode == "scall":
-                                await signal.action("ack", {})
-                            await signal.action(
-                                "info",
-                                {
-                                    "timestamp": int(time.time()),
-                                    "account": signal.account(),
-                                    "sdp": peer.localDescription.sdp if full_offer else json.dumps(
-                                        {
-                                            "ice": {
-                                                "ufrag": ufrag,
-                                                "pwd": password,
-                                                "fingerprint": fingerprint.upper(),
-                                                "fingerprint_type": "sha-256",
-                                            },
-                                            "setup": "active",
-                                        }
-                                    ),
-                                },
-                            )
-                            answer_sent = True
-                            for candidate in candidates:
-                                await signal.action(
-                                    "info",
-                                    {"timestamp": int(time.time()), "account": signal.account(), "candidate": candidate},
-                                )
-                            for candidate in pending_candidates:
-                                await add_candidate(candidate)
+                            if isinstance(collector, RecordingCollector):
+                                # Gathering local TURN candidates can block setLocalDescription.
+                                # Keep consuming remote trickle candidates on this same signed call.
+                                answer_task = asyncio.create_task(complete_answer(answer, full_offer))
+                                answer_task.add_done_callback(answer_finished)
+                            else:
+                                await complete_answer(answer, full_offer)
+                            for queued_candidate in pending_candidates:
+                                await add_candidate(queued_candidate)
                             pending_candidates.clear()
-                            heartbeat = asyncio.create_task(heartbeat_loop())
                         if isinstance(candidate, str) and len(candidate) <= 4096:
                             candidate = candidate.removeprefix("a=")
                             if not candidate.startswith("candidate:"):
@@ -1771,6 +1790,9 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
             finally:
                 receiver.cancel()
                 await asyncio.gather(receiver, return_exceptions=True)
+                if answer_task is not None:
+                    answer_task.cancel()
+                    await asyncio.gather(answer_task, return_exceptions=True)
                 # Match the SDK session shutdown: stop any play slot this worker
                 # owns, then hang up its signed call while signalling is open.
                 if isinstance(collector, (SnapshotCollector, RecordingCollector)):
@@ -1826,7 +1848,9 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 "observed_span_ms": min(1000000, (collector.buffer.last_pts or 0) - (collector.buffer.first_pts or 0)),
                 "end_markers": collector.end_markers, "end_flag": collector.end_flag,
                 "end_link": collector.end_link, "end_channel": collector.end_channel,
-                "command_open": int(command_open), "ice_connected": int(connected),
+                "command_open": int(command_open),
+                "ice_connected": int(peer.iceConnectionState in {"connected", "completed"}),
+                "peer_connected": int(connected),
                 "signalling_authorized": int(signalling_authorized), "relay_granted": int(relay_granted),
                 "relay_tcp_preferred": int(prefer_tcp_relay), "offer_received": int(offer_received),
                 "answer_sent": int(answer_sent),

@@ -71,13 +71,82 @@ def test_acceptance_is_acknowledged_before_the_hub_offers(grant_status):
         ns.update(websocket=Socket(), parse_signal=lambda raw: raw, command_open=False, signalling_mode="call",
                   rtc_config=rtc_config, prefer_tcp_relay=False, signal=Signalling(), collector=SimpleNamespace(done=asyncio.Event(), error=None), log=lambda _: None)
         node = next(n for n in ast.walk(TREE) if isinstance(n, ast.AsyncFunctionDef) and n.name == "receive_signals")
-        wrapper = ast.parse("async def receiver_scope():\n answered=False\n heartbeat=None\n signalling_authorized=relay_granted=offer_received=answer_sent=False\n").body[0]
+        wrapper = ast.parse("async def receiver_scope():\n answered=False\n answer_task=None\n signalling_authorized=relay_granted=offer_received=answer_sent=False\n").body[0]
         wrapper.body.extend([node, ast.parse("await receive_signals()").body[0]])
         ast.fix_missing_locations(wrapper)
         exec(compile(ast.Module(body=[wrapper], type_ignores=[]), str(PATH), "exec"), ns)
         await ns["receiver_scope"]()
         assert sent == ["ack"]
         assert rtc_config.iceServers[0].username == "user"
+    asyncio.run(exercise())
+
+
+def test_recording_consumes_trickle_candidates_while_local_ice_gathers():
+    async def exercise():
+        gathering = asyncio.Event()
+        remote_trickled = asyncio.Event()
+        received = []
+        offers = []
+        early = "candidate:before-offer"
+        bundled = "candidate:with-offer"
+        late = "candidate:during-gathering"
+
+        async def messages():
+            header = {"action": 3, "dataType": "info"}
+            yield header, {"candidate": early}
+            yield header, {"sdp": FULL, "candidate": bundled}
+            await gathering.wait()
+            yield header, {"candidate": late}
+
+        async def add_candidate(value):
+            received.append(value)
+            if value == late:
+                remote_trickled.set()
+
+        async def complete_answer(answer, full):
+            offers.append((answer, full))
+            gathering.set()
+            await remote_trickled.wait()
+
+        class Peer:
+            remoteDescription = None
+
+            async def setRemoteDescription(self, description):
+                self.remoteDescription = description
+
+            def createDataChannel(self, label):
+                return label
+
+            async def createAnswer(self):
+                return "local-answer"
+
+        class RecordingCollector:
+            pass
+
+        ns = namespace()
+        ns.update(
+            websocket=messages(), parse_signal=lambda raw: raw, signalling_mode="call",
+            log=lambda _: None, peer=Peer(), remote_description={}, pending_candidates=[],
+            channels={}, attach=lambda _: None, RTCSessionDescription=SimpleNamespace,
+            RecordingCollector=RecordingCollector, collector=RecordingCollector(),
+            asyncio=asyncio, add_candidate=add_candidate, complete_answer=complete_answer,
+            answer_finished=lambda _: None,
+        )
+        node = next(n for n in ast.walk(TREE) if isinstance(n, ast.AsyncFunctionDef)
+                    and n.name == "receive_signals")
+        wrapper = ast.parse(
+            "async def receiver_scope():\n"
+            " answered=False\n answer_task=None\n"
+            " signalling_authorized=relay_granted=offer_received=False\n"
+        ).body[0]
+        wrapper.body.extend([node, *ast.parse("await receive_signals()\nreturn answer_task").body])
+        ast.fix_missing_locations(wrapper)
+        exec(compile(ast.Module(body=[wrapper], type_ignores=[]), str(PATH), "exec"), ns)
+        answer_task = await asyncio.wait_for(ns["receiver_scope"](), 2)
+        await asyncio.wait_for(answer_task, 2)
+        assert received == [early, bundled, late]
+        assert offers == [("local-answer", True)]
+
     asyncio.run(exercise())
 
 

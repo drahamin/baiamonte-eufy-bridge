@@ -1,6 +1,6 @@
 {
   "name": "eufy-security-client",
-  "version": "4.1.1-mega.94",
+  "version": "4.1.1-mega.95",
   "description": "Client to communicate with Eufy-Security devices",
   "author": {
     "name": "bropat",
