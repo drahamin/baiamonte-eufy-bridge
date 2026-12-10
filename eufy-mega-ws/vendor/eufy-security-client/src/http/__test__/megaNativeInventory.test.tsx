@@ -10,7 +10,7 @@ import { HTTPApi } from "../api";
 const host = {
   config: {},
   persistentData: {},
-  api: { isConnected: () => true },
+  api: { isConnected: () => true, getPortalInventory: async () => [] },
   writePersistentData: jest.fn(),
   emitTfaRequest: jest.fn(),
   emitCaptchaRequest: jest.fn(),
@@ -310,6 +310,7 @@ it("discovers only explicitly guest-marked relation devices and counts each sour
   expect(JSON.stringify(rows)).not.toContain("do-not-copy");
   expect(mockLogger.info).toHaveBeenLastCalledWith("Shared Eufy Home discovery", expect.objectContaining({
     guests: 2, unavailable: 0, sources: {
+      webInventory: expect.objectContaining({ rows: 0, accepted: 0 }),
       homeDefault: expect.objectContaining({ unexpectedEnvelope: 1, rows: 0 }),
       homeScoped: expect.objectContaining({ rows: 1, accepted: 1 }),
       sharedRelations: expect.objectContaining({ rows: 7, nested: 7, accepted: 2, missingRole: 1, conflictingRole: 1,
@@ -317,6 +318,51 @@ it("discovers only explicitly guest-marked relation devices and counts each sour
     },
   }));
   expect(JSON.stringify(mockLogger.info.mock.calls.at(-1))).not.toMatch(/T8170|guest-home|do-not-copy/);
+});
+
+it("uses only a connected bridge session for the optional official web inventory request", async () => {
+  const api = Object.create(HTTPApi.prototype) as HTTPApi;
+  const request = jest.fn(async () => ({ statusCode: 200, body: { code: 0, data: [sharedGuest] } }));
+  Object.assign(api, {
+    connected: true,
+    token: "fixture-token",
+    headers: {},
+    requestPortalInventory: request,
+  });
+  expect(await api.getPortalInventory()).toEqual([sharedGuest]);
+  expect(request).toHaveBeenCalledWith("v3/web/get_devs_list", {
+    method: "POST",
+    responseType: "json",
+    headers: { "X-Auth-Token": "fixture-token" },
+    json: { page: 0, num: 100, orderby: "", station_sn: "", device_sn: "" },
+  });
+  request.mockResolvedValueOnce({ statusCode: 401, body: { code: 401, data: [] } });
+  await expect(api.getPortalInventory()).rejects.toThrow("request unavailable");
+  expect(api.isConnected()).toBe(true);
+  Object.assign(api, { connected: false });
+  await expect(api.getPortalInventory()).rejects.toThrow("session unavailable");
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it("discovers a portal-only guest camera without retaining bridge control fields", async () => {
+  const portalOnly = { ...sharedGuest, device_sn: "T8160PORTAL0000", device_model: "T8160", device_type: 19 };
+  const transition = new MegaTransition({ ...host, api: {
+    ...host.api,
+    getPortalInventory: async () => [portalOnly, { ...portalOnly, device_sn: "T8160PORTAL0001",
+      member: { member_type: 2 } }],
+  } as unknown as HTTPApi });
+  Object.assign(transition, {
+    megaLoggedIn: true,
+    getMegaApi: async () => ({
+      getSharedHomeScopesDecrypted: async () => ({ house_infos: [] }),
+      getSharedHomeInventoryDecrypted: async () => ({ devices: [] }),
+      getDeviceRelationsDecrypted: async () => ({ devices: [] }),
+    }),
+  });
+  const rows = await transition.getSharedGuestCameras();
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ device_sn: portalOnly.device_sn, station_sn: "",
+    device_type: 19, params: [], permission: {}, baiamonte_read_only: true });
 });
 
 it("scopes the saved-event request to the discovered Home and filters unrelated cameras", async () => {

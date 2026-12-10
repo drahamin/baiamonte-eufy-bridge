@@ -523,7 +523,7 @@ export class MegaTransition {
     let unavailable = 0;
     const counts = () => ({ attempts: 0, unavailable: 0, unexpectedEnvelope: 0, rows: 0, nested: 0, scopeMismatch: 0,
       guest: 0, missingRole: 0, otherRole: 0, conflictingRole: 0, invalidCamera: 0, accepted: 0 });
-    const sources = { homeDefault: counts(), homeScoped: counts(), sharedRelations: counts() };
+    const sources = { homeDefault: counts(), homeScoped: counts(), sharedRelations: counts(), webInventory: counts() };
     const homeId = (value: unknown): string | undefined =>
       typeof value === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(value) ? value : undefined;
     const scopes = new Set<string>();
@@ -541,7 +541,8 @@ export class MegaTransition {
       stats.attempts++;
       try {
         const raw = await query();
-        const entries = findMegaArrayOrUndefined(raw, "devices");
+        const entries = source === "webInventory" && Array.isArray(raw)
+          ? raw : findMegaArrayOrUndefined(raw, "devices");
         if (!entries) { stats.unexpectedEnvelope++; return; }
         stats.rows += entries.length;
         for (const entry of entries.slice(0, 2048)) {
@@ -583,6 +584,7 @@ export class MegaTransition {
     // The account-level relation list includes explicit device shares outside any Home.
     // Only the documented nested device row and an explicit, consistent guest role are admitted.
     await read("sharedRelations", () => mega.getDeviceRelationsDecrypted("", 7));
+    await read("webInventory", () => this.host.api.getPortalInventory());
     rootMainLogger.info("Shared Eufy Home discovery", { homes: ids.length, guests: rows.size, unavailable, sources });
     return [...rows.values()];
   }
