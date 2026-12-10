@@ -1,3 +1,9 @@
+## 1.6.161 / Companion 9.6.89 — Show saved stills from the Guest profile
+
+- Read saved-event metadata through the existing Guest profile and fetch the newest eligible, provider-dated still.
+- Expose an image entity without adding camera controls or starting a device session.
+- Report only the kind of saved clip locator available for the latest matching event.
+
 ## 1.6.160 — Verify the C31 control channel before steering
 
 - Wait for HomeBase to respond on the control channel before sending an opted-in C31 movement. Retire a closed or unconfirmed control channel without replaying the move.
