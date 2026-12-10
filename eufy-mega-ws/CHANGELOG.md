@@ -1,3 +1,7 @@
+## 1.6.132 — HomeBase Pro saved-playback ICE handling
+
+Keep receiving authenticated remote ICE candidates while the saved-playback answer gathers local TURN candidates. Report ICE connectivity separately from overall WebRTC peer connectivity. Camera live previews and recording validation retain their existing behavior.
+
 ## 1.6.131 — Native C31 media startup diagnostics
 
 Report the chosen direct or relay ICE pair, distinguish a matching PM start reply from unrelated control traffic, and count video RTP and channel or authentication rejections before decoding. Camera settings and command handling remain unchanged.
