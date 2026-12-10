@@ -370,7 +370,7 @@ it("limits a separate authenticated Guest profile to one explicit matching camer
   const transition = new MegaTransition(host);
   const target = { ...sharedGuest, device_sn: "T8170GUESTALT01", device_name: "Target Fixture" };
   const other = { ...sharedGuest, device_sn: "T8170GUESTALT02", device_name: "Other Fixture" };
-  const owner = { ...target, device_sn: "T8170GUESTALT03", member: { member_type: 2 } };
+  const owner = { ...target, device_sn: "T8170GUESTALT03", station_sn: "T8030UNRELATED01", member: { member_type: 2 } };
   const read = jest.fn(async () => ({ devices: [target, other, owner] }));
   (transition as any).guestProfile = {
     getClient: async () => ({
@@ -386,6 +386,16 @@ it("limits a separate authenticated Guest profile to one explicit matching camer
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({ device_sn: target.device_sn, station_sn: "",
     params: [], permission: {}, baiamonte_separate_guest_profile: true });
+  expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest archive parent metadata", { status: "reported" });
+  expect(JSON.stringify(mockLogger.info.mock.calls)).not.toMatch(/T9000TEST|T8030UNRELATED01/);
+  for (const [station, status] of [["", "missing"], [target.device_sn, "self"]]) {
+    read.mockResolvedValueOnce({ devices: [{ ...target, station_sn: station }] });
+    expect(await transition.getSharedGuestCameras()).toHaveLength(1);
+    expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest archive parent metadata", { status });
+  }
+  read.mockResolvedValueOnce({ devices: [target, { ...target, station_sn: "T8030CONFLICT01" }] });
+  expect(await transition.getSharedGuestCameras()).toHaveLength(1);
+  expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest archive parent metadata", { status: "conflicting" });
   read.mockResolvedValueOnce({ devices: [target, { ...target, device_sn: "T8170GUESTALT04" }] });
   expect(await transition.getSharedGuestCameras()).toEqual([]);
 });

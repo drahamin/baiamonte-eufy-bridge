@@ -589,6 +589,7 @@ export class MegaTransition {
 
   private async readSharedGuestCameras(mega: MegaHTTPApi, camera?: string): Promise<DeviceListResponse[]> {
     const rows = new Map<string, DeviceListResponse>();
+    const reportedParents = new Set<string>();
     let unavailable = 0;
     const counts = () => ({ attempts: 0, unavailable: 0, unexpectedEnvelope: 0, rows: 0, nested: 0, scopeMismatch: 0,
       guest: 0, missingRole: 0, otherRole: 0, conflictingRole: 0, invalidCamera: 0, accepted: 0 });
@@ -635,6 +636,12 @@ export class MegaTransition {
           const device = translateSharedGuestCamera({ ...row, member: { member_type: 0 } },
             scope ?? (statedHome && scopes.has(statedHome) ? statedHome : ""));
           if (!device) { stats.invalidCamera++; continue; }
+          if (camera !== undefined) {
+            const parent = row.station_sn;
+            if (typeof parent === "string" && /^[A-Z0-9]{8,32}$/.test(parent)) {
+              reportedParents.add(parent);
+            }
+          }
           stats.accepted++;
           const existing = rows.get(device.device_sn);
           if (!existing || (!existing.house_id && device.house_id)) rows.set(device.device_sn, device);
@@ -656,6 +663,14 @@ export class MegaTransition {
     await read("sharedRelations", () => mega.getDeviceRelationsDecrypted("", 7));
     if (camera === undefined) await read("webInventory", () => this.host.api.getPortalInventory());
     rootMainLogger.info("Shared Eufy Home discovery", { homes: ids.length, guests: rows.size, unavailable, sources });
+    if (camera !== undefined && rows.size === 1) {
+      const [deviceSerial] = rows.keys();
+      const status = reportedParents.size > 1 ? "conflicting" :
+        reportedParents.has(deviceSerial) ? "self" :
+        reportedParents.size === 1 ? "reported" : "missing";
+      // A relationship in account inventory does not authorize a station session.
+      rootMainLogger.info("Separate Guest archive parent metadata", { status });
+    }
     return [...rows.values()];
   }
 
