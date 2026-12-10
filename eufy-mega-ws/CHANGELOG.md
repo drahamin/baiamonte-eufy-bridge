@@ -1,3 +1,8 @@
+## 1.6.147 — Recover a stalled saved-playback DTLS handshake
+
+- Use the gathered-answer retry when ICE is connected and DTLS is still pending at the existing startup deadline.
+- Keep aggregate Shared Devices discovery counts visible through log redaction.
+
 ## 1.6.146 — Recover HomeBase Pro saved playback after a DTLS failure
 
 - After ICE connects and DTLS fails before playback dispatch, retry once with a fully gathered answer on the existing signalling route.
