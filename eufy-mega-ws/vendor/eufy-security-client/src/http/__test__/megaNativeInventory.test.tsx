@@ -371,7 +371,7 @@ it("limits a separate authenticated Guest profile to one explicit matching camer
   const target = { ...sharedGuest, device_sn: "T8170GUESTALT01", device_name: "Target Fixture" };
   const other = { ...sharedGuest, device_sn: "T8170GUESTALT02", device_name: "Other Fixture" };
   const owner = { ...target, device_sn: "T8170GUESTALT03", station_sn: "T8030UNRELATED01", member: { member_type: 2 } };
-  const read = jest.fn(async () => ({ devices: [target, other, owner] }));
+  const read = jest.fn(async (): Promise<unknown> => ({ devices: [target, other, owner] }));
   (transition as any).guestProfile = {
     getClient: async () => ({
       camera: "target fixture",
@@ -406,6 +406,25 @@ it("limits a separate authenticated Guest profile to one explicit matching camer
   read.mockResolvedValueOnce({ devices: [{ ...target, parent_sn: "T8030CONFLICT01" }] });
   expect(await transition.getSharedGuestCameras()).toHaveLength(1);
   expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest archive parent metadata", { status: "conflicting" });
+  mockLogger.info.mockClear();
+  const targetWithoutParent = { ...target, station_sn: "", house_id: "guest-home" };
+  const relation = { device_sn: target.device_sn, parent_sn: "T8030ECOLOGY01", house_id: "guest-home" };
+  const unrelatedRelations = [
+    { ...relation, device_sn: other.device_sn },
+    { ...relation, house_id: "other-home" },
+    { ...relation, member: { member_type: 2 } },
+  ];
+  read.mockResolvedValueOnce({ data: { devices: [targetWithoutParent], ecology_devices: unrelatedRelations } });
+  expect(await transition.getSharedGuestCameras()).toHaveLength(1);
+  expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest archive parent metadata", { status: "missing" });
+  expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest archive inventory join", { responses: 1, matchedRows: 0 });
+  mockLogger.info.mockClear();
+  read.mockResolvedValueOnce({ data: { devices: [targetWithoutParent], ecology_devices: [...unrelatedRelations, relation] } });
+  const joined = await transition.getSharedGuestCameras();
+  expect(joined[0]).toMatchObject({ station_sn: "", permission: {}, baiamonte_read_only: true });
+  expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest archive inventory join", { responses: 1, matchedRows: 1 });
+  expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest archive parent metadata", { status: "reported" });
+  expect(JSON.stringify([joined, mockLogger.info.mock.calls])).not.toContain(relation.parent_sn);
   read.mockResolvedValueOnce({ devices: [target, { ...target, device_sn: "T8170GUESTALT04" }] });
   expect(await transition.getSharedGuestCameras()).toEqual([]);
 });
