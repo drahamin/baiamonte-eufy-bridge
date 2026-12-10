@@ -42,7 +42,7 @@ def test_pro_hangup_before_command_channel_fails_without_waiting_for_deadline():
         node = nodes[0]
         # The receiver uses enclosing run state in production. Recreate that
         # scope without importing hardware/crypto dependencies into these tests.
-        wrapper = ast.parse("async def exercise_receiver():\n answered = False\n heartbeat = None\n signalling_authorized = relay_granted = offer_received = answer_sent = False\n").body[0]
+        wrapper = ast.parse("async def exercise_receiver():\n answered = False\n answer_task = None\n signalling_authorized = relay_granted = offer_received = answer_sent = False\n").body[0]
         wrapper.body.extend([node, ast.parse("await receive_signals()").body[0]])
         ast.fix_missing_locations(wrapper)
         class Socket:
@@ -92,7 +92,7 @@ def test_session_release_is_inside_open_signalling_context_and_after_owned_stop(
 def test_refused_auth_and_busy_session_finish_without_waiting_for_deadline():
     async def exercise(inner,data):
         node=next(n for n in ast.walk(TREE) if isinstance(n,ast.AsyncFunctionDef) and n.name=="receive_signals")
-        wrapper=ast.parse("async def receiver_scope():\n answered=False\n heartbeat=None\n signalling_authorized=relay_granted=offer_received=answer_sent=False\n").body[0]
+        wrapper=ast.parse("async def receiver_scope():\n answered=False\n answer_task=None\n signalling_authorized=relay_granted=offer_received=answer_sent=False\n").body[0]
         wrapper.body.extend([node,ast.parse("await receive_signals()").body[0]]);ast.fix_missing_locations(wrapper)
         class Socket:
             def __aiter__(self):return self
