@@ -854,8 +854,14 @@ class ApiClient:
     async def _on_open(self) -> None:
         _LOGGER.debug("on_open - executed")
 
-    def _on_close(self, future=None) -> None:
+    def _retire_owned_previews(self) -> None:
         self.queued_c31_livestream = False
+        for product in (self._devices or {}).values():
+            if isinstance(product, Camera):
+                product.retire_owned_preview_on_disconnect()
+
+    def _on_close(self, future=None) -> None:
+        self._retire_owned_previews()
         exception = (
             future.exception()
             if future is not None and future.done() and not future.cancelled()
@@ -897,6 +903,7 @@ class ApiClient:
     async def disconnect(self):
         """Disconnect the web socket and destroy it"""
         self._on_error_callback = None
+        self._retire_owned_previews()
         self._inventory_listeners.clear()
         for future in self._result_futures.values():
             if not future.done():

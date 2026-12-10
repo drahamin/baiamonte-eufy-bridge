@@ -5,17 +5,17 @@ from __future__ import annotations
 import asyncio
 import base64
 import re
-from email.message import Message
+from contextlib import suppress
 
 import aiohttp
 from aiohttp import web
-from haffmpeg.camera import CameraMjpeg
 from homeassistant.components.camera import get_camera_from_entity_id
 from homeassistant.components.http import KEY_HASS, KEY_HASS_USER, HomeAssistantView
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from .eufy_security_api.exceptions import FailedCommandException, WebSocketConnectionException
+from .eufy_security_api.owned_preview import BOUNDARY, OUTPUT_CHUNK_BYTES, open_owned_mjpeg
 
 
 def bridge_media_error(error):
@@ -270,57 +270,52 @@ class OwnedPreviewView(HomeAssistantView):
             raise web.HTTPConflict(text="No active owned preview")
         if entity._active_proxy_viewers:
             raise web.HTTPConflict(text="Owned preview already has a viewer")
+        source = entity.product.owned_preview_input(attempt)
+        if source is None or source.closed:
+            raise web.HTTPConflict(text="Owned camera relay is unavailable")
         entity._active_proxy_viewers += 1
-        stream = CameraMjpeg(entity.ffmpeg.binary)
         response = web.StreamResponse(headers={
             "Content-Type": "text/event-stream",
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
         })
+
+        def owns_source():
+            return is_owner() and not source.closed and entity.product.owned_preview_input(attempt) is source
+
         try:
-            header = Message()
-            header["Content-Type"] = entity.ffmpeg.ffmpeg_stream_content_type
-            if header.get_content_type() != "multipart/x-mixed-replace":
-                raise web.HTTPBadGateway(text="Camera preview is not multipart video")
-            source = await entity.stream_source()
-            if not source or not await entity.product.wait_for_live_relay() or not is_owner():
-                raise web.HTTPConflict(text="Owned camera relay is unavailable")
-            async with asyncio.timeout(15):
-                await stream.open_camera(source)
-                reader = await stream.get_reader()
-                chunk = b""
-                boundary = None
-                # Announce the boundary FFmpeg actually wrote. Its cached
-                # version-dependent Content-Type can name a different boundary.
-                while len(chunk) < 256:
-                    data = await reader.read(256 - len(chunk))
-                    if not data:
-                        break
-                    chunk += data
-                    boundary = re.match(rb"\A(?:\r?\n)?--([A-Za-z0-9._-]{1,70})\r?\n", chunk)
-                    if boundary:
-                        break
-            if boundary is None or not is_owner():
-                raise web.HTTPBadGateway(text="Camera preview returned no multipart boundary")
-            await response.prepare(request)
-            await response.write(b"event: boundary\ndata: " + boundary.group(1) + b"\n\n")
-            forwarded = 0
-            async with asyncio.timeout(90):
-                while chunk and is_owner():
-                    forwarded += len(chunk)
-                    if forwarded > 64 * 1024 * 1024:
-                        break
-                    await response.write(b"data: " + base64.b64encode(chunk) + b"\n\n")
-                    chunk = await reader.read(16384)
+            async with asyncio.timeout(15) as first_frame:
+                async with open_owned_mjpeg(entity.ffmpeg.binary, source) as reader:
+                    # The local encoder uses an explicit boundary. Check the actual pipe.
+                    delimiter = f"--{BOUNDARY}\r\n".encode()
+                    chunk = await reader.readexactly(len(delimiter))
+                    if chunk != delimiter or not owns_source():
+                        raise web.HTTPBadGateway(text="Owned camera relay returned no multipart video")
+                    await response.prepare(request)
+                    if not owns_source():
+                        return response
+                    await response.write(f"event: boundary\ndata: {BOUNDARY}\n\n".encode())
+                    first_frame.reschedule(None)
+                    forwarded = 0
+                    async with asyncio.timeout(90):
+                        while chunk and owns_source():
+                            forwarded += len(chunk)
+                            if forwarded > 64 * 1024 * 1024:
+                                break
+                            await response.write(b"data: " + base64.b64encode(chunk) + b"\n\n")
+                            if not owns_source():
+                                break
+                            chunk = await asyncio.wait_for(reader.read(OUTPUT_CHUNK_BYTES), timeout=8)
         except TimeoutError as exc:
             if not response.prepared:
                 raise web.HTTPGatewayTimeout(text="Owned camera relay did not deliver video") from exc
-        except ConnectionResetError:
+        except (OSError, ValueError, asyncio.IncompleteReadError) as exc:
             if not response.prepared:
-                raise
+                raise web.HTTPBadGateway(text="Owned camera encoder was unavailable") from exc
         finally:
             try:
-                await stream.close()
+                with suppress(FailedCommandException, WebSocketConnectionException, TimeoutError):
+                    await entity._stop_owned_preview(user.id, attempt)
             finally:
                 entity._active_proxy_viewers -= 1
         return response
