@@ -1,3 +1,7 @@
+## 1.6.167 — Report Guest archive parent metadata
+
+- Classify parent station metadata already returned for the isolated Guest camera. Leave the camera projection and its saved-media permissions unchanged.
+
 ## Companion 9.6.92 — Recover stills after a camera reconnects
 
 - Clear a failed attempt cooldown when a camera explicitly disconnects or leaves inventory. Recheck inventory and connectivity immediately before every automatic capture.
