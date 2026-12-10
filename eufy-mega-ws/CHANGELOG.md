@@ -1,3 +1,12 @@
+## 1.6.166 — Capture native C31 stills
+
+- Use the existing native one-frame path for T817L cameras on opted-in HomeBase Pro stations. Leave the compatibility path available when the native option or camera identity is unavailable.
+
+## Companion 9.6.91 — Refresh high-resolution TV stills automatically
+
+- Give one small, dated event cover a turn in each three-camera batch when eligible.
+- Begin refreshing decoded stills at 12 hours, six hours before the TV quality cache expires.
+
 ## 1.6.165 — Use the Security event-list request settings for Guest cameras
 
 - Send the Security category and the app's initial cursor and storage-selector values.

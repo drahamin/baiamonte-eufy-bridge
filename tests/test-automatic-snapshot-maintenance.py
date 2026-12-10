@@ -20,8 +20,9 @@ def harness():
     ns = dict(asyncio=fake_asyncio, datetime=datetime, timedelta=timedelta, timezone=timezone,
               StreamStatus=STATUS, is_valid_snapshot=lambda value: value == b'frame',
               product_snapshot_bytes=lambda product: product.picture,
-              snapshot_source_has_capture_time=lambda source: source in {'capture', 'small_cover'},
+              snapshot_source_has_capture_time=lambda source: source in {'capture', 'small_cover', 'scheduled_live_capture'},
               background_capture_has_power=power_snapshot.background_capture_has_power,
+              snapshot_refresh_age=power_snapshot.snapshot_refresh_age,
               snapshot_is_small_motion_cover=lambda content, source: source == "small_cover",
               _LOGGER=logging.getLogger('test'))
     tree = ast.parse((ROOT/'custom_components/eufy_security/coordinator.py').read_text())
@@ -218,7 +219,7 @@ def test_power_guard_does_not_treat_unknown_or_invalid_levels_as_dead():
         assert not power_snapshot.background_capture_has_power({"battery":value})
 
 
-def test_small_motion_cover_uses_one_spare_slot_and_an_eighteen_hour_cooldown():
+def test_small_event_cover_gets_one_slot_and_an_eighteen_hour_cooldown():
     async def exercise():
         run, owner, add, calls, clock, *_ = harness()
         for serial in ('old-a', 'old-b', 'old-c'):
@@ -227,13 +228,10 @@ def test_small_motion_cover_uses_one_spare_slot_and_an_eighteen_hour_cooldown():
         add('cover-b', hours=2, source='small_cover')
         add('already-hd', hours=1)
         await run(owner)
-        assert calls == [('old-a', False), ('old-b', False), ('old-c', False)]
+        assert calls == [('old-a', False), ('old-b', False), ('cover-b', False, True)]
         clock[0] += 1800
         await run(owner)
-        assert calls[-1] == ('cover-b', False, True)
-        clock[0] += 1800
-        await run(owner)
-        assert calls[-1] == ('cover-a', False, True)
+        assert calls[-2:] == [('old-c', False), ('cover-a', False, True)]
         count = len(calls)
         clock[0] += 1800
         await run(owner)
@@ -248,6 +246,8 @@ def test_snapshot_quality_detection_checks_pixels_and_keeps_portrait_or_video_un
     for width, height, source, expected in (
         (208, 156, "disk_cache:push_motion", True),
         (768, 432, "push_motion", True),
+        (768, 432, "disk_cache:cloud_cover", True),
+        (288, 162, "homebase_pro_aic", True),
         (640, 880, "push_motion", False),
         (1920, 1080, "push_motion", False),
         (768, 432, "scheduled_live_capture", False),
@@ -255,3 +255,15 @@ def test_snapshot_quality_detection_checks_pixels_and_keeps_portrait_or_video_un
         output = BytesIO()
         Image.effect_noise((width, height), 60).save(output, "JPEG")
         assert power_snapshot.snapshot_is_small_motion_cover(output.getvalue(), source) is expected
+
+
+def test_decoded_still_is_due_before_tv_cache_expiry():
+    async def exercise():
+        run, owner, add, calls, *_ = harness()
+        add("decoded", hours=13, source="scheduled_live_capture", result=True)
+        add("recent", hours=11, source="scheduled_live_capture")
+        add("recent_cover", hours=13)
+        assert (await run(owner))["captured"] == 1
+        assert calls == [("decoded", False)]
+
+    asyncio.run(exercise())
