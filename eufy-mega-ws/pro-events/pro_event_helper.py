@@ -350,11 +350,10 @@ def pro_call_info(data: dict[str, Any]) -> tuple[Any, Any]:
     """Normalize the two SDP and candidate envelopes accepted by the upstream RTC SDK."""
     if data.get("format") == "CANDIDATE":
         return None, data.get("value")
-    if data.get("candidate") is not None:
-        return None, data["candidate"]
+    candidate = data.get("candidate")
     if data.get("format") == "SDP":
-        return data.get("value") or data.get("sdp"), None
-    return data.get("sdp"), None
+        return data.get("value") or data.get("sdp"), candidate
+    return data.get("sdp"), candidate
 
 
 def offer_sdp(ice: dict[str, str], setup: str) -> str:
@@ -1666,11 +1665,14 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                         log("RTC signalling authorization accepted")
                         await signal.action(signalling_mode, {})
                     elif inner.get("action") == 3 and isinstance(data, dict):
-                        if inner.get("dataType") in {"scall", "call"} and data.get("status") == 100:
-                            # aiortc creates ICE transports when the offer is applied.
-                            # Supply the grant before that happens, without persisting credentials.
-                            rtc_config.iceServers = pro_turn_servers(data.get("turn"), prefer_tcp=prefer_tcp_relay)
-                            relay_granted = bool(rtc_config.iceServers)
+                        if (inner.get("dataType") in {"scall", "call"} and
+                                data.get("status") in {100, 200} and not answered):
+                            # The relay grant can accompany either call response. Apply a valid
+                            # grant before aiortc creates ICE, and keep it on a bare acceptance.
+                            servers = pro_turn_servers(data.get("turn"), prefer_tcp=prefer_tcp_relay)
+                            if servers:
+                                rtc_config.iceServers = servers
+                                relay_granted = True
                         if inner.get("dataType") in {"scall", "call"} and data.get("status") == 200:
                             await signal.action("ack", {})
                             log("RTC accepted call acknowledged")
@@ -1680,7 +1682,9 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                             collector.error = RuntimeError("HomeBase Pro RTC session is busy or timed out")
                             collector.done.set()
                             return
-                        if inner.get("dataType") != "info" and data.get("format") not in {"SDP", "CANDIDATE"}:
+                        if (inner.get("dataType") != "info" and data.get("format") not in {"SDP", "CANDIDATE"}
+                                and not (inner.get("dataType") in {"scall", "call"} and data.get("status") == 200
+                                         and data.get("sdp"))):
                             continue
                         offer, candidate = pro_call_info(data)
                         if offer and not answered:
@@ -1727,7 +1731,10 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                                 await add_candidate(candidate)
                             pending_candidates.clear()
                             heartbeat = asyncio.create_task(heartbeat_loop())
-                        elif isinstance(candidate, str) and candidate.startswith("candidate:") and len(candidate) <= 4096:
+                        if isinstance(candidate, str) and len(candidate) <= 4096:
+                            candidate = candidate.removeprefix("a=")
+                            if not candidate.startswith("candidate:"):
+                                continue
                             if answered and peer.remoteDescription is not None:
                                 await add_candidate(candidate)
                             elif len(pending_candidates) < 64:
