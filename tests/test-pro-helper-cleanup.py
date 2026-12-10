@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import signal
+from contextvars import ContextVar
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -34,6 +35,63 @@ def test_total_budget_cancels_operation_and_removes_signal_handler():
             pass
         assert released == [True] and signals == ["add", "remove"]
     asyncio.run(exercise())
+
+
+def test_web_recording_switches_deadlines_only_after_complete_transport():
+    async def exercise(complete):
+        calls = []
+        marker = ContextVar("recording_deadline_fixture", default=None)
+        node = next(n for n in TREE.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "main")
+        run = next(n for n in TREE.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "run")
+        validation = next(n for n in run.body if isinstance(n, ast.If)
+                          and "Pro recording validation started" in ast.unparse(n))
+        fixture = ast.parse("async def finish_recording(collector):\n pass").body[0]
+        fixture.body = validation.body
+        deadline = SimpleNamespace(reschedule=lambda seconds: calls.append(("deadline", seconds)))
+
+        class Timeout:
+            async def __aenter__(self):
+                return deadline
+
+            async def __aexit__(self, *args):
+                assert marker.get() is None
+
+        def timeout(seconds):
+            calls.append(("transport", seconds))
+            return Timeout()
+
+        async def operation(_config):
+            assert marker.get() is deadline
+            return await namespace["finish_recording"](SimpleNamespace(
+                buffer=SimpleNamespace(complete=complete),
+                validate=lambda: calls.append(("validate", None)),
+                result=lambda: {},
+            ))
+
+        loop = SimpleNamespace(time=lambda: 140, add_signal_handler=lambda *args: None,
+                               remove_signal_handler=lambda *args: None)
+        namespace = dict(json=json, signal=signal, run_with_native=operation,
+                         sys=SimpleNamespace(stdin=io.StringIO('{"mode":"recording"}'), stdout=io.StringIO()),
+                         asyncio=SimpleNamespace(current_task=asyncio.current_task, get_running_loop=lambda: loop,
+                                                 timeout=timeout, to_thread=asyncio.to_thread),
+                         WEB_RECORDING_TRANSPORT_SECONDS=150, WEB_RECORDING_VALIDATION_SECONDS=62,
+                         _web_recording_deadline=marker, log=lambda line: calls.append(("log", line)))
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[node, fixture], type_ignores=[])),
+                     str(PATH), "exec"), namespace)
+        if complete:
+            await namespace["main"]()
+            assert calls == [("transport", 150), ("deadline", 202),
+                             ("log", "Pro recording validation started"), ("validate", None)]
+        else:
+            try:
+                await namespace["main"]()
+            except RuntimeError as error:
+                assert str(error) == "Stored recording did not complete"
+            else:
+                raise AssertionError("expected incomplete recording to fail")
+            assert calls == [("transport", 150)]
+    asyncio.run(exercise(True))
+    asyncio.run(exercise(False))
 
 
 def test_pro_hangup_before_command_channel_fails_without_waiting_for_deadline():
