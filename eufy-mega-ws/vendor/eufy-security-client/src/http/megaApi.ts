@@ -1261,18 +1261,21 @@ export class MegaHTTPApi {
     const host = this.clusterHost("event");
     if (!/^app-event-(us|eu|ie)-pr\.eufy\.com$/.test(host))
       throw new Error("Unsupported event service region");
-    const now = Date.now();
-    const end = Math.trunc(now / 1000);
+    const end = Math.trunc(Date.now() / 1000);
+    const home = houseId && /^[a-zA-Z0-9_-]{1,128}$/.test(houseId) ? houseId : undefined;
     const { result, identity } = await this.callWithIdentity(host, "/app/events/list", {
       device_sns: [serial], station_sns: [], start_time: end - 7 * 86400, end_time: end,
-      house_id: houseId && /^[a-zA-Z0-9_-]{1,128}$/.test(houseId) ? houseId : null,
+      ...(home ? { house_id: home } : {}),
       num: 40, id: 0, id_type: 1, is_favorite: false,
-      storage: StorageType.LOCAL, shared: true, pullup: true, exclude_guest: false, transaction: now,
-      categories: ["eufy_home"], add_pns: [],
-    }, AbortSignal.timeout(12_000), token, { category: "eufy_home" });
+      storage: StorageType.NONE, shared: true, pullup: true, exclude_guest: false, transaction: 0,
+      categories: [], add_pns: [],
+    }, AbortSignal.timeout(12_000), token, { category: "eufy_security" });
     if (result.code !== 0) {
+      const message = typeof result.msg === "string" ? result.msg.slice(0, 256).toLowerCase() : "";
+      const field = /\b(house_id|device_sns|station_sns|start_time|end_time|transaction|storage|categories|category)\b/.exec(message)?.[0];
       rootHTTPLogger.info("Guest app event-list request rejected", {
         vendorCode: Number.isSafeInteger(result.code) ? result.code : null,
+        ...(field ? { field } : {}),
       });
       throw new Error("Guest saved event lookup was rejected");
     }
