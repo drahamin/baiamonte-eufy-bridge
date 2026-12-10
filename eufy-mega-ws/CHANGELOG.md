@@ -1,3 +1,7 @@
+## Companion 9.6.80 — Clear and verify the C31 diagnostic
+
+Clearing the camera option disables the diagnostic. After closing its own live session, the diagnostic gives the bridge a short bounded window to finish retiring the worker before checking that the camera is idle.
+
 ## 1.6.141 — Send the saved-playback answer before candidate gathering completes
 
 Use the browser portal's SDP answer order for HomeBase Pro recordings. Send the generated answer while ICE gathers and send local candidates separately. Acknowledge the accepted call once.
