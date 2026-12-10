@@ -12,7 +12,7 @@ TREE = ast.parse(PATH.read_text())
 
 def namespace():
     ns = {"Any": object, "json": json, "re": re, "RTCIceServer": lambda **kw: SimpleNamespace(**kw)}
-    names = {"offer_sdp", "pro_offer_sdp", "pro_turn_servers", "pro_application_section", "pro_call_info", "compact_answer_setup"}
+    names = {"offer_sdp", "pro_offer_sdp", "pro_turn_servers", "pro_application_section", "pro_call_info", "compact_answer_setup", "recording_transport_counts"}
     nodes = [n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name in names]
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PATH), "exec"), ns)
     return ns
@@ -222,3 +222,56 @@ def test_relay_timeout_without_dispatch_can_retry_both_connection_stages(has_off
         done.set()
         await ns["wait_for_c31_connection"](collector, lambda: has_offer, lambda: True)
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(
+    ("sctp", "expected"),
+    [
+        (None, (0, 0, 0, 0)),
+        (SimpleNamespace(state="connecting", transport=SimpleNamespace(state="failed",
+            pro_fingerprint_rejected=True)), (0, 1, 1, 0)),
+        (SimpleNamespace(state="connected", transport=SimpleNamespace(state="connected")), (1, 0, 0, 1)),
+    ],
+)
+def test_recording_transport_diagnostics_are_available_at_terminal_cleanup(sctp, expected):
+    ns = namespace()
+    transport_counts = ns["recording_transport_counts"](SimpleNamespace(sctp=sctp))
+    assert tuple(transport_counts[name] for name in (
+        "dtls_connected", "dtls_failed", "dtls_fingerprint_rejected", "sctp_connected",
+    )) == expected
+
+
+@pytest.mark.parametrize("decoder_fails", [False, True])
+def test_recording_validation_logs_without_a_transport_object(decoder_fails):
+    collector_class = next(node for node in TREE.body if isinstance(node, ast.ClassDef)
+                           and node.name == "RecordingCollector")
+    validate = next(node for node in collector_class.body if isinstance(node, ast.FunctionDef)
+                    and node.name == "validate")
+
+    class DecodeError(ValueError):
+        decoded = 3
+        code = 2
+
+    def decoder(*args, **kwargs):
+        if decoder_fails:
+            raise DecodeError("invalid recording")
+        return 4
+
+    messages = []
+    protocol = SimpleNamespace(validate_recording=decoder, RecordingDecodeError=DecodeError,
+                               nal_counts=lambda *_: {})
+    ns = {"recording_protocol": lambda: protocol, "log": messages.append, "json": json}
+    exec(compile(ast.Module(body=[validate], type_ignores=[]), str(PATH), "exec"), ns)
+    buffer = SimpleNamespace(packets=4, frame_timestamps=[0, 10, 20, 30], expected_frames=4,
+                             expected_duration_ms=30, complete=True, first_pts=0,
+                             video=b"fixture", codec="h264", packet_sizes=[1, 2, 3, 4])
+    collector = SimpleNamespace(buffer=buffer)
+    if decoder_fails:
+        with pytest.raises(DecodeError, match="invalid recording"):
+            ns["validate"](collector)
+    else:
+        ns["validate"](collector)
+        assert collector.decoded_frames == 4
+    assert len(messages) == 1
+    counts = json.loads(messages[0].split(": ", 1)[1])["counts"]
+    assert (counts["decoded_frames"], counts["decode_error"]) == ((3, 2) if decoder_fails else (4, 0))
