@@ -146,9 +146,11 @@ describe("megaCrypto", () => {
       expect(megaDecryptBody(a, aesKey)).toBe("payload");
     });
 
-    it("fails to decrypt with a wrong key", () => {
-      const enc = megaEncryptBody("secret", aesKey);
+    it("rejects a fixed wrong-key ciphertext with invalid CBC padding", () => {
+      // A random IV can make wrong-key plaintext end in valid padding.
+      const enc = "ABEiM0RVZneImaq7zN3u/113XNRyDjONL4H+34MUWCU=";
       const wrong = sharedKeyToAesKey("00".repeat(32));
+      expect(megaDecryptBody(enc, aesKey)).toBe("secret");
       expect(() => megaDecryptBody(enc, wrong)).toThrow();
     });
   });
