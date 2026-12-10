@@ -443,6 +443,17 @@ def compact_answer_setup(sdp: str) -> str:
     return match.group(1)
 
 
+def recording_transport_counts(peer) -> dict[str, int]:
+    sctp = peer.sctp
+    dtls = sctp.transport if sctp is not None else None
+    return {
+        "dtls_connected": int(dtls is not None and dtls.state == "connected"),
+        "dtls_failed": int(dtls is not None and dtls.state == "failed"),
+        "dtls_fingerprint_rejected": int(getattr(dtls, "pro_fingerprint_rejected", False)),
+        "sctp_connected": int(sctp is not None and sctp.state == "connected"),
+    }
+
+
 class Oracle:
     def __init__(self) -> None:
         self.process: asyncio.subprocess.Process | None = None
@@ -1419,8 +1430,6 @@ class RecordingCollector(EventCollector):
             diagnostics.update(decoded_frames=error.decoded, decode_error=error.code)
             raise
         finally:
-            sctp = peer.sctp
-            dtls = sctp.transport if sctp is not None else None
             log("Pro recording diagnostics: " + json.dumps({"phase": "recording", "counts": diagnostics}))
 
     def result(self):
@@ -1867,10 +1876,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 "command_open": int(command_open),
                 "ice_connected": int(peer.iceConnectionState in {"connected", "completed"}),
                 "peer_connected": int(connected),
-                "dtls_connected": int(dtls is not None and dtls.state == "connected"),
-                "dtls_failed": int(dtls is not None and dtls.state == "failed"),
-                "dtls_fingerprint_rejected": int(getattr(dtls, "pro_fingerprint_rejected", False)),
-                "sctp_connected": int(sctp is not None and sctp.state == "connected"),
+                **recording_transport_counts(peer),
                 "signalling_authorized": int(signalling_authorized), "relay_granted": int(relay_granted),
                 "relay_tcp_preferred": int(prefer_tcp_relay), "offer_received": int(offer_received),
                 "answer_sent": int(answer_sent),
