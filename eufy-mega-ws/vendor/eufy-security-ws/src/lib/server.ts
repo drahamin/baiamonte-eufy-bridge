@@ -71,7 +71,7 @@ export class Client {
   public receiveLogs = false;
   private _outstandingPing = false;
   public schemaVersion = minSchemaVersion;
-  public readonly pendingLivestream = new Set<string>();
+  public readonly pendingLivestream = new Map<string, () => void>();
   public receiveLivestream: {
     [index: string]: boolean;
   } = {};
@@ -120,6 +120,10 @@ export class Client {
       this._outstandingPing = false;
     });
     socket.on("message", (data: RawData) => this.receiveMessage(data));
+    socket.once("close", () => {
+      for (const release of this.pendingLivestream.values()) release();
+      this.pendingLivestream.clear();
+    });
   }
 
   private rawDataToString(data: RawData): string {

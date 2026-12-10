@@ -7671,7 +7671,7 @@ export class Station extends TypedEmitter<StationEvents> {
     const bounds = durationMs === undefined ? {} : { durationMs, expectedFrames };
     const helper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
     if (!helper) throw new NotSupportedError("HomeBase Pro recording helper is unavailable");
-    if (this.proOperation || this.mediaStations.size > 0 || this.isLiveStreaming(device)) {
+    if (this.proOperation || this.proLiveWaitingForRead || this.mediaStations.size > 0 || this.isLiveStreaming(device)) {
       throw new StationBusyError();
     }
     this.proOperation = "recording";
@@ -7963,6 +7963,7 @@ export class Station extends TypedEmitter<StationEvents> {
       });
     }
     if (this.isStationHomeBasePro()) {
+      if (this.proLiveWaitingForRead) throw new StationBusyError();
       if (this.proLive) {
         rootHTTPLogger.info("HomeBase Pro live request deferred by active operation", { operation: "live" });
         throw new StationBusyError();
@@ -8389,26 +8390,42 @@ export class Station extends TypedEmitter<StationEvents> {
       this.p2pSession.isLiveStreaming(device.getChannel());
   }
 
-  /** Let one C31 preview wait for an already running HomeBase read to release its slot. */
-  public deferC31LiveForCurrentRead(device: Device): Promise<void> | undefined {
+  /** Reserve the next HomeBase media slot for one C31 preview without stopping the active read. */
+  public deferC31LiveForCurrentRead(device: Device): { ready: Promise<boolean>; release: () => void } | undefined {
     const operation = this.proOperation;
     if (device.getStationSerial() !== this.getSerial() || device.getModel() !== "T817L" ||
-        !this.isStationHomeBasePro() || !this.proReadCompletion ||
-        (operation !== "stored-image" && operation !== "event-index")) return undefined;
+        !this.isStationHomeBasePro()) return undefined;
     if (this.proLiveWaitingForRead) throw new StationBusyError();
+    if (!this.proReadCompletion || (operation !== "stored-image" && operation !== "event-index")) return undefined;
     this.proLiveWaitingForRead = true;
-    const waitMs = operation === "event-index" ? 12_000 : 5_000;
+    // Keep the handoff within the companion's 30-second command response budget.
+    const waitMs = operation === "event-index" ? 20_000 : 5_000;
     rootHTTPLogger.info("HomeBase Pro C31 preview waiting for its media slot", { operation, waitMs });
     let timer: NodeJS.Timeout | undefined;
-    return Promise.race([
-      this.proReadCompletion,
-      new Promise<void>((_, reject) => {
+    let cancelWait!: (ready: boolean) => void;
+    let released = false;
+    const cancelled = new Promise<boolean>((resolve) => { cancelWait = resolve; });
+    const release = () => {
+      if (released) return;
+      released = true;
+      this.proLiveWaitingForRead = false;
+      clearTimeout(timer);
+      cancelWait(false);
+    };
+    const ready = Promise.race([
+      this.proReadCompletion.then(() => true),
+      cancelled,
+      new Promise<boolean>((_, reject) => {
         timer = setTimeout(() => reject(new StationBusyError()), waitMs);
       }),
-    ]).finally(() => {
-      clearTimeout(timer);
-      this.proLiveWaitingForRead = false;
-    });
+    ]).then(
+      (completed) => completed && !released,
+      (error) => {
+        release();
+        throw error;
+      },
+    );
+    return { ready, release };
   }
 
   /** The Pro serves one camera on an explicit RTC play slot. */
@@ -15976,7 +15993,7 @@ export class Station extends TypedEmitter<StationEvents> {
     if (this.isStationHomeBasePro() || Station.isStationHomeBaseProBySn(this.getSerial())) {
       const helper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
       if (!helper) throw new NotSupportedError("HomeBase Pro evidence helper is unavailable");
-      if (this.proOperation || this.mediaStations.size > 0) {
+      if (this.proOperation || this.proLiveWaitingForRead || this.mediaStations.size > 0) {
         throw new StationBusyError();
       }
       if (typeof cover_path !== "string" || cover_path.length === 0 || cover_path.length > 1024 ||
@@ -16087,8 +16104,8 @@ export class Station extends TypedEmitter<StationEvents> {
     }
     const helper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
     if (this.isStationHomeBasePro() && helper) {
-      if (this.proOperation) {
-        throw new StationBusyError("A HomeBase Pro event query is already running");
+      if (this.proOperation || this.proLiveWaitingForRead) {
+        throw new StationBusyError();
       }
       this.proOperation = "event-index";
       this.proReadCompletion = this.databaseQueryAicEventsWebRtc(helper, startDate, endDate, count)
@@ -16187,7 +16204,7 @@ export class Station extends TypedEmitter<StationEvents> {
     }
     const helper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
     if (!helper) throw new NotSupportedError("HomeBase Pro RTC helper is unavailable");
-    if (this.proOperation || this.mediaStations.size > 0 || this.isLiveStreaming(device)) {
+    if (this.proOperation || this.proLiveWaitingForRead || this.mediaStations.size > 0 || this.isLiveStreaming(device)) {
       throw new StationBusyError();
     }
     this.proOperation = "snapshot";

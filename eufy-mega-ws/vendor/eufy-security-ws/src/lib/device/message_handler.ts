@@ -302,53 +302,65 @@ export class DeviceMessageHandler {
           if (exclusive && hasActiveViewer()) {
             throw new LivestreamAlreadyRunningError("HomeBase already has an active viewer");
           }
-          const currentRead = station.deferC31LiveForCurrentRead(device);
-          if (currentRead) {
-            client.pendingLivestream.add(serialNumber);
-            try {
-              await currentRead;
-              if (!client.pendingLivestream.has(serialNumber) || !client.isConnected)
+          const handoff = station.deferC31LiveForCurrentRead(device);
+          try {
+            if (handoff) {
+              client.pendingLivestream.set(serialNumber, handoff.release);
+              if (
+                !(await handoff.ready) ||
+                client.pendingLivestream.get(serialNumber) !== handoff.release ||
+                !client.isConnected
+              ) {
                 return client.schemaVersion >= 13 ? { async: false } : {};
-            } finally {
-              client.pendingLivestream.delete(serialNumber);
+              }
+            }
+            if (exclusive) {
+              if (!client.isConnected) return client.schemaVersion >= 13 ? { async: false } : {};
+              if (hasActiveViewer()) {
+                throw new LivestreamAlreadyRunningError("HomeBase already has an active viewer");
+              }
+            }
+            if (!station.isLiveStreaming(device)) {
+              // Release the reservation and claim the slot in the same turn.
+              handoff?.release();
+              station.startLivestream(device);
+              client.receiveLivestream[serialNumber] = true;
+              DeviceMessageHandler.addStreamingDevice(
+                station.getSerial(),
+                client,
+              );
+            } else if (client.receiveLivestream[serialNumber] !== true) {
+              //TODO: Cache last received I-Frame and send that with the rest to the new client
+              client.sendEvent({
+                source: "device",
+                event: DeviceEvent.livestreamStarted,
+                serialNumber: serialNumber,
+              });
+              client.receiveLivestream[serialNumber] = true;
+              DeviceMessageHandler.addStreamingDevice(
+                station.getSerial(),
+                client,
+              );
+            } else {
+              throw new LivestreamAlreadyRunningError(
+                `Livestream for device ${serialNumber} is already running`,
+              );
+            }
+            return client.schemaVersion >= 13 ? { async: true } : {};
+          } finally {
+            if (handoff) {
+              if (client.pendingLivestream.get(serialNumber) === handoff.release) {
+                client.pendingLivestream.delete(serialNumber);
+              }
+              handoff.release();
             }
           }
-          if (exclusive) {
-            if (!client.isConnected) return client.schemaVersion >= 13 ? { async: false } : {};
-            if (hasActiveViewer()) {
-              throw new LivestreamAlreadyRunningError("HomeBase already has an active viewer");
-            }
-          }
-          if (!station.isLiveStreaming(device)) {
-            station.startLivestream(device);
-            client.receiveLivestream[serialNumber] = true;
-            DeviceMessageHandler.addStreamingDevice(
-              station.getSerial(),
-              client,
-            );
-          } else if (client.receiveLivestream[serialNumber] !== true) {
-            //TODO: Cache last received I-Frame and send that with the rest to the new client
-            client.sendEvent({
-              source: "device",
-              event: DeviceEvent.livestreamStarted,
-              serialNumber: serialNumber,
-            });
-            client.receiveLivestream[serialNumber] = true;
-            DeviceMessageHandler.addStreamingDevice(
-              station.getSerial(),
-              client,
-            );
-          } else {
-            throw new LivestreamAlreadyRunningError(
-              `Livestream for device ${serialNumber} is already running`,
-            );
-          }
-          return client.schemaVersion >= 13 ? { async: true } : {};
         } else {
           throw new UnknownCommandError(command);
         }
       case DeviceCommand.stopLivestream:
         if (client.schemaVersion >= 2) {
+          client.pendingLivestream.get(serialNumber)?.();
           client.pendingLivestream.delete(serialNumber);
           if (!station.isLiveStreaming(device)) {
             client.receiveLivestream[serialNumber] = false;

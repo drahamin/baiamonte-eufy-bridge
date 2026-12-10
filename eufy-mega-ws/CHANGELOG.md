@@ -1,3 +1,8 @@
+## 1.6.150 — Hand a completed HomeBase Pro index slot to a waiting C31 viewer
+
+- Keep a bounded owner-scoped live reservation while the active index finishes. Release it on close, stop, or timeout.
+- Leave the active index untouched and prevent later work from taking the reserved slot before dispatch.
+
 ## 1.6.149 — Include read-only guest cameras from the Eufy web inventory
 
 - Try the official web device-list route using the existing Eufy session on its current API host. Accept only explicit guest rows and keep them read-only.
