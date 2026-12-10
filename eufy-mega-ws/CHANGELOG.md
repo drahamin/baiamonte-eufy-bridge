@@ -1,3 +1,8 @@
+## 1.6.148 — Retry HomeBase Pro saved playback with DTLS 1.2 after a decode alert
+
+- Limit the existing recording retry to DTLS 1.2 when a HomeBase sends a fatal decode alert to the local DTLS client before playback dispatch.
+- Keep default negotiation for other calls and preserve fingerprint and recording validation.
+
 ## 1.6.147 — Recover a stalled saved-playback DTLS handshake
 
 - Use the gathered-answer retry when ICE is connected and DTLS is still pending at the existing startup deadline.

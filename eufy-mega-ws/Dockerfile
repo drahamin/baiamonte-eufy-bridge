@@ -25,7 +25,7 @@ RUN \
     && npm ci --no-audit --no-fund \
     && npm run build \
     && npm pack --ignore-scripts --pack-destination /tmp \
-    && test -s /tmp/eufy-security-client-4.1.1-mega.105.tgz
+    && test -s /tmp/eufy-security-client-4.1.1-mega.106.tgz
 
 COPY vendor/native-rtc/ /build/native-rtc/
 RUN node /build/native-rtc/build.cjs
@@ -36,7 +36,7 @@ RUN apk add --no-cache nodejs npm
 
 WORKDIR /build/eufy-security-ws
 COPY vendor/eufy-security-ws/ ./
-COPY --from=client-builder /tmp/eufy-security-client-4.1.1-mega.105.tgz /tmp/eufy-security-client-4.1.1-mega.105.tgz
+COPY --from=client-builder /tmp/eufy-security-client-4.1.1-mega.106.tgz /tmp/eufy-security-client-4.1.1-mega.106.tgz
 
 # Compile the exact schema-21 server source and retain only its locked runtime dependencies.
 RUN \
@@ -46,7 +46,7 @@ RUN \
     && npm ci --no-audit --no-fund \
     && rm -rf node_modules/eufy-security-client \
     && mkdir -p node_modules/eufy-security-client \
-    && tar -xzf /tmp/eufy-security-client-4.1.1-mega.105.tgz \
+    && tar -xzf /tmp/eufy-security-client-4.1.1-mega.106.tgz \
         --strip-components=1 \
         -C node_modules/eufy-security-client \
     && npm run build \
@@ -83,10 +83,10 @@ COPY --from=server-builder /build/eufy-security-ws/node_modules ./node_modules
 COPY --from=server-builder /build/eufy-security-ws/package.json ./package.json
 COPY --from=server-builder /build/eufy-security-ws/LICENSE ./LICENSE
 
-COPY --from=client-builder /tmp/eufy-security-client-4.1.1-mega.105.tgz /tmp/eufy-security-client-4.1.1-mega.105.tgz
+COPY --from=client-builder /tmp/eufy-security-client-4.1.1-mega.106.tgz /tmp/eufy-security-client-4.1.1-mega.106.tgz
 
 # eufy-security-ws 3.1.0 pins client 4.1.0 exactly. Replace that package with the compatible
-# 4.1.1-mega.105 source build carrying authenticated HomeBase 3 media decode
+# 4.1.1-mega.106 source build carrying authenticated HomeBase 3 media decode
 # and cipher-0 standalone-camera live-view support,
 # evidence-ranked native catalogs, safe value profiles, T9000, and snapshot fixes.
 RUN \
@@ -95,19 +95,19 @@ RUN \
     && case "$(node --version)" in v24.*) ;; *) echo "Expected Node 24" >&2; exit 1 ;; esac \
     && rm -rf node_modules/eufy-security-client \
     && mkdir -p node_modules/eufy-security-client \
-    && tar -xzf /tmp/eufy-security-client-4.1.1-mega.105.tgz \
+    && tar -xzf /tmp/eufy-security-client-4.1.1-mega.106.tgz \
         --strip-components=1 \
         -C node_modules/eufy-security-client \
     && package_tmp="$(mktemp)" \
-    && jq '.dependencies["eufy-security-client"] = "4.1.1-mega.105"' \
+    && jq '.dependencies["eufy-security-client"] = "4.1.1-mega.106"' \
         package.json > "${package_tmp}" \
     && mv "${package_tmp}" package.json \
-    && test "$(node -p "require('./node_modules/eufy-security-client/package.json').version")" = "4.1.1-mega.105" \
+    && test "$(node -p "require('./node_modules/eufy-security-client/package.json').version")" = "4.1.1-mega.106" \
     && grep -q "retrying request after fresh key exchange" \
         node_modules/eufy-security-client/build/http/megaApi.js \
     && grep -q "snapshotCache" node_modules/eufy-security-client/build/eufysecurity.js \
     && grep -q "or_and" node_modules/eufy-security-client/build/http/station.js \
-    && rm /tmp/eufy-security-client-4.1.1-mega.105.tgz
+    && rm /tmp/eufy-security-client-4.1.1-mega.106.tgz
 
 COPY --from=standalone-reader-builder /tmp/standalone-reader.cjs /opt/baiamonte-standalone/reader.cjs
 COPY --from=standalone-reader-builder /tmp/jpeg-js-LICENSE /opt/baiamonte-standalone/jpeg-js-LICENSE
