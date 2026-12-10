@@ -323,7 +323,7 @@ describe("RtcPmLiveStream", () => {
     a.agent.emit("connected");
     a.agent.emit("data", rtcpApp(ankeFrame(0, 1, xzyhReply(1))));
     await vi.advanceTimersByTimeAsync(1100);
-    expect(diagnostics).toEqual(["pm_start_reply"]);
+    expect(diagnostics).toEqual(["pm_start_reply", "pm_start_accepted"]);
 
     const b = stream(true, START, undefined, collect);
     b.s.start();
@@ -332,7 +332,7 @@ describe("RtcPmLiveStream", () => {
     await vi.advanceTimersByTimeAsync(1100);
     for (const packet of keyframe(1)) b.agent.emit("data", packet);
     expect(diagnostics).toEqual([
-      "pm_start_reply", "pm_start_other_reply", "pm_video_rtp", "pm_video_rtp", "pm_video_rtp",
+      "pm_start_reply", "pm_start_accepted", "pm_start_other_reply", "pm_video_rtp", "pm_video_rtp", "pm_video_rtp",
     ]);
     expect(b.frames).toHaveLength(1);
   });

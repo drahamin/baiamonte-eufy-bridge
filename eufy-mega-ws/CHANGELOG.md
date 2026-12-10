@@ -1,3 +1,7 @@
+## 1.6.134 — Use the HomeBase-nominated C31 live path
+
+For a C31 preview with a controlling HomeBase, wait for authenticated ICE nomination before sending its live media command. Distinguish a matching accepted start reply from a refusal. Other native RTC routes and camera controls retain their prior behavior.
+
 ## 1.6.133 — Preserve HomeBase Pro saved-playback DTLS roles
 
 Honor the explicit DTLS role in full saved-recording offers and send the actual local role in compact answers. Report DTLS, certificate verification failure, and SCTP separately using sanitized counters. Fingerprint verification, recording validation, and live preview behavior are unchanged.

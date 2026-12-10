@@ -128,14 +128,14 @@ export class Anke {
    * 15 bytes or shorter, not an `XZYH` frame of command `cmd`, or states an empty body; else the i32 at byte 16 (a
    * reply shorter than 20 bytes reads 0xAA past its end). Above 0 is success.
    */
-  result(cmd: number, observe?: (matching: boolean) => void): number {
+  result(cmd: number, observe?: (matching: boolean, result: number) => void): number {
     const p = this.received.shift();
     if (!p) return -1;
     const matching = p.length > 15 && p.toString("latin1", 0, 4) === MAGIC_WORD &&
       p.readUInt16LE(4) === cmd && p.readUInt32LE(6) > 0;
-    observe?.(matching && p.length >= 20 && p.readUInt32LE(6) >= 4);
-    if (!matching) return p.length;
-    return Buffer.concat([p, Buffer.alloc(4, 0xaa)]).readInt32LE(16);
+    const result = matching ? Buffer.concat([p, Buffer.alloc(4, 0xaa)]).readInt32LE(16) : p.length;
+    observe?.(matching && p.length >= 20 && p.readUInt32LE(6) >= 4, result);
+    return result;
   }
 
   close(): void {
@@ -190,7 +190,7 @@ export interface RtcPmLiveOptions {
   stop: () => RtcLiveCommand;
   counter?: RtcCommandCounter;
   logger?: Logger;
-  diagnostic?: (kind: "pm_start_reply" | "pm_start_other_reply" | "pm_video_rtp" |
+  diagnostic?: (kind: "pm_start_reply" | "pm_start_other_reply" | "pm_start_accepted" | "pm_start_rejected" | "pm_video_rtp" |
     "pm_video_channel_rejected" | "pm_video_auth_rejected") => void;
 }
 
@@ -304,7 +304,10 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     this.anke.send(commandFrame(c.cmd, c.body, c.channel, this.seal, c.flag));
     for (let i = 0; i < 10 && !this.closed; i++) {
       const r = this.anke.result(c.cmd, c === this.startCommand && this.opts.diagnostic
-        ? (matching) => this.opts.diagnostic?.(matching ? "pm_start_reply" : "pm_start_other_reply")
+        ? (matching, result) => {
+          this.opts.diagnostic?.(matching ? "pm_start_reply" : "pm_start_other_reply");
+          if (matching) this.opts.diagnostic?.(result > 0 ? "pm_start_accepted" : "pm_start_rejected");
+        }
         : undefined);
       if (r > 0 || this.firstUnit) return true;
       if (r !== -1) return false;

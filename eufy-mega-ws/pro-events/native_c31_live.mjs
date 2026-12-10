@@ -11,7 +11,8 @@ export function openC31Media(signal, config, counter, { connected, count, video,
   const sn = config.stationSn;
   const version = Number(String(config.nativeRtc.main_sw_version || "").replace(/\./g, "")) || 0;
   const call = signal.call(RtcCallType.PM);
-  const agent = pmIce(signal, call, true);
+  // Start the media command only once the controlling HomeBase nominates the path.
+  const agent = pmIce(signal, call, true, true);
   let startSent = false;
   let disposed = false;
   const stream = new RtcPmLiveStream(agent, {
