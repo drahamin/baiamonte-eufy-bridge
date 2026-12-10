@@ -1,3 +1,8 @@
+## 1.6.162 — Scope Guest saved events to the shared Home
+
+- Pass the discovered Home selector and exact Guest camera to the saved-event index.
+- Accept canonical numeric wire encodings and expose only aggregate response and eligibility counts.
+
 ## 1.6.161 / Companion 9.6.89 — Show saved stills from the Guest profile
 
 - Read saved-event metadata through the existing Guest profile and fetch the newest eligible, provider-dated still.
