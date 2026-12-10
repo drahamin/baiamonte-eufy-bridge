@@ -1,3 +1,8 @@
+## 1.6.143 — HomeBase Pro saved playback candidate handling
+
+- Preserve validated peer ICE candidates on the saved-playback fallback while keeping local transport TURN-only.
+- Report sanitized inline and trickled candidate counts and peer hangup for each playback route.
+
 ## 1.6.142 — Discover guest cameras in shared Eufy Homes
 
 Query each discovered Home with the existing signed-in account. Add current-only guest cameras as read-only entries and scope exact saved-event reads to the discovered Home. Preserve existing camera records and credentials.
