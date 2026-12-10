@@ -2157,7 +2157,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
     }
 
 
-def load_native_runner(*, live=False, recording=False):
+def load_native_runner(*, live=False, recording=False, still=False):
     # HA's isolated/safe-path Python may omit the script directory from sys.path.
     # Resolve only this shipped sibling, never a working-directory module.
     import importlib.util
@@ -2168,17 +2168,22 @@ def load_native_runner(*, live=False, recording=False):
         raise ImportError("Native RTC adapter is unavailable")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    if still:
+        return module.run_native_still
     if recording:
         return module.run_native_recording
     return module.run_native_live if live else module.run_native
 
 
 async def run_with_native(config: dict[str, Any]) -> dict[str, Any]:
-    # A native control call never starts a live view. Keep the verified web PM
-    # media path for explicit still captures until native PM is model-tested.
     mode = os.environ.get("BAIAMONTE_PRO_RTC_TRANSPORT", "web")
     if mode not in {"web", "auto", "native"}:
         raise ValueError("Unsupported Pro RTC transport")
+    if config.get("mode") == "snapshot" and config.get("nativeStill") is True:
+        if not config.get("nativeRtc"):
+            raise RuntimeError("Native RTC still route unavailable")
+        import sys
+        return await load_native_runner(still=True)(config, sys.modules[__name__])
     if config.get("mode") == "live" and config.get("nativeLive") is True:
         if not config.get("nativeRtc"):
             raise RuntimeError("Native RTC live route unavailable")

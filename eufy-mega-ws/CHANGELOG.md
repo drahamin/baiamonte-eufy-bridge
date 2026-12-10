@@ -1,3 +1,8 @@
+## 1.6.164 — Capture native HD stills from Main Parking and Kitchen
+
+- Use the model-specific native HomeBase Pro video request for one-frame T8160 and T8410 snapshots when native media is enabled. Confirm decoded resolution and release the owned session after one frame.
+- Keep the existing still path for other models and preserve the last verified image on a failed capture.
+
 ## 1.6.163 — Use the app's Guest saved-event index
 
 - Query the regional event service with the isolated Guest session and one exact shared camera.

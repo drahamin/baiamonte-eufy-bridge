@@ -6,6 +6,7 @@ import os
 import struct
 import sys
 from pathlib import Path
+from datetime import datetime, timezone
 
 class NativeOracle:
     def __init__(self, config):
@@ -275,6 +276,57 @@ async def run_native_live(config, helper):
         )
         helper.log("Native RTC diagnostics: " + json.dumps(oracle.diagnostics, separators=(",", ":")))
     return {}
+
+
+async def run_native_still(config, helper):
+    """Decode one native frame and retire its owned call before returning it."""
+    import av
+
+    oracle = NativeOracle({**config, "mode": "live", "nativePtz": False})
+    closed = asyncio.create_task(oracle.failure.wait())
+    codec = None
+    decoder = None
+    received = 0
+    try:
+        async with asyncio.timeout(33):
+            await oracle.start()
+            while not oracle.failure.is_set():
+                pending = asyncio.create_task(oracle.frames.get())
+                try:
+                    done, _ = await asyncio.wait((pending, closed), return_when=asyncio.FIRST_COMPLETED)
+                    if pending not in done:
+                        break
+                    name, unit = pending.result()
+                finally:
+                    if not pending.done():
+                        pending.cancel()
+                        await asyncio.gather(pending, return_exceptions=True)
+                received += len(unit)
+                if received > 8 * 1024 * 1024:
+                    raise RuntimeError("Native still exceeded its media budget")
+                if name != codec:
+                    codec = name
+                    decoder = av.CodecContext.create("hevc" if codec == "h265" else "h264", "r")
+                    decoder.thread_count = 1
+                try:
+                    frames = decoder.decode(av.Packet(unit))
+                except av.FFmpegError:
+                    continue
+                for frame in frames:
+                    if frame.width < 960 or frame.height < 540:
+                        continue
+                    captured = datetime.now(timezone.utc).isoformat()
+                    jpeg = helper.encode_live_still(frame)
+                    return {"data": {"snapshot": {
+                        "data": base64.b64encode(jpeg).decode("ascii"),
+                        "mimeType": "image/jpeg", "capturedAt": captured,
+                    }}}
+        raise RuntimeError("Native RTC still returned no higher-resolution frame")
+    finally:
+        closed.cancel()
+        await asyncio.gather(closed, return_exceptions=True)
+        await oracle.close()
+        helper.log("Native RTC still diagnostics: " + json.dumps(oracle.diagnostics, separators=(",", ":")))
 
 
 async def run_native_recording(config, helper):
