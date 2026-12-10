@@ -2,6 +2,7 @@ import asyncio
 import datetime
 import logging
 from collections import deque
+from collections.abc import Callable
 from enum import Enum
 
 from .const import GO2RTC_RTSP_PORT, STREAM_START_TIMEOUT_SECONDS, MessageField
@@ -288,9 +289,11 @@ class Camera(Device):
                     f"async_restart_livestream - start live stream end - {self.p2p_streamer.retry}"
                 )
 
-    async def start_livestream(self) -> bool:
-        """Process start p2p livestream call"""
+    async def start_livestream(self, *, on_admitted: Callable[[], None] | None = None) -> bool:
+        """Start P2P after this request acquires the product lock."""
         async with self._stream_start_lock:
+            if on_admitted is not None:
+                on_admitted()
             generation = self._stream_generation
             try:
                 started = await self._initiate_start_stream(StreamProvider.P2P)

@@ -6,7 +6,7 @@ import pytest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import MethodType, SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 ROOT = Path(__file__).resolve().parents[1]
 FRESH = b"\xff\xd8\xff" + b"f" * 1500
@@ -588,4 +588,117 @@ def test_late_native_frame_remains_eligible_during_relay_probe(window, relay_win
         assert camera._commit_snapshot_capture.await_args.args[2]==('explicit_live_capture' if relay_wins else 'explicit_live_capture:h264_direct')
         assert cancelled==([True] if relay_wins else [])
         assert ended==[raw];product.stop_livestream.assert_not_awaited()
+    asyncio.run(exercise())
+
+
+def make_live_admission_fixture(*, model="T817L", station_model="T9000", limit=0.02):
+    from collections.abc import Callable
+
+    status = SimpleNamespace(IDLE="idle", PREPARING="preparing", STREAMING="streaming")
+    ns = dict(
+        asyncio=asyncio, Callable=Callable, StreamStatus=status,
+        StreamProvider=SimpleNamespace(P2P="p2p", RTSP="rtsp"),
+        ServiceValidationError=ValueError, _C31_LIVE_ADMISSION_SECONDS=limit,
+    )
+    start_entity = method("custom_components/eufy_security/camera.py", "_start_livestream", ns)
+    start_rtsp = method("custom_components/eufy_security/camera.py", "_start_rtsp_livestream", ns)
+    start_product = method("custom_components/eufy_security/eufy_security_api/camera.py", "start_livestream", ns)
+    product = SimpleNamespace(
+        model=model, properties={"stationSerialNumber": "hub"}, stream_status=status.IDLE,
+        _stream_start_lock=asyncio.Lock(), _stream_generation=0,
+        _initiate_start_stream=AsyncMock(return_value=True),
+        _retire_failed_p2p_start=AsyncMock(), p2p_streamer=SimpleNamespace(start=AsyncMock()),
+        _check_live_stream=AsyncMock(), start_rtsp_livestream=AsyncMock(return_value=True),
+    )
+    product.start_livestream = MethodType(start_product, product)
+    camera = SimpleNamespace(
+        product=product, is_streaming=False, _scheduled_snapshot_lock=asyncio.Lock(),
+        coordinator=SimpleNamespace(
+            _snapshot_session_lock=asyncio.Lock(), stations={"hub": SimpleNamespace(model=station_model)},
+        ),
+        _cancel_pending_stream_stop=Mock(), _retire_failed_stream_start=AsyncMock(),
+        async_write_ha_state=lambda: None,
+    )
+    return camera, start_entity, start_rtsp
+
+
+@pytest.mark.parametrize("held", ["inventory", "camera", "product"])
+def test_c31_busy_expiration_never_starts_or_retires_stream_after_lock_release(held):
+    async def exercise():
+        camera, start, _ = make_live_admission_fixture()
+        locks = {
+            "inventory": camera.coordinator._snapshot_session_lock,
+            "camera": camera._scheduled_snapshot_lock,
+            "product": camera.product._stream_start_lock,
+        }
+        async with locks[held]:
+            with pytest.raises(ValueError, match="Camera is busy"):
+                await start(camera)
+            assert all(lock.locked() == (name == held) for name, lock in locks.items())
+        await asyncio.sleep(0)
+        camera.product._initiate_start_stream.assert_not_awaited()
+        camera.product._retire_failed_p2p_start.assert_not_awaited()
+        camera._retire_failed_stream_start.assert_not_awaited()
+        camera._cancel_pending_stream_stop.assert_not_called()
+        assert camera.product.stream_status == "idle"
+    asyncio.run(exercise())
+
+
+def test_c31_caller_cancellation_during_product_admission_releases_only_its_locks():
+    async def exercise():
+        camera, start, _ = make_live_admission_fixture(limit=1)
+        async with camera.product._stream_start_lock:
+            task = asyncio.create_task(start(camera))
+            await asyncio.sleep(0)
+            assert camera._scheduled_snapshot_lock.locked()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert not camera.coordinator._snapshot_session_lock.locked()
+            assert not camera._scheduled_snapshot_lock.locked()
+            assert camera.product._stream_start_lock.locked()
+        camera._cancel_pending_stream_stop.assert_not_called()
+        camera.product._initiate_start_stream.assert_not_awaited()
+        camera._retire_failed_stream_start.assert_not_awaited()
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_c31_media_start_keeps_its_normal_budget_after_admission(fails):
+    async def exercise():
+        camera, start, _ = make_live_admission_fixture(limit=0.02)
+        async def start_media(_provider):
+            await asyncio.sleep(0.04)
+            return not fails
+        camera.product._initiate_start_stream.side_effect = start_media
+        if fails:
+            with pytest.raises(ValueError, match="delivered no media"):
+                await start(camera)
+            camera._retire_failed_stream_start.assert_awaited_once()
+        else:
+            await start(camera)
+            await asyncio.gather(camera.product.stream_future, camera.product.stream_checker)
+            assert camera.product.stream_status == "streaming"
+            camera._retire_failed_stream_start.assert_not_awaited()
+        camera._cancel_pending_stream_stop.assert_called_once()
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(("model", "station", "rtsp"), [
+    ("T817L", "T8030", False), ("T8171", "T9000", False), ("T817L", "T9000", True),
+])
+def test_c31_admission_deadline_does_not_change_other_p2p_or_rtsp(model, station, rtsp):
+    async def exercise():
+        camera, start, start_rtsp = make_live_admission_fixture(model=model, station_model=station)
+        async with camera.coordinator._snapshot_session_lock:
+            task = asyncio.create_task((start_rtsp if rtsp else start)(camera))
+            await asyncio.sleep(0.04)
+            assert not task.done()
+        await task
+        if rtsp:
+            camera.product.start_rtsp_livestream.assert_awaited_once()
+        else:
+            await asyncio.gather(camera.product.stream_future, camera.product.stream_checker)
+            camera.product._initiate_start_stream.assert_awaited_once()
+        camera._retire_failed_stream_start.assert_not_awaited()
     asyncio.run(exercise())

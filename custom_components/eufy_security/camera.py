@@ -32,6 +32,7 @@ from .eufy_security_api.metadata import Metadata
 from .snapshot import enhance_dashboard_snapshot, is_valid_snapshot, product_snapshot_bytes, snapshot_needs_recovery, snapshot_source_has_capture_time
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
+_C31_LIVE_ADMISSION_SECONDS = 5
 
 
 async def async_setup_entry(
@@ -616,22 +617,54 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
 
     async def _start_livestream(self) -> None:
         """Start a user source independently of scheduled capture ownership."""
-        self._cancel_pending_stream_stop()
-        async with self.coordinator._snapshot_session_lock, self._scheduled_snapshot_lock:
-            if self.is_streaming:
+        station = None
+        if getattr(self.product, "model", None) == "T817L":
+            station = self.coordinator.stations.get(
+                self.product.properties.get("stationSerialNumber")
+            )
+        bounded = station is not None and str(station.model).upper().startswith("T9000")
+        if not bounded:
+            self._cancel_pending_stream_stop()
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _C31_LIVE_ADMISSION_SECONDS if bounded else None
+        admission = asyncio.timeout_at(deadline)
+        admitted = not bounded
+
+        def on_admitted() -> None:
+            nonlocal admitted
+            # A ready lock does not yield to an already-due timeout callback.
+            if deadline is not None and loop.time() >= deadline:
+                raise TimeoutError
+            admission.reschedule(None)
+            self._cancel_pending_stream_stop()
+            admitted = True
+
+        try:
+            async with admission, self.coordinator._snapshot_session_lock, self._scheduled_snapshot_lock:
+                if self.is_streaming:
+                    if bounded:
+                        on_admitted()
+                    self.async_write_ha_state()
+                    return
+                started = False
+                try:
+                    if bounded:
+                        started = await self.product.start_livestream(on_admitted=on_admitted)
+                    else:
+                        started = await self.product.start_livestream()
+                    if not started:
+                        raise ServiceValidationError(
+                            f"{self.product.model} opened P2P but delivered no media"
+                        )
+                finally:
+                    if admitted and not started:
+                        await self._retire_failed_stream_start()
                 self.async_write_ha_state()
-                return
-            started = False
-            try:
-                started = await self.product.start_livestream()
-                if not started:
-                    raise ServiceValidationError(
-                        f"{self.product.model} opened P2P but delivered no media"
-                    )
-            finally:
-                if not started:
-                    await self._retire_failed_stream_start()
-            self.async_write_ha_state()
+        except TimeoutError as exc:
+            if admitted:
+                raise
+            raise ServiceValidationError("Camera is busy; try live view again shortly") from exc
 
     async def _stop_livestream(self) -> None:
         """stop byte based livestream on camera"""
