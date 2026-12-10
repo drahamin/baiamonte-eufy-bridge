@@ -113,12 +113,14 @@ describe("bounded Pro worker lifetime", () => {
     const p = child();
     const result = runProRtcHelper("python", "helper", { mode: "recording" });
     const failure = expect(result).rejects.toThrow('"ack_error":120');
-    p.stderr.emit("data", Buffer.from('Pro recording diagnostics: {"phase":"recording","counts":{"ack_error":120,"command_open":1,"media_version":9,"media_sign":1,"media_width":1920,"media_height":1080,"recording_link4":0,"recording_other_link":2,"recording_media_notify":1,"recording_frames_forwardable":0,"recording_private":52,"secret":"PRIVATE","record_id":123456,"media_codec":-1}}\nPRIVATE'));
+    p.stderr.emit("data", Buffer.from('Pro recording diagnostics: {"phase":"recording","counts":{"ack_error":120,"command_open":1,"media_version":9,"media_sign":1,"media_width":1920,"media_height":1080,"recording_link4":0,"recording_other_link":2,"recording_other_type62_63":2,"recording_other_playback_header":0,"recording_media_notify":1,"recording_frames_forwardable":0,"recording_private":52,"secret":"PRIVATE","record_id":123456,"media_codec":-1}}\nPRIVATE'));
     p.emit("close", 1);
     await failure;
     await expect(result).rejects.toThrow('"media_version":9');
     await expect(result).rejects.toThrow('"recording_link4":0');
     await expect(result).rejects.toThrow('"recording_other_link":2');
+    await expect(result).rejects.toThrow('"recording_other_type62_63":2');
+    await expect(result).rejects.toThrow('"recording_other_playback_header":0');
     await expect(result).rejects.toThrow('"recording_media_notify":1');
     await expect(result).rejects.toThrow('"recording_frames_forwardable":0');
     await expect(result).rejects.not.toThrow("recording_private");
