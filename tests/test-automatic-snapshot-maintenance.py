@@ -267,3 +267,46 @@ def test_decoded_still_is_due_before_tv_cache_expiry():
         assert calls == [("decoded", False)]
 
     asyncio.run(exercise())
+
+
+def test_camera_can_retry_at_first_regular_pass_after_reconnecting():
+    async def exercise():
+        run, owner, add, calls, clock, _ = harness()
+        camera = add("reconnecting", hours=48, result=True)
+        owner._scheduled_snapshot_attempts[camera.serial_no] = clock[0] - 5
+        camera.properties["connected"] = False
+        await run(owner)
+        assert not calls
+        camera.properties["connected"] = True
+        clock[0] += 1800
+        assert (await run(owner))["captured"] == 1
+        assert calls == [("reconnecting", False)]
+
+    asyncio.run(exercise())
+
+
+def test_camera_that_disconnects_while_waiting_does_not_start_capture():
+    async def exercise():
+        run, owner, add, calls, *_ = harness()
+        camera = add("disconnecting", hours=48)
+        async with owner._snapshot_session_lock:
+            task = asyncio.create_task(run(owner))
+            await asyncio.sleep(0)
+            camera.properties["connected"] = False
+        await task
+        assert not calls
+
+    asyncio.run(exercise())
+
+
+def test_unreachable_cameras_without_images_do_not_fill_the_still_batch():
+    async def exercise():
+        run, owner, add, calls, *_ = harness()
+        for index in range(3):
+            add(f"no-still-{index}", source="push_cache")
+        add("dated-still", hours=72, result=True)
+        add("small-cover", hours=1, source="small_cover")
+        assert (await run(owner))["captured"] == 1
+        assert calls == [("no-still-0", False), ("dated-still", False), ("small-cover", False, True)]
+
+    asyncio.run(exercise())

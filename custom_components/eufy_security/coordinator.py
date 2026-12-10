@@ -750,6 +750,12 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
     async def _refresh_due_camera_snapshots(self) -> dict:
         """Refresh at most three old stills sequentially, leaving user streams alone."""
         summary = {"attempted": 0, "captured": 0, "deferred": False}
+        # An explicit disconnect invalidates the previous attempt cooldown.
+        # A camera that rejoins can recover on the very next idle pass.
+        for serial in tuple(self._scheduled_snapshot_attempts):
+            device = self.devices.get(serial)
+            if device is None or device.properties.get("connected") is False:
+                self._scheduled_snapshot_attempts.pop(serial)
         if not self.available or self._pro_evidence_lock.locked() or any(
             getattr(device, "stream_status", StreamStatus.IDLE) != StreamStatus.IDLE
             for device in self.devices.values()
@@ -784,12 +790,21 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                                updated.timestamp() if known else 0, refresh, product, False))
         # Give small event covers a turn even while other cameras lack a usable
         # still. Keep the same total budget and at least two slots for recovery.
-        batch = sorted(candidates, key=lambda value: value[:2])[: 2 if quality_candidates else 3]
+        ordered = sorted(candidates, key=lambda value: value[:2])
+        batch = ordered[: 2 if quality_candidates else 3]
+        if batch and all(item[1] == 0 for item in batch):
+            # Keep a turn for a dated but stale still even when several
+            # cameras have no usable image and may be unreachable.
+            dated = next((item for item in ordered if item[1] != 0), None)
+            if dated is not None:
+                batch[-1] = dated
         if quality_candidates:
             batch.append(min(quality_candidates, key=lambda value: value[:2]))
         for _, _, refresh, product, upgrade_cover in batch:
             async with self._snapshot_session_lock:
-                if (product.properties.get("enabled") is False
+                if (self.devices.get(product.serial_no) is not product
+                        or product.properties.get("connected") is False
+                        or product.properties.get("enabled") is False
                         or not background_capture_has_power(product.properties)):
                     continue
                 # A user may open a stream after selection. Never start a background
