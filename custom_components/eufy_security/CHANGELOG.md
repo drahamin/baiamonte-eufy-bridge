@@ -1,3 +1,8 @@
+## 9.6.83 — Preserve saved recording playback across panel refresh
+
+- Keep playback requests and their result attached to the saved event across refreshed rows.
+- Abort pending requests and dispose of media URLs when the panel closes.
+
 ## 9.6.76 — bounded HomeBase Pro saved-video availability
 
 - Offer saved-video access for finalized Pro AIC records with valid retained record IDs, timestamps and frame counts, even when the Pro advertises no storage path. Requires bridge 1.6.107 or newer.
