@@ -172,6 +172,8 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
 
     async def stream_source(self) -> str | None:
         """Return an already-started source without side effects during HA probes."""
+        if getattr(self, "_owned_preview", None) and self._current_owned_preview() is not None:
+            return None
         if self.product.is_rtsp_enabled and self.product.rtsp_stream_url:
             if self.product.stream_provider != StreamProvider.RTSP:
                 self.product.set_stream_provider(StreamProvider.RTSP)

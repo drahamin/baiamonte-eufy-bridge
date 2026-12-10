@@ -19,6 +19,7 @@ from .exceptions import (
     FailedCommandException,
     WebSocketConnectionException,
 )
+from .owned_preview import OwnedPreviewInput
 from .p2p_streamer import P2PStreamer
 from .product import Device
 from ..snapshot import dated_picture_evidence, product_snapshot_bytes, snapshot_source_has_capture_time
@@ -91,6 +92,7 @@ class Camera(Device):
         self.stream_future = None
         self.stream_checker = None
         self._live_relay_start = None
+        self._owned_preview_input: OwnedPreviewInput | None = None
         self._p2p_start_attempt: str | None = None
         self._p2p_start_failed = False
         self._stream_generation = 0
@@ -142,6 +144,10 @@ class Camera(Device):
         _LOGGER.debug("Livestream stopped")
         if event.data.get("startAttempt") != self._p2p_start_attempt:
             return
+        pending = getattr(self, "_owned_preview_input", None)
+        if pending is not None:
+            pending.close()
+            self._owned_preview_input = None
         if self._p2p_start_attempt is not None and self.stream_status == StreamStatus.PREPARING:
             self._p2p_start_failed = True
             self.p2p_started_event.set()
@@ -178,8 +184,36 @@ class Camera(Device):
         if self.stream_stopped_listener is not None:
             await self.stream_stopped_listener()
 
+    def retire_owned_preview_on_disconnect(self) -> None:
+        source = self._owned_preview_input
+        if source is None:
+            return
+        source.close()
+        self._owned_preview_input = None
+        self._stream_generation += 1
+        self._p2p_start_attempt = None
+        self._p2p_start_failed = True
+        self.p2p_started_event.set()
+        self.stream_status = StreamStatus.IDLE
+        self.notify_state_update()
+
+    def owned_preview_input(self, attempt: str) -> OwnedPreviewInput | None:
+        source = self._owned_preview_input
+        if source is not None and source.attempt == self._p2p_start_attempt == attempt:
+            return source
+        return None
+
     async def _handle_livestream_video_data_received(self, event: Event):
         if self.stream_status != StreamStatus.IDLE:
+            source = getattr(self, "_owned_preview_input", None)
+            if source is not None:
+                # The bridge sends matching start before untagged media on one socket.
+                if (source.attempt == self._p2p_start_attempt and self.p2p_started_event.is_set()
+                        and not self._p2p_start_failed):
+                    metadata = event.data.get("metadata")
+                    codec = metadata.get("videoCodec") if isinstance(metadata, dict) else None
+                    source.feed(event.data["buffer"]["data"], codec)
+                return
             data = bytearray(event.data["buffer"]["data"])
             self.video_queue.append(data)
             capture = getattr(self, "_snapshot_capture", None)
@@ -347,11 +381,13 @@ class Camera(Device):
                 on_admitted()
             generation = self._stream_generation
             try:
-                if on_admitted is not None and self.api.queued_c31_livestream:
-                    started = (
-                        await self._initiate_queued_c31_start(attempt_id)
-                        if attempt_id is not None else await self._initiate_queued_c31_start()
-                    )
+                if attempt_id is not None:
+                    if on_admitted is None or not self.api.queued_c31_livestream:
+                        return False
+                    self._owned_preview_input = OwnedPreviewInput(attempt_id)
+                    started = await self._initiate_queued_c31_start(attempt_id)
+                elif on_admitted is not None and self.api.queued_c31_livestream:
+                    started = await self._initiate_queued_c31_start()
                 else:
                     started = await self._initiate_start_stream(StreamProvider.P2P)
             except BaseException as exc:
@@ -365,7 +401,11 @@ class Camera(Device):
                 return False
             if generation != self._stream_generation:
                 return False
-            if on_admitted is not None:
+            if attempt_id is not None:
+                # The authorized HTTP reader owns the only encoder for this start.
+                self._live_relay_start = None
+                self.stream_future = self.stream_checker = None
+            elif on_admitted is not None:
                 configured = asyncio.Event()
                 self._live_relay_start = (generation, configured)
                 self.stream_future = asyncio.create_task(self.p2p_streamer.start(configured))
@@ -410,6 +450,10 @@ class Camera(Device):
             for task in (self.stream_checker, self.stream_future):
                 if task is not None and task is not current and not task.done():
                     task.cancel()
+        pending = getattr(self, "_owned_preview_input", None)
+        if pending is not None:
+            pending.close()
+            self._owned_preview_input = None
         attempt = self._p2p_start_attempt
         self._p2p_start_attempt = None
         if attempt is not None and self.stream_status == StreamStatus.PREPARING:
