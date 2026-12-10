@@ -76,7 +76,8 @@ def _validate_raw_peer_identity(self, remote_parameters) -> None:
         value = ":".join(digest[index : index + 2] for index in range(0, len(digest), 2))
         if fingerprint.value.upper() == value:
             valid += 1
-    if not supported or valid != supported:
+    self.pro_fingerprint_rejected = not supported or valid != supported
+    if self.pro_fingerprint_rejected:
         self._set_state(aiortc_dtls.State.FAILED)
 
 
@@ -372,13 +373,15 @@ def offer_sdp(ice: dict[str, str], setup: str) -> str:
     )
 
 
-def pro_offer_sdp(value: Any) -> tuple[str, bool]:
+def pro_offer_sdp(value: Any, *, preserve_setup: bool = False) -> tuple[str, bool]:
     """Accept the compact or full offer selected by the hub, preserving fingerprint checks."""
     if isinstance(value, str):
         if len(value) > 65_536:
             raise ValueError("Pro SDP offer exceeds limit")
         if value.lstrip().startswith("v=0"):
-            # Match the SDK's DTLS role: the Pro is passive, this peer is active.
+            if preserve_setup:
+                return value, True
+            # Match the SDK's DTLS role for the existing event and live paths.
             return re.sub(r"(?m)^a=setup:(?:actpass|active)(?=\r?$)", "a=setup:passive", value), True
         value = json.loads(value)
     if not isinstance(value, dict) or not isinstance(value.get("ice"), dict):
@@ -430,6 +433,14 @@ def local_ice(sdp: str) -> tuple[str, str, str, list[str]]:
         fingerprint.group(1).replace(":", ""),
         candidates,
     )
+
+
+def compact_answer_setup(sdp: str) -> str:
+    """Advertise the same DTLS role aiortc will use on the data channel."""
+    match = re.search(r"(?m)^a=setup:(active|passive)(?=\r?$)", sdp)
+    if not match:
+        raise ValueError("WebRTC answer did not contain a concrete DTLS role")
+    return match.group(1)
 
 
 class Oracle:
@@ -1408,6 +1419,8 @@ class RecordingCollector(EventCollector):
             diagnostics.update(decoded_frames=error.decoded, decode_error=error.code)
             raise
         finally:
+            sctp = peer.sctp
+            dtls = sctp.transport if sctp is not None else None
             log("Pro recording diagnostics: " + json.dumps({"phase": "recording", "counts": diagnostics}))
 
     def result(self):
@@ -1673,7 +1686,8 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                                     "fingerprint": fingerprint.upper(),
                                     "fingerprint_type": "sha-256",
                                 },
-                                "setup": "active",
+                                "setup": compact_answer_setup(peer.localDescription.sdp)
+                                if isinstance(collector, RecordingCollector) else "active",
                             }
                         ),
                     },
@@ -1743,7 +1757,9 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                             offer_received = True
                             log("RTC offer received")
                             answered = True
-                            remote_sdp, full_offer = pro_offer_sdp(offer)
+                            remote_sdp, full_offer = pro_offer_sdp(
+                                offer, preserve_setup=isinstance(collector, RecordingCollector),
+                            )
                             mid, mline_index = pro_application_section(remote_sdp)
                             remote_description.update(mid=mid, index=mline_index)
                             await peer.setRemoteDescription(RTCSessionDescription(sdp=remote_sdp, type="offer"))
@@ -1851,6 +1867,10 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 "command_open": int(command_open),
                 "ice_connected": int(peer.iceConnectionState in {"connected", "completed"}),
                 "peer_connected": int(connected),
+                "dtls_connected": int(dtls is not None and dtls.state == "connected"),
+                "dtls_failed": int(dtls is not None and dtls.state == "failed"),
+                "dtls_fingerprint_rejected": int(getattr(dtls, "pro_fingerprint_rejected", False)),
+                "sctp_connected": int(sctp is not None and sctp.state == "connected"),
                 "signalling_authorized": int(signalling_authorized), "relay_granted": int(relay_granted),
                 "relay_tcp_preferred": int(prefer_tcp_relay), "offer_received": int(offer_received),
                 "answer_sent": int(answer_sent),
