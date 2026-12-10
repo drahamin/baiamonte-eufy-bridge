@@ -1,3 +1,7 @@
+## 1.6.169 — Check the companion Guest inventory array
+
+- Match parent metadata from the app’s secondary house inventory array to the already verified Guest camera. Record only aggregate match counts and parent status.
+
 ## 1.6.168 — Check the app’s Guest inventory parent field
 
 - Include the app inventory's parent field in the existing Guest diagnostic. Report conflicting parent fields without changing permissions or opening connections.

@@ -417,10 +417,12 @@ it("limits a separate authenticated Guest profile to one explicit matching camer
   read.mockResolvedValueOnce({ data: { devices: [targetWithoutParent], ecology_devices: unrelatedRelations } });
   expect(await transition.getSharedGuestCameras()).toHaveLength(1);
   expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest archive parent metadata", { status: "missing" });
+  expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest archive inventory join", { responses: 1, matchedRows: 0 });
   mockLogger.info.mockClear();
   read.mockResolvedValueOnce({ data: { devices: [targetWithoutParent], ecology_devices: [...unrelatedRelations, relation] } });
   const joined = await transition.getSharedGuestCameras();
   expect(joined[0]).toMatchObject({ station_sn: "", permission: {}, baiamonte_read_only: true });
+  expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest archive inventory join", { responses: 1, matchedRows: 1 });
   expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest archive parent metadata", { status: "reported" });
   expect(JSON.stringify([joined, mockLogger.info.mock.calls])).not.toContain(relation.parent_sn);
   read.mockResolvedValueOnce({ devices: [target, { ...target, device_sn: "T8170GUESTALT04" }] });
