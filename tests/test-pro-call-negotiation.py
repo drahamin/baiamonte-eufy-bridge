@@ -320,3 +320,32 @@ def test_saved_relay_policy_is_set_before_the_control_peer_gathers():
     transport.transport.iceGatherer.state = "gathering"
     with pytest.raises(RuntimeError, match="relay-only"):
         ns["require_recording_local_relay"](peer)
+
+
+def test_saved_local_answer_is_sent_without_waiting_for_candidate_gathering():
+    async def exercise():
+        answer_sent = asyncio.Event()
+        stages = []
+
+        class Peer:
+            async def setLocalDescription(self, answer):
+                stages.append("start")
+                await answer_sent.wait()
+                stages.append("gathered")
+
+        async def send_answer(sdp):
+            assert sdp == "generated offer answer"
+            assert stages == ["start"]
+            stages.append("sent")
+            answer_sent.set()
+
+        node = next(n for n in TREE.body if isinstance(n, ast.AsyncFunctionDef)
+                    and n.name == "send_recording_answer_while_gathering")
+        ns = {"asyncio": asyncio}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(PATH), "exec"), ns)
+        await asyncio.wait_for(ns[node.name](
+            Peer(), SimpleNamespace(sdp="generated offer answer"), send_answer,
+        ), 2)
+        assert stages == ["start", "sent", "gathered"]
+
+    asyncio.run(exercise())

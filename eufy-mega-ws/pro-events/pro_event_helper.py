@@ -458,6 +458,22 @@ def compact_answer_setup(sdp: str) -> str:
     return match.group(1)
 
 
+async def send_recording_answer_while_gathering(peer, answer, send_answer) -> None:
+    """Send the original SDP answer before aiortc finishes gathering local TURN candidates."""
+    gather = asyncio.create_task(peer.setLocalDescription(answer))
+    try:
+        # Start applying the generated answer before exposing it to the peer.
+        await asyncio.sleep(0)
+        if gather.done():
+            gather.result()
+        await send_answer(answer.sdp)
+        await gather
+    finally:
+        if not gather.done():
+            gather.cancel()
+        await asyncio.gather(gather, return_exceptions=True)
+
+
 def recording_relay_sdp(sdp: str) -> str:
     """Keep only relay candidates from the signed offer on the relay-only retry."""
     return "".join(
@@ -1725,30 +1741,42 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
 
             async def complete_answer(answer, full_offer: bool) -> None:
                 nonlocal answer_sent, heartbeat
-                await peer.setLocalDescription(answer)
-                ufrag, password, fingerprint, candidates = local_ice(peer.localDescription.sdp)
-                if signalling_mode == "scall":
-                    await signal.action("ack", {})
-                await signal.action(
-                    "info",
-                    {
-                        "timestamp": int(time.time()),
-                        "account": signal.account(),
-                        "sdp": peer.localDescription.sdp if full_offer else json.dumps(
-                            {
-                                "ice": {
-                                    "ufrag": ufrag,
-                                    "pwd": password,
-                                    "fingerprint": fingerprint.upper(),
-                                    "fingerprint_type": "sha-256",
-                                },
-                                "setup": compact_answer_setup(peer.localDescription.sdp)
-                                if isinstance(collector, RecordingCollector) else "active",
-                            }
-                        ),
-                    },
-                )
-                answer_sent = True
+                saved_playback = isinstance(collector, RecordingCollector)
+
+                async def send_answer(sdp: str) -> None:
+                    nonlocal answer_sent
+                    ufrag, password, fingerprint, _ = local_ice(sdp)
+                    await signal.action(
+                        "info",
+                        {
+                            "timestamp": int(time.time()),
+                            "account": signal.account(),
+                            "sdp": sdp if full_offer else json.dumps(
+                                {
+                                    "ice": {
+                                        "ufrag": ufrag,
+                                        "pwd": password,
+                                        "fingerprint": fingerprint.upper(),
+                                        "fingerprint_type": "sha-256",
+                                    },
+                                    "setup": compact_answer_setup(sdp) if saved_playback else "active",
+                                }
+                            ),
+                        },
+                    )
+                    answer_sent = True
+
+                if saved_playback:
+                    # The portal sends the generated answer before local ICE completes.
+                    # A CALL 200 already received its own signalling acknowledgement.
+                    await send_recording_answer_while_gathering(peer, answer, send_answer)
+                else:
+                    await peer.setLocalDescription(answer)
+                    if signalling_mode == "scall":
+                        await signal.action("ack", {})
+                    await send_answer(peer.localDescription.sdp)
+
+                _, _, _, candidates = local_ice(peer.localDescription.sdp)
                 for candidate in candidates:
                     await signal.action(
                         "info",

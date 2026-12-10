@@ -1,3 +1,7 @@
+## 1.6.141 — Send the saved-playback answer before candidate gathering completes
+
+Use the browser portal's SDP answer order for HomeBase Pro recordings. Send the generated answer while ICE gathers and send local candidates separately. Acknowledge the accepted call once.
+
 ## 1.6.140 / Companion 9.6.79 — Owner-scoped C31 live diagnostics
 
 An administrator can run one opt-in live diagnostic for a configured C31 over the existing private bridge. The probe refuses an active viewer, counts video packets without saving frames, stops only its own view, and checks camera state after closing.
