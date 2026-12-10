@@ -91,6 +91,44 @@ describe("Wrtc link framing", () => {
   });
 });
 
+describe("RtcDataChannel saved playback", () => {
+  it.each([1, 3])("delivers playback link 4 to the consumer over Multi conversation %i", async (conv) => {
+    const prefix = Buffer.alloc(32);
+    prefix.writeUInt32LE(conv, 0);
+    prefix.writeUInt32LE(1, 4);
+    const peer = new Kcp(conv, (datagram) => channel.input(Buffer.concat([prefix, datagram])));
+    peer.nodelay(1, 2, 2, 1);
+    peer.wndsize(512, 512);
+    peer.setmtu(1200);
+    const channel = new RtcDataChannel((datagram) => {
+      if (datagram.readUInt32LE(0) === conv) peer.input(datagram.subarray(32));
+    }, { multi: true, key: KEY, gcm: true });
+    open.push(channel);
+    const notify = vi.fn();
+    channel.on("notify", notify);
+    const media = frame(1302, Buffer.from("saved-video-fixture"));
+    const end = frame(1303, Buffer.alloc(0));
+    const received: Buffer[] = [];
+    const timer = setInterval(() => peer.update(Date.now()), 1);
+    try {
+      const delivered = new Promise<Buffer[]>((resolve) => {
+        channel.on("link", (link, payload) => {
+          expect(link).toBe(4);
+          received.push(payload);
+          if (received.length === 3) resolve(received);
+        });
+      });
+      peer.send(stationMessage(4, media.subarray(0, 9), true));
+      peer.send(stationMessage(4, media.subarray(9), true));
+      peer.send(stationMessage(4, end, true));
+      expect(await delivered).toEqual([media.subarray(0, 9), media.subarray(9), end]);
+      expect(notify).not.toHaveBeenCalled();
+    } finally {
+      clearInterval(timer);
+    }
+  });
+});
+
 describe("RtcDataChannel commands", () => {
   it("resolves a 1350 with the station's reply over a fake PRIV1 peer", async () => {
     const seen: Buffer[] = [];
