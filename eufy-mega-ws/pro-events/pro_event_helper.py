@@ -2125,6 +2125,9 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
         raise collector.error
     if isinstance(collector, RecordingCollector):
         # The peer and its owned session are already closed before decoding.
+        if not collector.buffer.complete:
+            raise RuntimeError("Stored recording did not complete")
+        log("Pro recording validation started")
         await asyncio.to_thread(collector.validate)
         return {"data": collector.result(), "liveStreamsStarted": 0}
     if isinstance(collector, LiveCollector):

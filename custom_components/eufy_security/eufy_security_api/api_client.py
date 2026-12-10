@@ -664,7 +664,9 @@ class ApiClient:
                 path=path,
                 cipher_id=cipher_id,
             ),
-            response_timeout=135 if path.startswith("pro-recording:") else 30,
+            # The bridge allows 125 seconds for owned transport/cleanup, then
+            # 65 seconds for full decode and up to two seconds for child exit.
+            response_timeout=200 if path.startswith("pro-recording:") else 30,
         )
 
     async def database_query_local(
