@@ -171,7 +171,10 @@ export class Client {
 
       if (msg.command === ServerCommand.startListening) {
         this.sendResultSuccess(msg.messageId, {
-          state: await dumpState(this.driver, this.schemaVersion),
+          state: {
+            ...await dumpState(this.driver, this.schemaVersion),
+            ...(this.schemaVersion >= 21 && { capabilities: { exclusiveLivestream: true } }),
+          },
         });
         this.receiveEvents = true;
         if (DriverMessageHandler.tfa) {

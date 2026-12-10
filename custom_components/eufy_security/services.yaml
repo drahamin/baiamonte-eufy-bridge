@@ -1,3 +1,14 @@
+live_diagnostic:
+  name: Run isolated C31 live diagnostic
+  description: Administrator only. Tests one configured camera and returns packet counts, timing, and cleanup status without returning footage.
+  fields:
+    camera_serial:
+      name: Camera serial
+      description: Must match the camera enabled in the integration options.
+      required: true
+      selector:
+        text:
+
 force_sync:
   name: Refresh Baiamonte bridge
   description: Refresh bridge properties and Mega catalog diagnostics.

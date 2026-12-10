@@ -32,6 +32,7 @@ from .eufy_security_api.exceptions import (
     MultiFactorCodeRequiredException,
     WebSocketConnectionException,
 )
+from .live_diagnostic import configured_c31, observe_c31_live
 from .model import Config
 from .native_connector import connector_info
 from .evidence import (
@@ -103,6 +104,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         self._scheduled_snapshot_attempts: dict[str, float] = {}
         self._snapshot_maintenance_unloading = False
         self._snapshot_session_lock = asyncio.Lock()
+        self._live_diagnostic_lock = asyncio.Lock()
         self._daily_snapshot_task: asyncio.Task | None = None
         self._daily_snapshot_unsub = None
         self._snapshot_cache_task: asyncio.Task | None = None
@@ -194,6 +196,16 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
     def stations(self) -> dict:
         """get stations from API"""
         return (self._api.stations or {}) if self._api else {}
+
+    async def live_diagnostic(self, camera_serial: str) -> dict:
+        """Run the configured camera's exclusive diagnostic once."""
+        serial = configured_c31(self, camera_serial)
+        if not self.available:
+            raise ValueError("Bridge is unavailable")
+        if self._live_diagnostic_lock.locked():
+            raise ValueError("A live diagnostic is already running")
+        async with self._live_diagnostic_lock:
+            return await observe_c31_live(self._session, self.config.port, serial)
 
     def _setup_person_recovery(self) -> None:
         """Opt-in, S380-only reads; at most one per minute per camera and one at a time."""

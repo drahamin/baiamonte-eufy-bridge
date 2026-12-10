@@ -20,6 +20,7 @@ TO_REDACT = {
     "mfa_input",
     "serialNumber",
     "serial_number",
+    "live_diagnostic_camera",
 }
 
 

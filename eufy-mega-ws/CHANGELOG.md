@@ -1,3 +1,7 @@
+## 1.6.140 / Companion 9.6.79 — Owner-scoped C31 live diagnostics
+
+An administrator can run one opt-in live diagnostic for a configured C31 over the existing private bridge. The probe refuses an active viewer, counts video packets without saving frames, stops only its own view, and checks camera state after closing.
+
 ## 1.6.139 — Use relay-only ICE on the saved-playback retry
 
 Retain the candidates embedded in compact saved-playback offers. Use only the authorized TURN relay on the alternate WebRTC attempt for a stored HomeBase Pro recording. Keep the first attempt and all recording validation and live-camera behavior unchanged.

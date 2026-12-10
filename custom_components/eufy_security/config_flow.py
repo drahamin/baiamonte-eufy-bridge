@@ -43,6 +43,9 @@ class EufySecurityOptionFlowHandler(config_entries.OptionsFlow):
                 ): bool,
                 vol.Optional("s380_person_from_record", default=self.config.s380_person_from_record): bool,
                 vol.Optional(
+                    "live_diagnostic_camera", default=self.config.live_diagnostic_camera
+                ): vol.Match(r"^(?:T817L[A-Z0-9]{8,20})?$"),
+                vol.Optional(
                     ConfigField.stream_linger_seconds.name,
                     default=self.config.stream_linger_seconds,
                 ): vol.All(vol.Coerce(int), vol.Range(min=0, max=30)),

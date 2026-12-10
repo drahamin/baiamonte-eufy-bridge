@@ -296,6 +296,12 @@ export class DeviceMessageHandler {
         return client.schemaVersion >= 13 ? { async: true } : {};
       case DeviceCommand.startLivestream:
         if (client.schemaVersion >= 2) {
+          const exclusive = message.exclusive === true;
+          const hasActiveViewer = () => station.isLiveStreaming(device) ||
+            DeviceMessageHandler.getStreamingDevices(station.getSerial()).length > 0;
+          if (exclusive && hasActiveViewer()) {
+            throw new LivestreamAlreadyRunningError("HomeBase already has an active viewer");
+          }
           const currentRead = station.deferC31LiveForCurrentRead(device);
           if (currentRead) {
             client.pendingLivestream.add(serialNumber);
@@ -305,6 +311,12 @@ export class DeviceMessageHandler {
                 return client.schemaVersion >= 13 ? { async: false } : {};
             } finally {
               client.pendingLivestream.delete(serialNumber);
+            }
+          }
+          if (exclusive) {
+            if (!client.isConnected) return client.schemaVersion >= 13 ? { async: false } : {};
+            if (hasActiveViewer()) {
+              throw new LivestreamAlreadyRunningError("HomeBase already has an active viewer");
             }
           }
           if (!station.isLiveStreaming(device)) {
