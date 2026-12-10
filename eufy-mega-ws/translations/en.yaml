@@ -11,6 +11,24 @@ configuration:
   accept_invitations:
     name: Accept invitations
     description: Accept automatically a received invitation
+  guest_profile_enabled:
+    name: Separate Guest camera profile
+    description: Enable optional inventory for one camera already shared with another Eufy account.
+  guest_username:
+    name: Guest account email
+    description: The existing Eufy account that received the camera share.
+  guest_password:
+    name: Guest account password
+    description: Password for the separate Guest account.
+  guest_country:
+    name: Guest account country
+    description: Two-letter country code for the separate Guest account.
+  guest_camera_name:
+    name: Shared camera name
+    description: Exact camera name as shown in the Eufy app.
+  guest_verification_code:
+    name: Guest email verification code
+    description: If requested, enter the six-digit Eufy code. Clear it after sign-in succeeds.
   polling_interval:
     name: Cloud polling interval
     description: Cloud polling interval in minutes

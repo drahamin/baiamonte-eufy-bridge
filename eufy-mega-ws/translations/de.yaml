@@ -1,4 +1,22 @@
 configuration:
+  guest_profile_enabled:
+    name: Separates Gastprofil
+    description: Bestandsdaten für eine freigegebene Kamera anzeigen.
+  guest_username:
+    name: E-Mail des Gastkontos
+    description: Bestehendes Eufy-Konto mit der Kamerafreigabe.
+  guest_password:
+    name: Passwort des Gastkontos
+    description: Passwort für das separate Gastkonto.
+  guest_country:
+    name: Land des Gastkontos
+    description: Zweistelliger Ländercode des Gastkontos.
+  guest_camera_name:
+    name: Name der freigegebenen Kamera
+    description: Exakter Anzeigename in der Eufy-App.
+  guest_verification_code:
+    name: Bestätigungscode des Gastkontos
+    description: Den sechsstelligen Eufy-Code nach erfolgreicher Anmeldung entfernen.
   username:
     name: Benutzername
     description: Eufy Cloud-Konto-Benutzername (E-Mail)

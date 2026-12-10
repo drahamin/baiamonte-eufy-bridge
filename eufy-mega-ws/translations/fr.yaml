@@ -1,4 +1,22 @@
 configuration:
+  guest_profile_enabled:
+    name: Profil invité distinct
+    description: Active l’inventaire d’une caméra partagée.
+  guest_username:
+    name: Adresse e-mail du compte invité
+    description: Compte Eufy bénéficiant du partage.
+  guest_password:
+    name: Mot de passe du compte invité
+    description: Mot de passe du compte invité distinct.
+  guest_country:
+    name: Pays du compte invité
+    description: Code pays à deux lettres.
+  guest_camera_name:
+    name: Nom de la caméra partagée
+    description: Nom exact dans l’application Eufy.
+  guest_verification_code:
+    name: Code de vérification invité
+    description: Effacez le code à six chiffres après la connexion.
   username:
     name: Nom d'utilisateur
     description: Nom d'utilisateur du compte cloud Eufy (e-mail)

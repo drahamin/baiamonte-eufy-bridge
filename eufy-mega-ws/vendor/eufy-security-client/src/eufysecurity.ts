@@ -1221,7 +1221,8 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
         merged[guest.device_sn] = guest;
         changed = true;
       }
-      if (merged[guest.device_sn].baiamonte_native_source === "mega-guest")
+      if (merged[guest.device_sn].baiamonte_native_source === "mega-guest" &&
+          merged[guest.device_sn].baiamonte_separate_guest_profile !== true)
         sharedHomes.set(guest.device_sn, guest.house_id ?? "");
     }
     this.api.setSharedGuestHomes(sharedHomes);
@@ -1274,6 +1275,7 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
       .filter(
         (device) =>
           device.isCamera() &&
+          device.getRawDevice().baiamonte_separate_guest_profile !== true &&
           device.hasProperty(PropertyName.DevicePicture) &&
           (device.getPropertyValue(PropertyName.DevicePicture) === undefined ||
             device.getPropertyValue(PropertyName.DevicePicture) === null)

@@ -1398,7 +1398,7 @@ export class MegaHTTPApi {
         rootHTTPLogger.info("MegaApi login needs 2FA (token stored for verify_code)", { step: faInfo.step });
         return { ...result, code: ResponseErrorCode.CODE_NEED_VERIFY_CODE, msg: "2FA verify code required" };
       }
-      rootHTTPLogger.info("MegaApi login ok", { userId, keys: Object.keys(decoded) });
+      rootHTTPLogger.info("MegaApi login ok");
     }
     return result;
   }

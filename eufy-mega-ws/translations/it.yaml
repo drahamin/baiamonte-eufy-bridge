@@ -1,4 +1,22 @@
 configuration:
+  guest_profile_enabled:
+    name: Profilo ospite separato
+    description: Abilita l’inventario di una telecamera condivisa.
+  guest_username:
+    name: Email dell’account ospite
+    description: Account Eufy che ha ricevuto la condivisione.
+  guest_password:
+    name: Password dell’account ospite
+    description: Password dell’account ospite separato.
+  guest_country:
+    name: Paese dell’account ospite
+    description: Codice paese di due lettere.
+  guest_camera_name:
+    name: Nome della telecamera condivisa
+    description: Nome esatto nell’app Eufy.
+  guest_verification_code:
+    name: Codice di verifica ospite
+    description: Cancella il codice a sei cifre dopo l’accesso.
   username:
     name: Nome utente
     description: Nome utente dell'account cloud Eufy (e-mail)

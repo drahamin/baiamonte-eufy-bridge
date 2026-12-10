@@ -1,4 +1,22 @@
 configuration:
+  guest_profile_enabled:
+    name: Afzonderlijk gastprofiel
+    description: Schakel inventaris in voor één gedeelde camera.
+  guest_username:
+    name: E-mailadres van het gastaccount
+    description: Eufy-account waarmee de camera is gedeeld.
+  guest_password:
+    name: Wachtwoord van het gastaccount
+    description: Wachtwoord voor het afzonderlijke gastaccount.
+  guest_country:
+    name: Land van het gastaccount
+    description: Landcode van twee letters.
+  guest_camera_name:
+    name: Naam van de gedeelde camera
+    description: Exacte naam in de Eufy-app.
+  guest_verification_code:
+    name: Verificatiecode van het gastaccount
+    description: Verwijder de zescijferige code na het inloggen.
   username:
     name: Gebruikersnaam
     description: Eufy cloud account gebruikersnaam (e-mail)

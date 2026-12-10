@@ -1,3 +1,8 @@
+## 1.6.157 — Discover one camera through a separate Guest account
+
+- Add an optional, isolated Eufy login for a camera already shared as Guest. The primary bridge account and its sessions stay in place.
+- Require an explicit Guest role and a unique matching camera name. This profile exposes read-only camera inventory and signed cloud still metadata.
+
 ## Companion 9.6.88 — Scope owned preview admission to its HomeBase
 
 - Allow an authorized C31 preview to start while a verified scheduled still runs on a different hub.

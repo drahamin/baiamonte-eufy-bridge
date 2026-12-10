@@ -16,6 +16,7 @@ import { ensureError } from "../error";
 import { getError } from "../utils";
 import { formatCapabilitySummary } from "./cloudCapabilities";
 import { summarizeE10OtaRecords } from "./otaDiagnostics";
+import { GuestDiscoveryProfile } from "./guestProfile";
 
 /**
  * Everything specific to the transitional v6 "eufy_mega" backend lives in this single file so it can
@@ -318,6 +319,7 @@ export interface MegaTransitionHost {
  */
 export class MegaTransition {
   private readonly host: MegaTransitionHost;
+  private readonly guestProfile?: GuestDiscoveryProfile;
   private megaApi?: MegaHTTPApi;
   /**
    * Which backend a submitted 2FA code / captcha must be routed to. Set when WE emit the challenge,
@@ -341,6 +343,11 @@ export class MegaTransition {
 
   constructor(host: MegaTransitionHost) {
     this.host = host;
+    const guestOptions = process.env.BAIAMONTE_GUEST_PROFILE_OPTIONS;
+    const { persistentDir, username } = host.config;
+    if (guestOptions && persistentDir && username) {
+      this.guestProfile = new GuestDiscoveryProfile(guestOptions, persistentDir, username);
+    }
     rootMainLogger.info(`Baiamonte cloud policy: hybrid ${formatCapabilitySummary()}`);
     rootMainLogger.warn(
       "Baiamonte migration status: Mega augments supported native-only devices and catalogs; legacy remains required for the main inventory/properties/commands"
@@ -517,8 +524,20 @@ export class MegaTransition {
   }
 
   public async getSharedGuestCameras(): Promise<DeviceListResponse[]> {
-    if (!this.megaLoggedIn) return [];
-    const mega = await this.getMegaApi();
+    const primary = this.megaLoggedIn
+      ? await this.getMegaApi().then(mega => this.readSharedGuestCameras(mega)).catch(() => []) : [];
+    const profile = await this.guestProfile?.getClient();
+    if (!profile) return primary;
+    const guests = await this.readSharedGuestCameras(profile.client, profile.camera);
+    if (guests.length !== 1) {
+      rootMainLogger.info("Separate Guest camera discovery", { status: guests.length ? "ambiguous" : "not_returned" });
+      return primary;
+    }
+    rootMainLogger.info("Separate Guest camera discovery", { status: "discovered" });
+    return [...primary, { ...guests[0], baiamonte_separate_guest_profile: true }];
+  }
+
+  private async readSharedGuestCameras(mega: MegaHTTPApi, camera?: string): Promise<DeviceListResponse[]> {
     const rows = new Map<string, DeviceListResponse>();
     let unavailable = 0;
     const counts = () => ({ attempts: 0, unavailable: 0, unexpectedEnvelope: 0, rows: 0, nested: 0, scopeMismatch: 0,
@@ -548,6 +567,7 @@ export class MegaTransition {
         for (const entry of entries.slice(0, 2048)) {
           const outer = recordOf(entry);
           const row = source === "sharedRelations" ? recordOf(outer.device) : outer;
+          if (camera && safeString(row.device_name).trim().toLowerCase() !== camera) continue;
           if (row !== outer && Object.keys(row).length) stats.nested++;
           const homes = [homeId(row.house_id), homeId(outer.house_id)].filter(id => id !== undefined);
           const statedHome = homes[0];
@@ -584,7 +604,7 @@ export class MegaTransition {
     // The account-level relation list includes explicit device shares outside any Home.
     // Only the documented nested device row and an explicit, consistent guest role are admitted.
     await read("sharedRelations", () => mega.getDeviceRelationsDecrypted("", 7));
-    await read("webInventory", () => this.host.api.getPortalInventory());
+    if (camera === undefined) await read("webInventory", () => this.host.api.getPortalInventory());
     rootMainLogger.info("Shared Eufy Home discovery", { homes: ids.length, guests: rows.size, unavailable, sources });
     return [...rows.values()];
   }

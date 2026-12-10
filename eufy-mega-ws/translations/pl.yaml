@@ -1,4 +1,22 @@
 configuration:
+  guest_profile_enabled:
+    name: Oddzielny profil gościa
+    description: Włącz wykrywanie jednej udostępnionej kamery.
+  guest_username:
+    name: E-mail konta gościa
+    description: Konto Eufy, któremu udostępniono kamerę.
+  guest_password:
+    name: Hasło konta gościa
+    description: Hasło oddzielnego konta gościa.
+  guest_country:
+    name: Kraj konta gościa
+    description: Dwuliterowy kod kraju.
+  guest_camera_name:
+    name: Nazwa udostępnionej kamery
+    description: Dokładna nazwa w aplikacji Eufy.
+  guest_verification_code:
+    name: Kod weryfikacyjny gościa
+    description: Usuń sześciocyfrowy kod po zalogowaniu.
   username:
     name: Nazwa użytkownika
     description: Nazwa użytkownika konta w chmurze Eufy (e-mail)
