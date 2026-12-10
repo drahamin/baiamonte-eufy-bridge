@@ -123,3 +123,32 @@ it("routes an S380 station history response and distinguishes a real empty table
   receive([]);
   expect(p.emit).toHaveBeenCalledWith("database query local", -1100, [], "synthetic", true);
 });
+
+it("delivers S380 saved history when crop timestamps are missing", () => {
+  const p = protocol();
+  p.rawStation.station_sn = "T8030TEST";
+  p.handleData({
+    dataType: P2PDataType.DATA, commandId: CommandType.CMD_DATABASE,
+    channel: 255, signCode: 0, type: 0,
+    data: Buffer.from(JSON.stringify({
+      cmd: CommandType.CMD_DATABASE_QUERY_COMBINATION_WITH_AI,
+      table: "history_record_info", transaction: "synthetic", mIntRet: 0,
+      data: [
+        { table_name: "history_record_info", payload: [{
+          record_id: 42, device_sn: "SYNTHETIC", start_time: "2026-12-09 11:05:00",
+          end_time: "2026-12-09 11:05:20",
+        }] },
+        { table_name: "record_crop_picture_info", payload: [{
+          record_id: 42, picture_id: 7, crop_path: "/stored/crop.jpg",
+        }] },
+      ],
+    })),
+  });
+  expect(p.emit).toHaveBeenCalledWith("database query local", 0, [
+    expect.objectContaining({
+      record_id: 42,
+      history: expect.objectContaining({ start_time: expect.any(Date), end_time: expect.any(Date) }),
+      picture: [expect.objectContaining({ picture_id: 7, event_time: null, start_time: null })],
+    }),
+  ], "synthetic", true);
+});
