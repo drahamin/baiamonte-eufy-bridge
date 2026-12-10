@@ -893,3 +893,93 @@ def test_queue_capability_is_used_only_for_an_explicit_c31_live_start():
         automatic.product._initiate_queued_c31_start.assert_not_awaited()
 
     asyncio.run(exercise())
+
+def make_owned_preview_fixture():
+    from collections import deque
+
+    status = SimpleNamespace(IDLE="idle", PREPARING="preparing", STREAMING="streaming")
+    ns = dict(asyncio=asyncio, StreamStatus=status, ServiceValidationError=ValueError,
+              _OWNED_PREVIEW_CANCEL_WINDOW_SECONDS=90)
+    camera = SimpleNamespace(
+        product=SimpleNamespace(model="T817L", properties={"stationSerialNumber": "hub"},
+            stream_status=status.IDLE, api=SimpleNamespace(queued_c31_livestream=True),
+            _p2p_start_attempt=None, stop_livestream=AsyncMock()),
+        coordinator=SimpleNamespace(stations={"hub": SimpleNamespace(model="T9000")}),
+        _owned_preview=None, _owned_preview_stopping=None, _cancelled_previews=deque(maxlen=64),
+        _active_proxy_viewers=0, _start_livestream=AsyncMock(),
+        _cancel_pending_stream_stop=Mock(), _stop_hass_streaming=AsyncMock(),
+        async_write_ha_state=Mock(),
+    )
+    for name in ("_is_c31_on_pro", "_current_owned_preview", "_start_owned_preview", "_stop_owned_preview"):
+        node = next(node for node in ast.walk(ast.parse((ROOT / "custom_components/eufy_security/camera.py").read_text()))
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name)
+        exec(compile(ast.Module(body=[node], type_ignores=[]), "camera.py", "exec"), ns)
+        setattr(camera, name, MethodType(ns[name], camera))
+    return camera
+
+
+def test_owned_preview_stop_before_start_cancels_only_matching_admin_attempt():
+    async def exercise():
+        camera = make_owned_preview_fixture()
+        attempt = "a" * 32
+        await camera._stop_owned_preview("admin-one", attempt)
+        with pytest.raises(ValueError, match="cancelled"):
+            await camera._start_owned_preview("admin-one", attempt)
+        camera._start_livestream.assert_not_awaited()
+        await camera._start_owned_preview("admin-two", attempt)
+        camera._start_livestream.assert_awaited_once_with(attempt_id=attempt)
+
+    asyncio.run(exercise())
+
+
+def test_owned_preview_wrong_owner_and_duplicate_stop_do_not_interrupt_cleanup():
+    async def exercise():
+        camera = make_owned_preview_fixture()
+        pending, cleanup_started, cleanup_done = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        cancellations = []
+
+        async def wait_for_index(*, attempt_id):
+            assert attempt_id == "b" * 32
+            pending.set()
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                cancellations.append(attempt_id)
+                cleanup_started.set()
+                await cleanup_done.wait()
+                raise
+
+        camera._start_livestream.side_effect = wait_for_index
+        start = asyncio.create_task(camera._start_owned_preview("owner", "b" * 32))
+        await pending.wait()
+        await camera._stop_owned_preview("wrong-owner", "b" * 32)
+        assert not start.done()
+        stop = asyncio.create_task(camera._stop_owned_preview("owner", "b" * 32))
+        await cleanup_started.wait()
+        await camera._stop_owned_preview("owner", "b" * 32)
+        assert not start.done()
+        cleanup_done.set()
+        await stop
+        assert start.cancelled() and cancellations == ["b" * 32]
+        camera.product.stop_livestream.assert_not_awaited()
+
+    asyncio.run(exercise())
+
+
+def test_owned_preview_stop_never_retires_a_different_active_attempt():
+    async def exercise():
+        camera = make_owned_preview_fixture()
+
+        async def media(*, attempt_id):
+            camera.product.stream_status = "streaming"
+            camera.product._p2p_start_attempt = attempt_id
+
+        camera._start_livestream.side_effect = media
+        await asyncio.create_task(camera._start_owned_preview("owner", "a" * 32))
+        await camera._stop_owned_preview("owner", "b" * 32)
+        camera.product.stop_livestream.assert_not_awaited()
+        await camera._stop_owned_preview("owner", "a" * 32)
+        await camera._stop_owned_preview("owner", "a" * 32)
+        camera.product.stop_livestream.assert_awaited_once()
+
+    asyncio.run(exercise())

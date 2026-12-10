@@ -291,10 +291,10 @@ class Camera(Device):
             _LOGGER.debug(f"_initiate_start_stream - {self.stream_debug}")
             return False
 
-    async def _initiate_queued_c31_start(self) -> bool:
+    async def _initiate_queued_c31_start(self, attempt: str | None = None) -> bool:
         self.set_stream_provider(StreamProvider.P2P)
         self.stream_status = StreamStatus.PREPARING
-        attempt = uuid4().hex
+        attempt = attempt or uuid4().hex
         self._p2p_start_attempt = attempt
         self._p2p_start_failed = False
         self.p2p_started_event.clear()
@@ -338,7 +338,9 @@ class Camera(Device):
                     f"async_restart_livestream - start live stream end - {self.p2p_streamer.retry}"
                 )
 
-    async def start_livestream(self, *, on_admitted: Callable[[], None] | None = None) -> bool:
+    async def start_livestream(
+        self, *, on_admitted: Callable[[], None] | None = None, attempt_id: str | None = None,
+    ) -> bool:
         """Start P2P after this request acquires the product lock."""
         async with self._stream_start_lock:
             if on_admitted is not None:
@@ -346,7 +348,10 @@ class Camera(Device):
             generation = self._stream_generation
             try:
                 if on_admitted is not None and self.api.queued_c31_livestream:
-                    started = await self._initiate_queued_c31_start()
+                    started = (
+                        await self._initiate_queued_c31_start(attempt_id)
+                        if attempt_id is not None else await self._initiate_queued_c31_start()
+                    )
                 else:
                     started = await self._initiate_start_stream(StreamProvider.P2P)
             except BaseException as exc:

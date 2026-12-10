@@ -6,6 +6,7 @@ import asyncio
 import base64
 import contextlib
 import logging
+from collections import deque
 from datetime import datetime, timedelta, timezone
 
 from haffmpeg.camera import CameraMjpeg
@@ -13,12 +14,14 @@ from homeassistant.components import ffmpeg
 from homeassistant.components.camera import Camera, CameraEntityFeature
 from homeassistant.components.ffmpeg import DATA_FFMPEG
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_platform
 from homeassistant.helpers.aiohttp_client import async_aiohttp_proxy_stream
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+import voluptuous as vol
 
+from . import _require_admin
 from .const import COORDINATOR, DOMAIN, Schema
 from .coordinator import EufySecurityDataUpdateCoordinator
 from .entity import EufySecurityEntity
@@ -33,6 +36,7 @@ from .snapshot import enhance_dashboard_snapshot, is_valid_snapshot, product_sna
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 _C31_LIVE_ADMISSION_SECONDS = 5
+_OWNED_PREVIEW_CANCEL_WINDOW_SECONDS = 90
 
 
 async def async_setup_entry(
@@ -72,6 +76,17 @@ async def async_setup_entry(
     platform.async_register_entity_service(
         "stop_p2p_livestream", {}, "_stop_livestream"
     )
+    async def start_owned_preview(entity: EufySecurityCamera, call: ServiceCall) -> None:
+        await _require_admin(hass, call)
+        await entity._start_owned_preview(call.context.user_id, call.data["attempt_id"])
+
+    async def stop_owned_preview(entity: EufySecurityCamera, call: ServiceCall) -> None:
+        await _require_admin(hass, call)
+        await entity._stop_owned_preview(call.context.user_id, call.data["attempt_id"])
+
+    owned_preview = {vol.Required("attempt_id"): vol.Match(r"\A[0-9a-f]{32}\Z")}
+    platform.async_register_entity_service("start_owned_preview", owned_preview, start_owned_preview)
+    platform.async_register_entity_service("stop_owned_preview", owned_preview, stop_owned_preview)
     platform.async_register_entity_service(
         "start_rtsp_livestream", {}, "_start_rtsp_livestream"
     )
@@ -149,6 +164,9 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         self._stream_stop_task: asyncio.Task | None = None
         self._stream_stop_generation = 0
         self._active_proxy_viewers = 0
+        self._owned_preview: tuple[tuple[str, str], asyncio.Task] | None = None
+        self._owned_preview_stopping: tuple[tuple[str, str], asyncio.Task] | None = None
+        self._cancelled_previews: deque[tuple[tuple[str, str], float]] = deque(maxlen=64)
         # ffmpeg entities
         self.ffmpeg = self.coordinator.hass.data[DATA_FFMPEG]
 
@@ -220,6 +238,9 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
 
     async def handle_async_mjpeg_stream(self, request):
         """Proxy one bounded live session and always release its Eufy source."""
+        owner = self._current_owned_preview() if getattr(self, "_owned_preview", None) else None
+        if owner is not None and request.query.get("attempt_id") != owner[0][1]:
+            raise ServiceValidationError("Camera preview is already reserved")
         stream_source = await self.stream_source()
         if stream_source is None:
             return await super().handle_async_mjpeg_stream(request)
@@ -247,7 +268,8 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
                 await stream.close()
             self._active_proxy_viewers = max(0, self._active_proxy_viewers - 1)
             if (
-                self.product.stream_provider == StreamProvider.P2P
+                owner is None
+                and self.product.stream_provider == StreamProvider.P2P
                 and self.is_streaming
                 and self.product.stream_future is relay_task
                 and self._active_proxy_viewers == 0
@@ -621,13 +643,77 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
             await self._stop_hass_streaming()
             self.async_write_ha_state()
 
-    async def _start_livestream(self) -> None:
+    def _is_c31_on_pro(self) -> bool:
+        if getattr(self.product, "model", None) != "T817L":
+            return False
+        station = self.coordinator.stations.get(self.product.properties.get("stationSerialNumber"))
+        return station is not None and str(station.model).upper().startswith("T9000")
+
+    def _current_owned_preview(self):
+        owner = self._owned_preview
+        if (owner and self._owned_preview_stopping is not owner
+                and owner[1].done() and self.product.stream_status == StreamStatus.IDLE):
+            self._owned_preview = None
+            return None
+        return owner
+
+    async def _start_owned_preview(self, user_id: str, attempt_id: str) -> None:
+        if not self._is_c31_on_pro() or not self.product.api.queued_c31_livestream:
+            raise ServiceValidationError("Owned preview is unavailable for this camera")
+        identity = (user_id, attempt_id)
+        now = asyncio.get_running_loop().time()
+        if any(key == identity and expires > now for key, expires in self._cancelled_previews):
+            raise ServiceValidationError("Camera preview request was cancelled")
+        if (self._current_owned_preview() is not None or self.product.stream_status != StreamStatus.IDLE
+                or self._active_proxy_viewers):
+            raise ServiceValidationError("Camera is busy; try live view again shortly")
+        task = asyncio.current_task()
+        assert task is not None
+        owner = (identity, task)
+        self._owned_preview = owner
+        try:
+            await self._start_livestream(attempt_id=attempt_id)
+        except BaseException:
+            if self._owned_preview is owner:
+                self._owned_preview = None
+            raise
+
+    async def _stop_owned_preview(self, user_id: str, attempt_id: str) -> None:
+        if not self._is_c31_on_pro() or not self.product.api.queued_c31_livestream:
+            return
+        identity = (user_id, attempt_id)
+        expires = asyncio.get_running_loop().time() + _OWNED_PREVIEW_CANCEL_WINDOW_SECONDS
+        self._cancelled_previews.append((identity, expires))
+        owner = self._current_owned_preview()
+        if owner is None or owner[0] != identity or self._owned_preview_stopping is owner:
+            return
+        self._owned_preview_stopping = owner
+        try:
+            if not owner[1].done():
+                owner[1].cancel()
+                await asyncio.gather(owner[1], return_exceptions=True)
+                return
+            if self.product._p2p_start_attempt == attempt_id:
+                self._cancel_pending_stream_stop()
+                try:
+                    async with asyncio.timeout(8):
+                        await self.product.stop_livestream()
+                finally:
+                    await self._stop_hass_streaming()
+                    self.async_write_ha_state()
+        finally:
+            self._owned_preview_stopping = None
+            if self._owned_preview is owner:
+                self._owned_preview = None
+
+    async def _start_livestream(self, *, attempt_id: str | None = None) -> None:
         """Start a user source independently of scheduled capture ownership."""
+        owner = self._current_owned_preview() if getattr(self, "_owned_preview", None) else None
+        if owner is not None and owner[0][1] != attempt_id:
+            raise ServiceValidationError("Camera preview is already reserved")
         station = None
         if getattr(self.product, "model", None) == "T817L":
-            station = self.coordinator.stations.get(
-                self.product.properties.get("stationSerialNumber")
-            )
+            station = self.coordinator.stations.get(self.product.properties.get("stationSerialNumber"))
         bounded = station is not None and str(station.model).upper().startswith("T9000")
         if not bounded:
             self._cancel_pending_stream_stop()
@@ -656,7 +742,10 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
                 started = False
                 try:
                     if bounded:
-                        started = await self.product.start_livestream(on_admitted=on_admitted)
+                        if attempt_id is None:
+                            started = await self.product.start_livestream(on_admitted=on_admitted)
+                        else:
+                            started = await self.product.start_livestream(on_admitted=on_admitted, attempt_id=attempt_id)
                     else:
                         started = await self.product.start_livestream()
                     if not started:
