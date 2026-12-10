@@ -20,6 +20,8 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
     const snapshotMarker = "Pro snapshot diagnostics: ";
     const recordingCounters = new Set([
       "recording_link4", "recording_other_link", "recording_media_notify", "recording_frames_forwardable",
+      "recording_other_type2", "recording_other_type7", "recording_other_type62_63",
+      "recording_other_unknown", "recording_other_playback_header", "recording_other_large",
     ]);
     const diagnosticSummary = (): string => {
       let result = "";

@@ -112,3 +112,23 @@ test("native playback assembles fragmented media and completion frames, not othe
   assert.deepEqual(seen, [video, end]);
   assert.throws(() => receive(Buffer.alloc(16)));
 });
+
+
+test("native alternate-link diagnostics classify bounded headers without accepting them as video", async () => {
+  const { nativePlaybackOtherLink } = await import("../eufy-mega-ws/pro-events/native_rtc_protocol.mjs");
+  const packet = Buffer.alloc(4096);
+  packet.write("XZYH");
+  packet.writeUInt16LE(1302, 4);
+  packet.writeUInt32LE(packet.length - 16, 6);
+  assert.deepEqual(nativePlaybackOtherLink(2, packet), {
+    kind: "recording_other_type2", header: true, large: true,
+  });
+  assert.deepEqual(nativePlaybackOtherLink(0x62, packet.subarray(0, 12)), {
+    kind: "recording_other_type62_63", header: false, large: false,
+  });
+  packet.writeUInt16LE(1304, 4);
+  assert.deepEqual(nativePlaybackOtherLink(7, packet), {
+    kind: "recording_other_type7", header: false, large: true,
+  });
+  assert.equal(nativePlaybackOtherLink(9, Buffer.alloc(0)).kind, "recording_other_unknown");
+});

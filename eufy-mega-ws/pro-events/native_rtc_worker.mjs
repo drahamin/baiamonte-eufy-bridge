@@ -11,6 +11,7 @@ import {
   nativeCommandBody,
   nativeRecordingCommand,
   nativePlaybackFrames,
+  nativePlaybackOtherLink,
   nativeReply,
   writeWorkerMessage,
 } from "./native_rtc_protocol.mjs";
@@ -231,6 +232,12 @@ async function initialize(c) {
       Object.assign(counts, {
         recording_link4: 0,
         recording_other_link: 0,
+        recording_other_type2: 0,
+        recording_other_type7: 0,
+        recording_other_type62_63: 0,
+        recording_other_unknown: 0,
+        recording_other_playback_header: 0,
+        recording_other_large: 0,
         recording_media_notify: 0,
         recording_frames_forwardable: 0,
       });
@@ -268,7 +275,13 @@ async function initialize(c) {
       channel.on("link", (link, bytes) => {
         if (!recordingStarted || recordingStopped || closing) return;
         countDiagnostic(link === 4 ? "recording_link4" : "recording_other_link");
-        if (link !== 4) return;
+        if (link !== 4) {
+          const { kind, header, large } = nativePlaybackOtherLink(link, bytes);
+          countDiagnostic(kind);
+          if (header) countDiagnostic("recording_other_playback_header");
+          if (large) countDiagnostic("recording_other_large");
+          return;
+        }
         try { readPlayback(bytes); }
         catch { finish(1); }
       });

@@ -1,3 +1,7 @@
+## 1.6.127 — Alternate native saved-media link diagnostics
+
+Classify alternate native RTC traffic by link type and count bounded playback headers and larger messages during saved playback. No alternate data is forwarded to the recording decoder, and full recording validation remains required. Companion 9.6.78 remains compatible.
+
 ## 1.6.126 — Native saved-playback counter reporting
 
 Preserve the native HomeBase Pro recording link, notification and forwardable-frame counters in sanitized bridge errors. A session that reaches the recording worker now reports measured zeroes explicitly. Saved-playback command handling and validation remain unchanged. Companion 9.6.78 remains compatible.

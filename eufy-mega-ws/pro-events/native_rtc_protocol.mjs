@@ -185,6 +185,17 @@ export function nativeRecordingCommand(frame, config, stop) {
   return { body: frame.subarray(16), channel: frame[12], flag: frame[14] };
 }
 
+/** Classify unexpected native links without forwarding their payloads to the media collector. */
+export function nativePlaybackOtherLink(link, data) {
+  const kind = link === 2 ? "recording_other_type2" :
+    link === 7 ? "recording_other_type7" :
+    link === 0x62 || link === 0x63 ? "recording_other_type62_63" : "recording_other_unknown";
+  const header = data.length >= 16 && data.toString("ascii", 0, 4) === "XZYH" &&
+    [1300, 1302, 1303].includes(data.readUInt16LE(4)) &&
+    data.readUInt32LE(6) <= 4 * 1024 * 1024 + 128;
+  return { kind, header, large: data.length >= 4096 };
+}
+
 /** Reassemble only length-bounded XZYH playback frames from Wrtc link 4. */
 export function nativePlaybackFrames(emit) {
   const maxFrame = 4 * 1024 * 1024 + 144;
