@@ -3,6 +3,7 @@ import ast
 import asyncio
 import contextlib
 import pytest
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import MethodType, SimpleNamespace
@@ -14,6 +15,7 @@ OLD = b"\xff\xd8\xff" + b"o" * 1500
 
 
 def method(path, name, namespace):
+    namespace.setdefault("Callable", Callable)
     tree = ast.parse((ROOT / path).read_text())
     node = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == name)
     node.decorator_list = []
@@ -592,8 +594,6 @@ def test_late_native_frame_remains_eligible_during_relay_probe(window, relay_win
 
 
 def make_live_admission_fixture(*, model="T817L", station_model="T9000", limit=0.02):
-    from collections.abc import Callable
-
     status = SimpleNamespace(IDLE="idle", PREPARING="preparing", STREAMING="streaming")
     ns = dict(
         asyncio=asyncio, Callable=Callable, StreamStatus=status,
