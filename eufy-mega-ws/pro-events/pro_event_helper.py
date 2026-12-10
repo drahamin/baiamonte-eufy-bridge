@@ -31,6 +31,7 @@ import websockets
 import aiortc.rtcdtlstransport as aiortc_dtls
 from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 from aiortc.sdp import candidate_from_sdp
+from aioice import TransportPolicy
 from aiortc.rtcdtlstransport import RTCCertificate
 from OpenSSL import crypto
 
@@ -357,7 +358,7 @@ def pro_call_info(data: dict[str, Any]) -> tuple[Any, Any]:
     return data.get("sdp"), candidate
 
 
-def offer_sdp(ice: dict[str, str], setup: str) -> str:
+def offer_sdp(ice: dict[str, str], setup: str, fingerprint_type: str = "sha-256") -> str:
     fingerprint = ":".join(
         ice["fingerprint"][index : index + 2]
         for index in range(0, len(ice["fingerprint"]), 2)
@@ -368,7 +369,7 @@ def offer_sdp(ice: dict[str, str], setup: str) -> str:
         "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n"
         "c=IN IP4 127.0.0.1\r\na=mid:2\r\na=ice-options:trickle\r\n"
         f"a=ice-ufrag:{ice['ufrag']}\r\na=ice-pwd:{ice['pwd']}\r\n"
-        f"a=fingerprint:sha-256 {fingerprint}\r\na=setup:{setup}\r\n"
+        f"a=fingerprint:{fingerprint_type} {fingerprint}\r\na=setup:{setup}\r\n"
         "a=sctp-port:5000\r\na=max-message-size:262144\r\n"
     )
 
@@ -386,7 +387,21 @@ def pro_offer_sdp(value: Any, *, preserve_setup: bool = False) -> tuple[str, boo
         value = json.loads(value)
     if not isinstance(value, dict) or not isinstance(value.get("ice"), dict):
         raise ValueError("Invalid Pro SDP offer")
-    return offer_sdp(value["ice"], value.get("setup", "actpass")), False
+    ice = value["ice"]
+    fingerprint_type = "sha-256"
+    if preserve_setup:
+        fingerprint_type = str(ice.get("fingerprint_type") or "sha-256").lower()
+        if fingerprint_type not in {"sha-256", "sha-384", "sha-512"}:
+            raise ValueError("Unsupported HomeBase Pro offer fingerprint type")
+    sdp = offer_sdp(ice, value.get("setup", "actpass"), fingerprint_type)
+    candidates = value.get("candidate")
+    if preserve_setup and isinstance(candidates, list):
+        for candidate in candidates[:64]:
+            if isinstance(candidate, str) and 0 < len(candidate) <= 512 and re.fullmatch(r"[ -~]+", candidate):
+                candidate = candidate.removeprefix("a=").removeprefix("candidate:")
+                if candidate:
+                    sdp += f"a=candidate:{candidate}\r\n"
+    return sdp, False
 
 
 def pro_turn_servers(turn: Any, *, prefer_tcp: bool = False) -> list[RTCIceServer]:
@@ -441,6 +456,27 @@ def compact_answer_setup(sdp: str) -> str:
     if not match:
         raise ValueError("WebRTC answer did not contain a concrete DTLS role")
     return match.group(1)
+
+
+def recording_relay_sdp(sdp: str) -> str:
+    """Keep only relay candidates from the signed offer on the relay-only retry."""
+    return "".join(
+        line for line in sdp.splitlines(keepends=True)
+        if not line.startswith("a=candidate:") or line.split(maxsplit=8)[6:8] == ["typ", "relay"]
+    )
+
+
+def require_recording_local_relay(peer) -> None:
+    """Set aioice's relay policy before the pinned aiortc release gathers candidates."""
+    dtls = {transceiver.receiver.transport for transceiver in peer.getTransceivers()}
+    if peer.sctp is not None:
+        dtls.add(peer.sctp.transport)
+    for transport in dtls:
+        gatherer = transport.transport.iceGatherer
+        connection = gatherer._connection
+        if gatherer.state != "new" or not hasattr(connection, "_transport_policy"):
+            raise RuntimeError("HomeBase Pro relay-only ICE policy unavailable")
+        connection._transport_policy = TransportPolicy.RELAY
 
 
 def recording_transport_counts(peer) -> dict[str, int]:
@@ -1677,6 +1713,9 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 except (ValueError, AssertionError, IndexError):
                     candidate_rejected += 1
                     return
+                if prefer_tcp_relay and isinstance(collector, RecordingCollector) and candidate.type != "relay":
+                    candidate_rejected += 1
+                    return
                 candidate.sdpMid = remote_description["mid"]
                 candidate.sdpMLineIndex = remote_description["index"]
                 await peer.addIceCandidate(candidate)
@@ -1777,9 +1816,16 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                             remote_sdp, full_offer = pro_offer_sdp(
                                 offer, preserve_setup=isinstance(collector, RecordingCollector),
                             )
+                            relay_only = prefer_tcp_relay and isinstance(collector, RecordingCollector)
+                            if relay_only:
+                                if not relay_granted:
+                                    raise RuntimeError("HomeBase Pro did not grant a saved-playback relay")
+                                remote_sdp = recording_relay_sdp(remote_sdp)
                             mid, mline_index = pro_application_section(remote_sdp)
                             remote_description.update(mid=mid, index=mline_index)
                             await peer.setRemoteDescription(RTCSessionDescription(sdp=remote_sdp, type="offer"))
+                            if relay_only:
+                                require_recording_local_relay(peer)
                             for label in ("WebrtcDataChannel", "audio", "idr", "video", "notify", "download"):
                                 channels[label] = peer.createDataChannel(label)
                                 attach(channels[label])
