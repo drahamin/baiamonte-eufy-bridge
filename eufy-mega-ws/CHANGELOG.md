@@ -1,7 +1,12 @@
-## 1.6.164 — Use the Security event-list request settings for Guest cameras
+## 1.6.165 — Use the Security event-list request settings for Guest cameras
 
 - Send the Security category and the app's initial cursor and storage-selector values.
 - Keep the query scoped to the one shared camera with no station targets.
+
+## 1.6.164 — Capture native HD stills from Main Parking and Kitchen
+
+- Use the model-specific native HomeBase Pro video request for one-frame T8160 and T8410 snapshots when native media is enabled. Confirm decoded resolution and release the owned session after one frame.
+- Keep the existing still path for other models and preserve the last verified image on a failed capture.
 
 ## 1.6.163 — Use the app's Guest saved-event index
 

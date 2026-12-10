@@ -56,6 +56,26 @@ describe("explicit Pro RTC still", () => {
     });
   });
 
+  it.each(["T8160", "T8410"])("uses the camera member for an opted-in %s still", async (model) => {
+    const { camera, station, capture } = setup();
+    jest.mocked(camera.getModel).mockReturnValue(model);
+    jest.spyOn(camera, "getRawDevice").mockReturnValue({
+      member: { admin_user_id: "camera-member" },
+    } as ReturnType<Camera["getRawDevice"]>);
+    const previousFlag = process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE;
+    process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE = "1";
+    try {
+      await capture();
+      expect(station.runProRequest).toHaveBeenCalledWith("/test/helper.py", expect.any(Date), expect.any(Date), 1, {
+        mode: "snapshot", cameraChannel: 7, nativeStill: true, cameraModel: model,
+        cameraAdminUserId: "camera-member", cameraCommandAccount: "camera-member",
+      });
+    } finally {
+      if (previousFlag === undefined) delete process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE;
+      else process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE = previousFlag;
+    }
+  });
+
   it("refuses a wrong station and a non-camera before starting a worker", async () => {
     const { camera, station, capture } = setup();
     jest.spyOn(camera, "getStationSerial").mockReturnValue("other");

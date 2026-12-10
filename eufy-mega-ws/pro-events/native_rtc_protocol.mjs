@@ -129,20 +129,24 @@ export function c31MediaCommands(config, now = Date.now) {
   const channel = config.cameraChannel;
   const playerAdmin = config.cameraAdminUserId;
   const commandAccount = config.cameraCommandAccount;
-  if (config.cameraModel !== "T817L" || !/^T9000[A-Za-z0-9]+$/.test(config.stationSn) ||
+  const nativeStill = config.nativeStill === true && ["T8160", "T8410"].includes(config.cameraModel);
+  if ((config.cameraModel !== "T817L" && !nativeStill) || !/^T9000[A-Za-z0-9]+$/.test(config.stationSn) ||
       !Number.isInteger(channel) || channel < 0 || channel > 254 ||
       typeof playerAdmin !== "string" || playerAdmin.length > 128 ||
       typeof commandAccount !== "string" || commandAccount.length > 128) {
     throw new Error("Invalid C31 native live route");
   }
   const packet = (body) => ({ cmd: 1350, channel, flag: 0, body: Buffer.from(JSON.stringify(body)) });
+  // SDK #685 uses frame 1410 for T8160, and 1412 for T8410 and T817L.
+  const solo = nativeStill && config.cameraModel === "T8160";
   return {
     start: () => packet({
       cmd: 1003, mChannel: channel, account_id: playerAdmin, mValue3: 1003, mValue5: 0,
+      ...(solo ? { mValueStrSub: playerAdmin } : {}),
       payload: {
         accountId: playerAdmin, streamtype: 2, camera_type: 0, entrytype: 0, stitch_mode: 1,
         chn_list: [{ cameraType: 0, chn: channel, index: 0, sensor: 0 }],
-        view_mode: -1, extValue: 1000, cameraType: 0, ClientOS: "ANDROID",
+        view_mode: -1, extValue: 1000, ...(solo ? { station_video_type: 0 } : { cameraType: 0 }), ClientOS: "ANDROID",
         audio_chn: channel, pip_cord: '""', msg_id: 1,
       },
       msg_id: 1, transaction: String(now()),

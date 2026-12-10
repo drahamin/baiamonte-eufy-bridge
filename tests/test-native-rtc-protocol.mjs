@@ -140,3 +140,24 @@ test("native alternate-link diagnostics classify bounded headers without accepti
   });
   assert.equal(nativePlaybackOtherLink(9, Buffer.alloc(0)).kind, "recording_other_unknown");
 });
+
+test("native stills use the exact T8160 and T8410 PM profiles only when opted in", () => {
+  const settings = {
+    stationSn: "T9000Fixture", cameraChannel: 8,
+    cameraAdminUserId: "member", cameraCommandAccount: "member",
+  };
+  const indoor = JSON.parse(c31MediaCommands({
+    ...settings, cameraModel: "T8410", nativeStill: true,
+  }).start().body);
+  const solo = JSON.parse(c31MediaCommands({
+    ...settings, cameraModel: "T8160", nativeStill: true,
+  }).start().body);
+  assert.equal(indoor.payload.cameraType, 0);
+  assert.equal(indoor.mValueStrSub, undefined);
+  assert.equal(solo.payload.station_video_type, 0);
+  assert.equal(solo.payload.cameraType, undefined);
+  assert.equal(solo.mValueStrSub, "member");
+  assert.equal(solo.mChannel, 8);
+  assert.throws(() => c31MediaCommands({ ...settings, cameraModel: "T8160" }));
+  assert.throws(() => c31MediaCommands({ ...settings, cameraModel: "T8134", nativeStill: true }));
+});
