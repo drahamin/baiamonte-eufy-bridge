@@ -128,11 +128,13 @@ export class Anke {
    * 15 bytes or shorter, not an `XZYH` frame of command `cmd`, or states an empty body; else the i32 at byte 16 (a
    * reply shorter than 20 bytes reads 0xAA past its end). Above 0 is success.
    */
-  result(cmd: number): number {
+  result(cmd: number, observe?: (matching: boolean) => void): number {
     const p = this.received.shift();
     if (!p) return -1;
-    if (p.length <= 15 || p.toString("latin1", 0, 4) !== MAGIC_WORD || p.readUInt16LE(4) !== cmd || !p.readUInt32LE(6))
-      return p.length;
+    const matching = p.length > 15 && p.toString("latin1", 0, 4) === MAGIC_WORD &&
+      p.readUInt16LE(4) === cmd && p.readUInt32LE(6) > 0;
+    observe?.(matching && p.length >= 20 && p.readUInt32LE(6) >= 4);
+    if (!matching) return p.length;
     return Buffer.concat([p, Buffer.alloc(4, 0xaa)]).readInt32LE(16);
   }
 
@@ -188,6 +190,8 @@ export interface RtcPmLiveOptions {
   stop: () => RtcLiveCommand;
   counter?: RtcCommandCounter;
   logger?: Logger;
+  diagnostic?: (kind: "pm_start_reply" | "pm_start_other_reply" | "pm_video_rtp" |
+    "pm_video_channel_rejected" | "pm_video_auth_rejected") => void;
 }
 
 /**
@@ -299,7 +303,9 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     if (c.send) return c.send();
     this.anke.send(commandFrame(c.cmd, c.body, c.channel, this.seal, c.flag));
     for (let i = 0; i < 10 && !this.closed; i++) {
-      const r = this.anke.result(c.cmd);
+      const r = this.anke.result(c.cmd, c === this.startCommand && this.opts.diagnostic
+        ? (matching) => this.opts.diagnostic?.(matching ? "pm_start_reply" : "pm_start_other_reply")
+        : undefined);
       if (r > 0 || this.firstUnit) return true;
       if (r !== -1) return false;
       await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -325,6 +331,7 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     if (pt === AUDIO_PT) return this.onAudio(p);
     const codec = VIDEO_PT[pt];
     if (!codec) return;
+    this.opts.diagnostic?.("pm_video_rtp");
     let units = this.units.get(pt);
     if (!units) {
       const single = this.opts.gcm ? (nal: Buffer) => this.openParameterSet(codec, nal) : undefined;
@@ -394,11 +401,21 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     const keyframe = hasIdr(unit, codec);
     if (!keyframe && this.waitKey) return void this.video.waitKey++;
     let data = this.untrail(unit);
-    if (!data) return void ((this.waitKey = true), this.video.channel++);
+    if (!data) {
+      this.opts.diagnostic?.("pm_video_channel_rejected");
+      this.waitKey = true;
+      this.video.channel++;
+      return;
+    }
     const idr = keyframe && this.opts.gcm && data.length >= 17 ? idrAt(data, codec) : -1;
     if (idr >= 1) {
       const plain = mediaOpen(this.opts.call.key, this.opts.call.iv, data, idr + 2);
-      if (!plain) return void ((this.waitKey = true), this.video.tag++);
+      if (!plain) {
+        this.opts.diagnostic?.("pm_video_auth_rejected");
+        this.waitKey = true;
+        this.video.tag++;
+        return;
+      }
       data = plain;
     }
     this.video.units++;

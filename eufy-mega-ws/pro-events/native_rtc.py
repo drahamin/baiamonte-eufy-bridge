@@ -44,6 +44,9 @@ class NativeOracle:
                                     "recording_media_notify", "recording_frames_forwardable",
                                     "recording_other_type2", "recording_other_type7", "recording_other_type62_63",
                                     "recording_other_unknown", "recording_other_playback_header", "recording_other_large"})
+                    allowed.update({"ice_selected_direct", "ice_selected_relay",
+                                    "pm_start_reply", "pm_start_other_reply", "pm_video_rtp",
+                                    "pm_video_channel_rejected", "pm_video_auth_rejected"})
                     self.diagnostics={"phase":phase if phase in {"inputs","login","ice","connected"} else "unknown", "counts":{k:v for k,v in (m.get("counts") or {}).items() if k in allowed and type(v) is int and 0<=v<=1000000}}
                 elif m.get("event")=="ready": self.ready.set()
                 elif m.get("event")=="failure":

@@ -18,6 +18,7 @@ export function openC31Media(signal, config, counter, { connected, count, video,
     call, gcm: mediaGcm(sn, version), cmdGcm: cmdGcm(sn, version),
     counter,
     start: commands.start, stop: commands.stop,
+    diagnostic: count,
   });
   const onAnswer = (id) => { if (id === call.uuid) count("call_answered"); };
   signal.on("answer", onAnswer);
