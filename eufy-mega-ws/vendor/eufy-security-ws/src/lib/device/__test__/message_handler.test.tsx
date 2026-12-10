@@ -1,4 +1,5 @@
 import { jest, describe, it, expect, beforeEach } from "@jest/globals";
+import { EventEmitter } from "node:events";
 
 const mockDumpDeviceProperties = jest
   .fn()
@@ -110,7 +111,7 @@ function createMockClient(schemaVersion = 13) {
   return {
     schemaVersion,
     isConnected: true,
-    pendingLivestream: new Set<string>(),
+    pendingLivestream: new Map<string, () => void>(),
     receiveLivestream: {} as Record<string, boolean>,
     receiveDownloadStream: {} as Record<string, boolean>,
     sendTalkbackStream: {} as Record<string, boolean>,
@@ -518,10 +519,13 @@ describe("DeviceMessageHandler", () => {
     it.each(["normal", "disconnected", "cancelled"])(
       "waits for a stored image and only starts a still-authorized preview (%s)",
       async (outcome) => {
-        let releaseImage!: () => void;
-        mockStation.deferC31LiveForCurrentRead.mockReturnValue(new Promise<void>((resolve) => {
-          releaseImage = resolve;
-        }));
+        let complete!: (ready: boolean) => void;
+        const ready = new Promise<boolean>((resolve) => { complete = resolve; });
+        const release = jest.fn(() => complete(false));
+        mockStation.deferC31LiveForCurrentRead.mockReturnValue({ ready, release });
+        mockStation.startLivestream.mockImplementation(() => {
+          expect(release).toHaveBeenCalled();
+        });
         const start = DeviceMessageHandler.handle(message, mockDriver, mockClient);
         await new Promise<void>((resolve) => setImmediate(resolve));
         expect(mockStation.startLivestream).not.toHaveBeenCalled();
@@ -530,13 +534,38 @@ describe("DeviceMessageHandler", () => {
           await DeviceMessageHandler.handle({
             ...message, command: DeviceCommand.stopLivestream,
           }, mockDriver, mockClient);
+          await expect(start).resolves.toEqual({ async: false });
         }
-        releaseImage();
+        complete(true);
         await expect(start).resolves.toEqual({ async: outcome === "normal" });
+        expect(release).toHaveBeenCalled();
         expect(mockStation.startLivestream).toHaveBeenCalledTimes(outcome === "normal" ? 1 : 0);
         expect(mockClient.pendingLivestream.size).toBe(0);
       },
     );
+
+    it("releases the actual WebSocket client's queued preview on socket close", async () => {
+      const { Client } = await import("../../server.js");
+      const socket = Object.assign(new EventEmitter(), { readyState: 1, OPEN: 1 });
+      const owner = new Client(socket as never, mockDriver, {} as never, {} as never);
+      owner.schemaVersion = 13;
+      let complete!: (ready: boolean) => void;
+      const ready = new Promise<boolean>((resolve) => { complete = resolve; });
+      const release = jest.fn(() => complete(false));
+      mockStation.deferC31LiveForCurrentRead.mockReturnValue({ ready, release });
+
+      const start = DeviceMessageHandler.handle(message, mockDriver, owner);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(owner.pendingLivestream.size).toBe(1);
+      socket.readyState = 3;
+      socket.emit("close");
+
+      await expect(start).resolves.toEqual({ async: false });
+      expect(release).toHaveBeenCalled();
+      expect(owner.pendingLivestream.size).toBe(0);
+      expect(mockStation.startLivestream).not.toHaveBeenCalled();
+      expect(mockStation.stopLivestream).not.toHaveBeenCalled();
+    });
 
     it("refuses an exclusive preview when another viewer is active", async () => {
       mockStation.isLiveStreaming.mockReturnValue(true);
@@ -549,17 +578,18 @@ describe("DeviceMessageHandler", () => {
     });
 
     it("rechecks ownership after an exclusive preview waits for a HomeBase read", async () => {
-      let releaseRead!: () => void;
-      mockStation.deferC31LiveForCurrentRead.mockReturnValue(new Promise<void>((resolve) => {
-        releaseRead = resolve;
-      }));
+      let complete!: (ready: boolean) => void;
+      const ready = new Promise<boolean>((resolve) => { complete = resolve; });
+      const release = jest.fn(() => complete(false));
+      mockStation.deferC31LiveForCurrentRead.mockReturnValue({ ready, release });
       mockStation.isLiveStreaming.mockReturnValue(false);
       const preview = DeviceMessageHandler.handle({ ...message, exclusive: true }, mockDriver, mockClient);
       const rejected = expect(preview).rejects.toThrow("already has an active viewer");
       await new Promise<void>((resolve) => setImmediate(resolve));
       mockStation.isLiveStreaming.mockReturnValue(true);
-      releaseRead();
+      complete(true);
       await rejected;
+      expect(release).toHaveBeenCalledTimes(1);
       expect(mockStation.startLivestream).not.toHaveBeenCalled();
       expect(mockStation.stopLivestream).not.toHaveBeenCalled();
       expect(mockClient.receiveLivestream["DEVICE001"]).not.toBe(true);

@@ -131,7 +131,7 @@ it.each([
         else process.env.BAIAMONTE_PRO_EVENT_HELPER = original;
       }
     }
-    const expired = expect(waiting).rejects.toThrow("busy");
+    const expired = expect(waiting!.ready).rejects.toThrow("busy");
     await jest.advanceTimersByTimeAsync(waitMs);
     await expired;
     expect(station.proLiveWaitingForRead).toBe(false);
@@ -143,7 +143,7 @@ it.each([
 });
 
 
-it("releases a waiting C31 preview as soon as the event index finishes", async () => {
+it("reserves the slot after the index finishes until its owner dispatches", async () => {
   let finishRead!: () => void;
   const station = {
     getSerial: () => "station", isStationHomeBasePro: () => true,
@@ -156,6 +156,32 @@ it("releases a waiting C31 preview as soon as the event index finishes", async (
   expect(deferred).toBeDefined();
   expect(station.proLiveWaitingForRead).toBe(true);
   finishRead();
-  await deferred;
+  await expect(deferred!.ready).resolves.toBe(true);
+  station.proOperation = undefined as never;
+  expect(station.proLiveWaitingForRead).toBe(true);
+  expect(() => Station.prototype.deferC31LiveForCurrentRead.call(station as never, device as never)).toThrow("busy");
+  deferred!.release();
+  expect(station.proLiveWaitingForRead).toBe(false);
+});
+
+it("cancelled wait never claims the slot or releases a newer reservation", async () => {
+  let finishRead!: () => void;
+  const station = {
+    getSerial: () => "station", isStationHomeBasePro: () => true,
+    proOperation: "event-index",
+    proReadCompletion: new Promise<void>(resolve => { finishRead = resolve; }),
+    proLiveWaitingForRead: false,
+  };
+  const device = { getStationSerial: () => "station", getModel: () => "T817L" };
+  const defer = Station.prototype.deferC31LiveForCurrentRead.bind(station as never);
+  const first = defer(device as never)!;
+  first.release();
+  await expect(first.ready).resolves.toBe(false);
+  const second = defer(device as never)!;
+  first.release();
+  expect(station.proLiveWaitingForRead).toBe(true);
+  finishRead();
+  await expect(second.ready).resolves.toBe(true);
+  second.release();
   expect(station.proLiveWaitingForRead).toBe(false);
 });
