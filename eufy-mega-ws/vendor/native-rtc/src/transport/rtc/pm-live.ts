@@ -190,6 +190,7 @@ export interface RtcPmLiveOptions {
   stop: () => RtcLiveCommand;
   counter?: RtcCommandCounter;
   logger?: Logger;
+  startResult?: (result: number) => void;
   diagnostic?: (kind: "pm_start_reply" | "pm_start_other_reply" | "pm_start_accepted" | "pm_start_rejected" | "pm_video_rtp" |
     "pm_video_channel_rejected" | "pm_video_auth_rejected") => void;
 }
@@ -303,10 +304,13 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     if (c.send) return c.send();
     this.anke.send(commandFrame(c.cmd, c.body, c.channel, this.seal, c.flag));
     for (let i = 0; i < 10 && !this.closed; i++) {
-      const r = this.anke.result(c.cmd, c === this.startCommand && this.opts.diagnostic
+      const r = this.anke.result(c.cmd, c === this.startCommand && (this.opts.diagnostic || this.opts.startResult)
         ? (matching, result) => {
           this.opts.diagnostic?.(matching ? "pm_start_reply" : "pm_start_other_reply");
-          if (matching) this.opts.diagnostic?.(result > 0 ? "pm_start_accepted" : "pm_start_rejected");
+          if (matching) {
+            this.opts.diagnostic?.(result > 0 ? "pm_start_accepted" : "pm_start_rejected");
+            this.opts.startResult?.(result);
+          }
         }
         : undefined);
       if (r > 0 || this.firstUnit) return true;

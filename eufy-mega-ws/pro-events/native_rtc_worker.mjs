@@ -63,6 +63,9 @@ const diagnosticKinds = new Set([
   "pm_start_reply",
   "pm_start_accepted",
   "pm_start_rejected",
+  "pm_player_admin_matches_station",
+  "pm_player_admin_differs_from_station",
+  "pm_player_admin_empty",
   "pm_start_other_reply",
   "pm_video_rtp",
   "pm_video_channel_rejected",
@@ -231,6 +234,11 @@ async function initialize(c) {
         count: (kind) => {
           if (!diagnosticKinds.has(kind) && !["call_answered", "native_live_start", "native_live_video"].includes(kind)) return;
           counts[kind] = Math.min(1000000, (counts[kind] || 0) + 1);
+        },
+        startResult: (value) => {
+          if (!Number.isInteger(value) || Math.abs(value) > 65535) return;
+          counts.pm_result_magnitude = Math.abs(value);
+          counts.pm_result_negative = Number(value < 0);
         },
         video: (frame) => output({ event: "video", codec: frame.codec, data: frame.data.toString("base64") }),
         fail: () => finish(1),

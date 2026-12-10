@@ -26,7 +26,7 @@ it("holds the Pro slot through close and publishes video only after a valid work
     proOperation: undefined as string | undefined,
     proLive: undefined as { channel: number; stop: () => void } | undefined,
   };
-  const start = (Station.prototype as unknown as { startProLivestream(channel: number): void }).startProLivestream;
+  const start = (Station.prototype as unknown as { startProLivestream(channel: number, player?: { admin_user_id?: string }): void }).startProLivestream;
   try {
     start.call(station, 7);
     expect(station.proOperation).toBe("live");
@@ -74,15 +74,16 @@ it.each([false, true])("binds the authenticated C31 worker and scopes the longer
     mediaStations: new Map(),
     onStopLivestream: jest.fn(),
   };
-  const start = (Station.prototype as unknown as { startProLivestream(channel: number): void }).startProLivestream;
+  const start = (Station.prototype as unknown as { startProLivestream(channel: number, player?: { admin_user_id?: string }): void }).startProLivestream;
   try {
-    start.call(station, 12);
+    start.call(station, 12, { admin_user_id: "camera-account" });
     await Promise.resolve();
     expect(getNativeRtcRecord).toHaveBeenCalledWith("T9000TEST");
     expect(timer).toHaveBeenCalledWith(expect.any(Function), steering ? 154_000 : 122_000);
     const config = steering ? child.stdin.write : child.stdin.end;
     expect(JSON.parse(config.mock.calls[0][0])).toMatchObject({
       nativeLive: true, nativePtz: steering, nativeRtc, cameraModel: "T817L", cameraChannel: 12, stationSn: "T9000TEST",
+      accountId: "account", cameraAdminUserId: "camera-account", cameraCommandAccount: "camera-account",
     });
   } finally {
     child.emit("close", 0);

@@ -127,18 +127,20 @@ export function writeWorkerMessage(stream, message, maxBytes = 24 * 1024 * 1024)
 /** Native PM start and stop from SDK #685's T817L / t9000 bundle wires. */
 export function c31MediaCommands(config, now = Date.now) {
   const channel = config.cameraChannel;
-  const account = config.accountId;
+  const playerAdmin = config.cameraAdminUserId;
+  const commandAccount = config.cameraCommandAccount;
   if (config.cameraModel !== "T817L" || !/^T9000[A-Za-z0-9]+$/.test(config.stationSn) ||
       !Number.isInteger(channel) || channel < 0 || channel > 254 ||
-      typeof account !== "string" || !account || account.length > 128) {
+      typeof playerAdmin !== "string" || playerAdmin.length > 128 ||
+      typeof commandAccount !== "string" || commandAccount.length > 128) {
     throw new Error("Invalid C31 native live route");
   }
   const packet = (body) => ({ cmd: 1350, channel, flag: 0, body: Buffer.from(JSON.stringify(body)) });
   return {
     start: () => packet({
-      cmd: 1003, mChannel: channel, account_id: account, mValue3: 1003, mValue5: 0,
+      cmd: 1003, mChannel: channel, account_id: playerAdmin, mValue3: 1003, mValue5: 0,
       payload: {
-        accountId: account, streamtype: 2, camera_type: 0, entrytype: 0, stitch_mode: 1,
+        accountId: playerAdmin, streamtype: 2, camera_type: 0, entrytype: 0, stitch_mode: 1,
         chn_list: [{ cameraType: 0, chn: channel, index: 0, sensor: 0 }],
         view_mode: -1, extValue: 1000, cameraType: 0, ClientOS: "ANDROID",
         audio_chn: channel, pip_cord: '""', msg_id: 1,
@@ -146,7 +148,7 @@ export function c31MediaCommands(config, now = Date.now) {
       msg_id: 1, transaction: String(now()),
     }),
     stop: () => packet({
-      account_id: account, cmd: 1004, mChannel: channel, mValue3: 0,
+      account_id: commandAccount, cmd: 1004, mChannel: channel, mValue3: 0,
       payload: { channel, transaction: String(now()) },
     }),
   };
