@@ -1,3 +1,8 @@
+## Companion 9.6.90 — Capture clearer stills for small motion covers
+
+- Give a small landscape motion thumbnail a chance to be replaced by a decoded camera frame in a spare scheduled capture slot.
+- Keep the existing capture ceiling and viewer ownership checks, with one quality upgrade per batch and a separate per-camera interval.
+
 ## 1.6.162 — Scope Guest saved events to the shared Home
 
 - Pass the discovered Home selector and exact Guest camera to the saved-event index.
