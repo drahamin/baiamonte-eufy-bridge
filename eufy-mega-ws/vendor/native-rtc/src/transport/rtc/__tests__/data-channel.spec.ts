@@ -92,6 +92,31 @@ describe("Wrtc link framing", () => {
 });
 
 describe("RtcDataChannel saved playback", () => {
+  it("confirms peer readiness only after a CRC-valid station response, not ICE or a KCP ACK", async () => {
+    let responses = 0;
+    const { channel } = station(false, false, () => {
+      if (++responses === 1) {
+        const invalid = stationMessage(1, frame(1139, Buffer.alloc(0)), false);
+        invalid[12]! ^= 1;
+        return [invalid];
+      }
+      return [stationMessage(1, frame(1139, Buffer.alloc(0)), false)];
+    });
+    expect(channel.connected).toBe(true);
+    expect(channel.peerResponded).toBe(false);
+    await new Promise<void>((resolve) => {
+      channel.on("diagnostic", (kind) => {
+        if (kind === "link_rejected") {
+          expect(channel.peerResponded).toBe(false);
+        }
+        if (kind === "link_message") resolve();
+      });
+      channel.detect();
+    });
+    expect(responses).toBeGreaterThanOrEqual(2);
+    expect(channel.peerResponded).toBe(true);
+  });
+
   it.each([1, 3])("delivers playback link 4 to the consumer over Multi conversation %i", async (conv) => {
     const prefix = Buffer.alloc(32);
     prefix.writeUInt32LE(conv, 0);
