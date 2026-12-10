@@ -1,3 +1,8 @@
+## 1.6.155 / Companion 9.6.85 — Give completed saved clips a separate validation budget
+
+- Keep the existing transport deadline. Start one bounded full-decode deadline only after all recording evidence has been collected and the owned RTC session has closed.
+- Align the Home Assistant response deadline with the two stages. Clip completeness and decoder requirements are unchanged.
+
 ## 1.6.154 — Recover a stalled HomeBase Pro saved playback handshake
 
 - Reuse the gathered DTLS 1.2 retry when ICE connected and client-side DTLS remained in progress through the startup deadline.

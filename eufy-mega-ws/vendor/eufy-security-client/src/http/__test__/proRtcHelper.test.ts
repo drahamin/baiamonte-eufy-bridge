@@ -61,6 +61,30 @@ describe("bounded Pro worker lifetime", () => {
     await expect(result).rejects.toThrow("16 MB");
     expect(jest.getTimerCount()).toBe(0);
   });
+  it("keeps the transport deadline if a recording never reaches validation", async () => {
+    const p = child();
+    const result = runProRtcHelper("python", "helper", { mode: "recording" });
+    const failure = expect(result).rejects.toThrow("HomeBase Pro helper timed out");
+    jest.advanceTimersByTime(125_000);
+    expect(p.kill).toHaveBeenCalledWith("SIGTERM");
+    p.emit("close", 1);
+    await failure;
+  });
+  it("gives recording validation one bounded budget after transport closes", async () => {
+    const p = child();
+    const result = runProRtcHelper("python", "helper", { mode: "recording" });
+    const failure = expect(result).rejects.toThrow("recording validation timed out");
+    jest.advanceTimersByTime(124_999);
+    p.stderr.emit("data", Buffer.from("[pro-events] Pro recording validation "));
+    p.stderr.emit("data", Buffer.from("started\n"));
+    jest.advanceTimersByTime(64_999);
+    p.stderr.emit("data", Buffer.from("[pro-events] Pro recording validation started\n"));
+    expect(p.kill).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
+    expect(p.kill).toHaveBeenCalledWith("SIGTERM");
+    p.emit("close", 1);
+    await failure;
+  });
   it("cleans up a broken stdin rather than leaking a waiting worker", async () => {
     const p = child();
     p.stdin.end.mockImplementation(() => {
