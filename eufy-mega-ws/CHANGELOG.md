@@ -1,3 +1,7 @@
+## 1.6.170 — Check S380 archive descriptors with the Guest login
+
+- Check whether the existing Guest account returns the reported S380 parent and the camera's channel in the device details response. Report the result without logging device identifiers or opening a station connection.
+
 ## 1.6.169 — Check the companion Guest inventory array
 
 - Match parent metadata from the app’s secondary house inventory array to the already verified Guest camera. Record only aggregate match counts and parent status.
