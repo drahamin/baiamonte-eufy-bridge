@@ -1,3 +1,7 @@
+## 1.6.133 — Preserve HomeBase Pro saved-playback DTLS roles
+
+Honor the explicit DTLS role in full saved-recording offers and send the actual local role in compact answers. Report DTLS, certificate verification failure, and SCTP separately using sanitized counters. Fingerprint verification, recording validation, and live preview behavior are unchanged.
+
 ## 1.6.132 — HomeBase Pro saved-playback ICE handling
 
 Keep receiving authenticated remote ICE candidates while the saved-playback answer gathers local TURN candidates. Report ICE connectivity separately from overall WebRTC peer connectivity. Camera live previews and recording validation retain their existing behavior.

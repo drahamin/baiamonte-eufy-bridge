@@ -12,7 +12,7 @@ TREE = ast.parse(PATH.read_text())
 
 def namespace():
     ns = {"Any": object, "json": json, "re": re, "RTCIceServer": lambda **kw: SimpleNamespace(**kw)}
-    names = {"offer_sdp", "pro_offer_sdp", "pro_turn_servers", "pro_application_section", "pro_call_info"}
+    names = {"offer_sdp", "pro_offer_sdp", "pro_turn_servers", "pro_application_section", "pro_call_info", "compact_answer_setup"}
     nodes = [n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name in names]
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PATH), "exec"), ns)
     return ns
@@ -25,6 +25,18 @@ def test_full_offer_keeps_fingerprint_and_application_mid():
     assert full and "a=fingerprint:sha-256 AA:BB" in offer
     assert "a=setup:passive" in offer
     assert ns["pro_application_section"](offer) == ("commands", 1)
+
+
+def test_saved_offer_and_compact_answer_preserve_dtls_roles():
+    ns = namespace()
+    for role in ("actpass", "active", "passive"):
+        offer = FULL.replace("a=setup:actpass", "a=setup:" + role)
+        assert ns["pro_offer_sdp"](offer, preserve_setup=True) == (offer, True)
+    for role in ("active", "passive"):
+        answer = FULL.replace("a=setup:actpass", "a=setup:" + role)
+        assert ns["compact_answer_setup"](answer) == role
+    with pytest.raises(ValueError, match="concrete DTLS role"):
+        ns["compact_answer_setup"](FULL)
 
 
 def test_compact_offer_remains_supported_and_oversized_offer_rejected():
