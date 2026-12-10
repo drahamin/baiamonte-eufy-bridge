@@ -1,3 +1,8 @@
+## 1.6.151 — Validate stored clips with small catalog frame overcounts
+
+- Use bounded timing and a complete decode when a finalized clip delivers up to two fewer frames than the catalog reports.
+- Retain the existing requirements for other clips and log the measured completion evidence.
+
 ## 1.6.150 — Hand a completed HomeBase Pro index slot to a waiting C31 viewer
 
 - Keep a bounded owner-scoped live reservation while the active index finishes. Release it on close, stop, or timeout.
