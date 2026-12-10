@@ -1,3 +1,7 @@
+## 1.6.153 — Accept variable frame spacing in a fully decoded saved clip
+
+- Permit a bounded timestamp gap in the small catalog frame-count exception, while still requiring near-full duration and successful decode of every received frame.
+
 ## 1.6.152 / Companion 9.6.84 — Acknowledge queued C31 live requests promptly
 
 - Acknowledge an owned HomeBase Pro preview before the active index finishes, then wait for a correlated first-frame or failure event.
