@@ -358,7 +358,7 @@ def pro_call_info(data: dict[str, Any]) -> tuple[Any, Any]:
     return data.get("sdp"), candidate
 
 
-def offer_sdp(ice: dict[str, str], setup: str) -> str:
+def offer_sdp(ice: dict[str, str], setup: str, fingerprint_type: str = "sha-256") -> str:
     fingerprint = ":".join(
         ice["fingerprint"][index : index + 2]
         for index in range(0, len(ice["fingerprint"]), 2)
@@ -369,7 +369,7 @@ def offer_sdp(ice: dict[str, str], setup: str) -> str:
         "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n"
         "c=IN IP4 127.0.0.1\r\na=mid:2\r\na=ice-options:trickle\r\n"
         f"a=ice-ufrag:{ice['ufrag']}\r\na=ice-pwd:{ice['pwd']}\r\n"
-        f"a=fingerprint:sha-256 {fingerprint}\r\na=setup:{setup}\r\n"
+        f"a=fingerprint:{fingerprint_type} {fingerprint}\r\na=setup:{setup}\r\n"
         "a=sctp-port:5000\r\na=max-message-size:262144\r\n"
     )
 
@@ -387,7 +387,21 @@ def pro_offer_sdp(value: Any, *, preserve_setup: bool = False) -> tuple[str, boo
         value = json.loads(value)
     if not isinstance(value, dict) or not isinstance(value.get("ice"), dict):
         raise ValueError("Invalid Pro SDP offer")
-    return offer_sdp(value["ice"], value.get("setup", "actpass")), False
+    ice = value["ice"]
+    fingerprint_type = "sha-256"
+    if preserve_setup:
+        fingerprint_type = str(ice.get("fingerprint_type") or "sha-256").lower()
+        if fingerprint_type not in {"sha-256", "sha-384", "sha-512"}:
+            raise ValueError("Unsupported HomeBase Pro offer fingerprint type")
+    sdp = offer_sdp(ice, value.get("setup", "actpass"), fingerprint_type)
+    candidates = value.get("candidate")
+    if preserve_setup and isinstance(candidates, list):
+        for candidate in candidates[:64]:
+            if isinstance(candidate, str) and 0 < len(candidate) <= 512 and re.fullmatch(r"[ -~]+", candidate):
+                candidate = candidate.removeprefix("a=").removeprefix("candidate:")
+                if candidate:
+                    sdp += f"a=candidate:{candidate}\r\n"
+    return sdp, False
 
 
 def pro_turn_servers(turn: Any, *, prefer_tcp: bool = False) -> list[RTCIceServer]:

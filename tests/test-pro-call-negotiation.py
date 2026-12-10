@@ -277,6 +277,24 @@ def test_recording_validation_logs_without_a_transport_object(decoder_fails):
     assert (counts["decoded_frames"], counts["decode_error"]) == ((3, 2) if decoder_fails else (4, 0))
 
 
+def test_saved_compact_offer_retains_embedded_candidates_and_fingerprint():
+    ns = namespace()
+    relay = "3 1 UDP 1 192.0.2.12 48003 typ relay"
+    unsafe = "a=candidate:9 1 UDP 1 192.0.2.10 48000 typ host\r\na=setup:active"
+    value = {
+        "ice": {"ufrag": "a", "pwd": "b", "fingerprint": "AB" * 48, "fingerprint_type": "sha-384"},
+        "setup": "passive", "candidate": [relay, unsafe],
+    }
+    offer, full = ns["pro_offer_sdp"](value, preserve_setup=True)
+    assert not full
+    assert f"a=candidate:{relay}\r\n" in offer
+    assert "a=fingerprint:sha-384 " in offer
+    assert "48000" not in offer and "a=setup:active" not in offer
+    value["ice"]["fingerprint_type"] = "sha-1"
+    with pytest.raises(ValueError, match="fingerprint"):
+        ns["pro_offer_sdp"](value, preserve_setup=True)
+
+
 def test_saved_relay_offer_keeps_only_routed_candidates_and_original_sdp_metadata():
     host = "a=candidate:1 1 UDP 1 192.0.2.10 48001 typ host"
     reflexive = "a=candidate:2 1 UDP 1 192.0.2.11 48002 typ srflx"
