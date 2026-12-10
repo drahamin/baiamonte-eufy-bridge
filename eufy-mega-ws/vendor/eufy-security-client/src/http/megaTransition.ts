@@ -637,9 +637,11 @@ export class MegaTransition {
             scope ?? (statedHome && scopes.has(statedHome) ? statedHome : ""));
           if (!device) { stats.invalidCamera++; continue; }
           if (camera !== undefined) {
-            const parent = row.station_sn;
-            if (typeof parent === "string" && /^[A-Z0-9]{8,32}$/.test(parent)) {
-              reportedParents.add(parent);
+            // The app's house inventory converts parent_sn to the device model's parentSn.
+            for (const parent of [row.parent_sn, row.station_sn]) {
+              if (typeof parent === "string" && /^[A-Z0-9]{8,32}$/.test(parent)) {
+                reportedParents.add(parent);
+              }
             }
           }
           stats.accepted++;

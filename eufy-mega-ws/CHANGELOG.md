@@ -1,3 +1,7 @@
+## 1.6.168 — Check the app’s Guest inventory parent field
+
+- Include the app inventory's parent field in the existing Guest diagnostic. Report conflicting parent fields without changing permissions or opening connections.
+
 ## 1.6.167 — Report Guest archive parent metadata
 
 - Classify parent station metadata already returned for the isolated Guest camera. Leave the camera projection and its saved-media permissions unchanged.
