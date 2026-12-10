@@ -1,3 +1,8 @@
+## Companion 9.6.86 — Encode owned C31 previews directly
+
+- Feed the authorized C31 preview into one local JPEG encoder, with bounded input and cleanup on owner stop or disconnect.
+- Retain the existing preview stream format and ordinary go2rtc routes.
+
 ## 1.6.155 / Companion 9.6.85 — Give completed saved clips a separate validation budget
 
 - Keep the existing transport deadline. Start one bounded full-decode deadline only after all recording evidence has been collected and the owned RTC session has closed.
