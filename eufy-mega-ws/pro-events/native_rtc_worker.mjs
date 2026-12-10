@@ -228,6 +228,12 @@ async function initialize(c) {
     }
     if (c.mode === "recording") {
       recordingConfig = c;
+      Object.assign(counts, {
+        recording_link4: 0,
+        recording_other_link: 0,
+        recording_media_notify: 0,
+        recording_frames_forwardable: 0,
+      });
       clearTimeout(watchdog);
       watchdog = setTimeout(() => finish(1), 114000);
       watchdog.unref();

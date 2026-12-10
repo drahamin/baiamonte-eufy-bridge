@@ -1,3 +1,7 @@
+## 1.6.126 — Native saved-playback counter reporting
+
+Preserve the native HomeBase Pro recording link, notification and forwardable-frame counters in sanitized bridge errors. A session that reaches the recording worker now reports measured zeroes explicitly. Saved-playback command handling and validation remain unchanged. Companion 9.6.78 remains compatible.
+
 ## 1.6.125 — S380 saved recordings on hard drives
 
 Allow a saved S380 recording to use an exact catalog path on either confirmed hard-drive volume. Continue to validate the camera channel, month, and matching recording timestamp before issuing the stored download. Companion 9.6.78 remains compatible.
