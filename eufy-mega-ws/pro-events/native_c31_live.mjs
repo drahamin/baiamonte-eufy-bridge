@@ -53,32 +53,63 @@ export function openC31Media(signal, config, counter, { connected, count, startR
 }
 
 /** Send the app's single-step rotate over PRIV1 on the media call's authenticated signal client. */
-export function createC31Motion(signal, config, counter) {
+export function createC31Motion(signal, config, counter, count, openControl = priv1) {
   c31MediaCommands(config); // Validate station and camera binding before opening a control channel.
   const sn = config.stationSn;
   const channel = config.cameraChannel;
   const version = Number(String(config.nativeRtc.main_sw_version || "").replace(/\./g, "")) || 0;
+  const closeControl = () => {
+    const current = control;
+    control = undefined;
+    current?.close();
+  };
   let control;
   let closed = false;
   return {
     async move(direction) {
       if (closed) throw new Error("C31 native PTZ route is closed");
       const request = c31MotionCommand(channel, direction);
-      control ??= priv1(signal, {
-        sn, version, flag: kcpMulti(sn, config.nativeRtc.webrtc_sdk_version) ? 3 : 0,
-        counter,
-      });
-      const start = Date.now();
-      while (!control.connected && !closed && Date.now() - start < 8000)
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      if (closed || !control.connected) throw new Error("C31 native PTZ route did not connect");
-      const reply = await control.command(request.cmd, request.body, request.channel);
-      if (reply.length < 4 || reply.readInt32LE(0) !== 0)
+      if (!control) {
+        const opened = openControl(signal, {
+          sn, version, flag: kcpMulti(sn, config.nativeRtc.webrtc_sdk_version) ? 3 : 0,
+          counter, answered: () => count("ptz_control_answered"),
+        });
+        control = opened;
+        opened.once("close", () => {
+          if (control === opened) control = undefined;
+        });
+        count("ptz_control_opened");
+      }
+      const current = control;
+      const deadline = performance.now() + 8000;
+      while (control === current && !current.peerResponded && performance.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      if (control !== current || !current.peerResponded) {
+        count(control !== current ? "ptz_control_closed" :
+          current.connected ? "ptz_control_no_peer" : "ptz_control_no_ice");
+        if (control === current) closeControl();
+        throw new Error("C31 native PTZ route did not reach the station");
+      }
+      count("ptz_control_ready");
+      count("ptz_command_sent");
+      let reply;
+      try {
+        reply = await current.command(request.cmd, request.body, request.channel);
+      } catch (error) {
+        count(control === current ? "ptz_command_unanswered" : "ptz_command_channel_closed");
+        if (control === current) closeControl();
+        throw error;
+      }
+      if (reply.length < 4 || reply.readInt32LE(0) !== 0) {
+        count(reply.length < 4 ? "ptz_reply_short" : "ptz_reply_rejected");
+        closeControl();
         throw new Error("C31 native PTZ reply did not confirm acceptance");
+      }
+      count("ptz_reply_accepted");
     },
     close() {
       closed = true;
-      control?.close();
+      closeControl();
     },
   };
 }

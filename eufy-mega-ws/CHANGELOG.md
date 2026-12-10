@@ -1,3 +1,8 @@
+## 1.6.160 — Verify the C31 control channel before steering
+
+- Wait for HomeBase to respond on the control channel before sending an opted-in C31 movement. Retire a closed or unconfirmed control channel without replaying the move.
+- Record fixed control milestones while leaving the separate live video stream active.
+
 ## 1.6.159 — Keep steering-enabled C31 video startup open for its first keyframe
 
 - After a matching zero start reply, give a steering-enabled C31 up to five seconds to deliver its first validated video keyframe. A zero reply still does not confirm a start.

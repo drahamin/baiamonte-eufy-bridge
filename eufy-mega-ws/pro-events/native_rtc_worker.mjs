@@ -215,7 +215,7 @@ async function initialize(c) {
         clearTimeout(watchdog);
         watchdog = setTimeout(() => finish(1), 142000);
         watchdog.unref();
-        const { move, close } = createC31Motion(signal, c, counter);
+        const { move, close } = createC31Motion(signal, c, counter, countDiagnostic);
         nativeMotion = move;
         const closeMedia = openC31Media(signal, c, counter, mediaCallbacks());
         closeNativeLive = () => { close(); closeMedia(); };
@@ -460,7 +460,10 @@ input.on("line", (line) => {
     void nativeMotion(m.direction)
       .then(() => output({ event: "ptz", status: "accepted" }))
       .catch(() => output({ event: "ptz", status: "unconfirmed" }))
-      .finally(() => { nativeMotionPending = false; });
+      .finally(() => {
+        nativeMotionPending = false;
+        report();
+      });
   }
   else if (m.operation === "send") command(m);
   else if (m.operation === "close") finish();
