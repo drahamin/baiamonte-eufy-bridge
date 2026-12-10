@@ -129,9 +129,11 @@ class P2PStreamer:
                                 timeout=aiohttp.ClientTimeout(total=1),
                             ) as response:
                                 if response.status == 200:
-                                    producers = (await response.json()).get("producers", [])
-                                    if any(
-                                        producer.get("format_name") in {"h264", "hevc"}
+                                    status = await response.json()
+                                    producers = status.get("producers") if isinstance(status, dict) else None
+                                    if isinstance(producers, list) and any(
+                                        isinstance(producer, dict)
+                                        and producer.get("format_name") in ("h264", "hevc")
                                         and producer.get("medias")
                                         for producer in producers
                                     ):
