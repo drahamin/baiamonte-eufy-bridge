@@ -235,8 +235,10 @@ def test_native_still_uses_decoded_dimensions_and_closes_its_worker(monkeypatch)
         encoder = av.CodecContext.create("libx264", "w")
         encoder.width, encoder.height, encoder.pix_fmt = width, height, "yuv420p"
         from fractions import Fraction
-        encoder.time_base = Fraction(1, 1)
+        encoder.time_base = Fraction(1, 25)
+        encoder.options = {"tune": "zerolatency", "preset": "ultrafast"}
         frame = av.VideoFrame(width, height, "yuv420p")
+        frame.pts = 0
         return b"".join(bytes(packet) for packet in [*encoder.encode(frame), *encoder.encode(None)])
 
     async def exercise():
