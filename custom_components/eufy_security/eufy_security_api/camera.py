@@ -84,6 +84,7 @@ class Camera(Device):
 
         self.stream_future = None
         self.stream_checker = None
+        self._live_relay_start = None
         self._stream_generation = 0
         self.stream_stopped_listener = None
 
@@ -261,12 +262,14 @@ class Camera(Device):
             _LOGGER.debug(f"_initiate_start_stream - {self.stream_debug}")
             return False
 
-    async def _check_live_stream(self):
+    async def _check_live_stream(self, *, restart_on_relay_error=True):
         while self.p2p_streamer.retry is None:
             await asyncio.sleep(0.5)
 
         _LOGGER.debug(f"async_restart_livestream - start - {self.p2p_streamer.retry}")
         async with self._stream_retry_admission_lock:
+            if not restart_on_relay_error and asyncio.current_task() is not self.stream_checker:
+                return
             if self.stream_status != StreamStatus.IDLE:
                 try:
                     await self.stop_livestream(is_internal=True)
@@ -275,7 +278,7 @@ class Camera(Device):
                     self.stream_debug = "warning - bridge did not acknowledge stream cleanup"
                     _LOGGER.warning("Bridge did not acknowledge expired stream cleanup")
 
-            if self.p2p_streamer.retry is True:
+            if restart_on_relay_error and self.p2p_streamer.retry is True:
                 _LOGGER.debug(
                     f"async_restart_livestream - start live stream start - {self.p2p_streamer.retry}"
                 )
@@ -308,10 +311,26 @@ class Camera(Device):
                 return False
             if generation != self._stream_generation:
                 return False
-            self.stream_future = asyncio.create_task(self.p2p_streamer.start())
-            self.stream_checker = asyncio.create_task(self._check_live_stream())
+            if on_admitted is not None:
+                configured = asyncio.Event()
+                self._live_relay_start = (generation, configured)
+                self.stream_future = asyncio.create_task(self.p2p_streamer.start(configured))
+                self.stream_checker = asyncio.create_task(
+                    self._check_live_stream(restart_on_relay_error=False)
+                )
+            else:
+                self._live_relay_start = None
+                self.stream_future = asyncio.create_task(self.p2p_streamer.start())
+                self.stream_checker = asyncio.create_task(self._check_live_stream())
             self.stream_status = StreamStatus.STREAMING
             return True
+
+    async def wait_for_live_relay(self) -> bool:
+        """Require relay readiness for an explicitly started C31 P2P stream."""
+        if self.stream_provider != StreamProvider.P2P or self._live_relay_start is None:
+            return True
+        generation, configured = self._live_relay_start
+        return await self.p2p_streamer.wait_for_video(generation, configured, self.stream_future)
 
     async def _retire_failed_p2p_start(self, generation: int) -> None:
         """Retire failed starts for every caller, including automatic relay retries."""

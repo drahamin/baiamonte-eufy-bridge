@@ -702,3 +702,117 @@ def test_c31_admission_deadline_does_not_change_other_p2p_or_rtsp(model, station
             camera.product._initiate_start_stream.assert_awaited_once()
         camera._retire_failed_stream_start.assert_not_awaited()
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("producer_state", ["video", "dummy", "retired"])
+def test_c31_relay_waits_for_current_registered_video_producer(producer_state):
+    async def exercise():
+        configured = asyncio.Event()
+        relay_task = Mock()
+        relay_task.done.return_value = False
+        camera = SimpleNamespace(
+            config=SimpleNamespace(rtsp_server_address="go2rtc"),
+            serial_no="synthetic",
+            _stream_generation=5,
+            stream_future=relay_task,
+            is_streaming=True,
+        )
+
+        async def inventory():
+            if producer_state == "retired":
+                camera.stream_future = Mock()  # New relay, even at the same generation.
+            if producer_state == "dummy":
+                return {"producers": [{"url": "tcp://127.0.0.1:65535"}]}
+            return {"producers": [{"format_name": "hevc", "medias": ["video, recvonly, H265"]}]}
+
+        response = SimpleNamespace(status=200, json=inventory)
+        request = Mock(return_value=contextlib.nullcontext(response))
+        client = Mock(return_value=contextlib.nullcontext(SimpleNamespace(get=request)))
+        wait = method(
+            "custom_components/eufy_security/eufy_security_api/p2p_streamer.py",
+            "wait_for_video",
+            dict(
+                asyncio=asyncio, GO2RTC_API_URL="http://{0}:{1}/api/stream", GO2RTC_API_PORT=1984,
+                aiohttp=SimpleNamespace(ClientSession=client, ClientTimeout=Mock(), ClientError=RuntimeError),
+            ),
+        )
+        waiting = asyncio.create_task(
+            wait(SimpleNamespace(camera=camera), 5, configured, relay_task, timeout=0.35)
+        )
+        await asyncio.sleep(0)
+        request.assert_not_called()
+        configured.set()
+        assert await waiting is (producer_state == "video")
+        assert request.call_args.kwargs["params"] == {"src": "synthetic"}
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("replaced", [False, True])
+def test_c31_relay_failure_releases_only_its_source_without_automatic_reopen(replaced):
+    import logging
+
+    async def exercise():
+        status = SimpleNamespace(IDLE="idle", STREAMING="streaming")
+        check = method(
+            "custom_components/eufy_security/eufy_security_api/camera.py", "_check_live_stream",
+            dict(
+                asyncio=asyncio, StreamStatus=status, WebSocketConnectionException=ConnectionError,
+                FailedCommandException=RuntimeError, _LOGGER=logging.getLogger("test"),
+            ),
+        )
+        camera = SimpleNamespace(
+            _stream_retry_admission_lock=asyncio.Lock(),
+            p2p_streamer=SimpleNamespace(retry=True), stream_status=status.STREAMING,
+            start_livestream=AsyncMock(), stop_livestream=AsyncMock(),
+            stream_checker=Mock() if replaced else asyncio.current_task(),
+        )
+        await check(camera, restart_on_relay_error=False)
+        if replaced:
+            camera.stop_livestream.assert_not_awaited()
+        else:
+            camera.stop_livestream.assert_awaited_once_with(is_internal=True)
+        camera.start_livestream.assert_not_awaited()
+
+    asyncio.run(exercise())
+
+
+def test_mjpeg_waits_for_relay_before_opening_ffmpeg():
+    async def exercise():
+        release = asyncio.Event()
+        entered = asyncio.Event()
+
+        async def wait_for_relay():
+            entered.set()
+            await release.wait()
+            return False
+
+        ffmpeg = Mock()
+        proxy = AsyncMock()
+        handle = method(
+            "custom_components/eufy_security/camera.py", "handle_async_mjpeg_stream",
+            dict(
+                asyncio=asyncio, CameraMjpeg=ffmpeg, STREAM_TIMEOUT_SECONDS=15,
+                async_aiohttp_proxy_stream=proxy, ServiceValidationError=ValueError,
+                StreamProvider=SimpleNamespace(P2P="p2p"),
+            ),
+        )
+        camera = SimpleNamespace(
+            stream_source=AsyncMock(return_value="existing-source"), _active_proxy_viewers=0,
+            product=SimpleNamespace(
+                stream_provider="p2p", wait_for_live_relay=wait_for_relay, stream_future=Mock(),
+            ),
+            is_streaming=True, _schedule_p2p_stream_stop=Mock(),
+        )
+        preview = asyncio.create_task(handle(camera, object()))
+        await entered.wait()
+        ffmpeg.assert_not_called()
+        release.set()
+        with pytest.raises(ValueError, match="relay did not become ready"):
+            await preview
+        ffmpeg.assert_not_called()
+        proxy.assert_not_awaited()
+        assert camera._active_proxy_viewers == 0
+        camera._schedule_p2p_stream_stop.assert_called_once()
+
+    asyncio.run(exercise())
