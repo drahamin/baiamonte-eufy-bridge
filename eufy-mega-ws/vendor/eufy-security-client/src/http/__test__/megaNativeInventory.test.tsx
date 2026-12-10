@@ -1,7 +1,7 @@
 const mockLogger = { error: jest.fn(), debug: jest.fn(), info: jest.fn(), warn: jest.fn(), trace: jest.fn() };
 jest.mock("../../logging", () => ({ rootMainLogger: mockLogger, rootHTTPLogger: mockLogger }));
 
-import { findMegaArray, MegaTransition, MegaTransitionHost, translateNativeMegaDevice, translateSharedGuestCamera } from "../megaTransition";
+import { findMegaArray, latestSharedLocalEvent, MegaTransition, MegaTransitionHost, translateNativeMegaDevice, translateSharedGuestCamera } from "../megaTransition";
 import { summarizeE10OtaRecords } from "../otaDiagnostics";
 import { DeviceType, PropertyName } from "../types";
 import { Camera } from "../device";
@@ -387,6 +387,20 @@ it("limits a separate authenticated Guest profile to one explicit matching camer
     params: [], permission: {}, baiamonte_separate_guest_profile: true });
   read.mockResolvedValueOnce({ devices: [target, { ...target, device_sn: "T8170GUESTALT04" }] });
   expect(await transition.getSharedGuestCameras()).toEqual([]);
+});
+
+it("selects a still only from the newest matching saved local event", () => {
+  const serial = "T8160FIXTURE001";
+  const now = 1800000000;
+  const local = { device_sn: serial, storage_type: 1, start_time: now - 120,
+    thumb_path: "https://images.eufy.com/signed.png" };
+  const other = { ...local, device_sn: "T8160FIXTURE002", start_time: now - 5 };
+  const cloud = { ...local, storage_type: 2, start_time: now - 10 };
+  expect(latestSharedLocalEvent([other, cloud, local], serial, now)).toEqual({
+    count: 1, cover: { time: now - 120, path: local.thumb_path },
+  });
+  const newerWithoutStill = { ...local, thumb_path: "", start_time: now - 60 };
+  expect(latestSharedLocalEvent({ data: { records: [local, newerWithoutStill] } }, serial, now)).toEqual({ count: 2 });
 });
 
 it("scopes the saved-event request to the discovered Home and filters unrelated cameras", async () => {

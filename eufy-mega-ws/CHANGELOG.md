@@ -1,3 +1,8 @@
+## 1.6.158 — Read saved stills through the Guest profile
+
+- Query stored local-event metadata using the isolated Guest session and exact shared camera.
+- Fetch an eligible HTTPS still without the primary account, redirects, a camera connection, or a live view.
+
 ## 1.6.157 — Discover one camera through a separate Guest account
 
 - Add an optional, isolated Eufy login for a camera already shared as Guest. The primary bridge account and its sessions stay in place.
