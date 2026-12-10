@@ -1,3 +1,8 @@
+## 1.6.146 — Recover HomeBase Pro saved playback after a DTLS failure
+
+- After ICE connects and DTLS fails before playback dispatch, retry once with a fully gathered answer on the existing signalling route.
+- Preserve fingerprint and complete-media validation. Retire correlated closed calls promptly and report sanitized DTLS roles and fatal alerts.
+
 ## 1.6.145 — Discover account-level Eufy camera shares
 
 - Include explicitly guest-shared camera records returned by the authenticated device relation list. Preserve existing devices and keep guest discovery read-only.

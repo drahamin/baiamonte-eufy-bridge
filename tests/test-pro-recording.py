@@ -188,7 +188,7 @@ def recording_recovery_functions(**extra):
     import asyncio
     helper=ROOT/'eufy-mega-ws/pro-events/pro_event_helper.py'
     tree=ast.parse(helper.read_text())
-    names={'RecordingConnectionUnavailable','wait_for_recording','run_recording_with_recovery'}
+    names={'RecordingConnectionUnavailable','RecordingDtlsUnavailable','wait_for_recording','run_recording_with_recovery'}
     nodes=[n for n in tree.body if isinstance(n,(ast.ClassDef,ast.AsyncFunctionDef)) and n.name in names]
     ns={'asyncio':asyncio,'os':__import__('os'),'log':lambda text:None,**extra}
     exec(compile(ast.Module(body=nodes,type_ignores=[]),str(helper),'exec'),ns)
@@ -258,6 +258,29 @@ def test_connection_retry_happens_after_cleanup_and_only_once(monkeypatch):
     ns['run']=always_closed
     with pytest.raises(ns['RecordingConnectionUnavailable']):asyncio.run(ns['run_recording_with_recovery']({}))
     assert calls==['attempt','attempt']
+
+
+def test_dtls_failure_retries_the_connected_ice_route_with_gathered_answer(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("BAIAMONTE_PRO_SIGNALING_MODE", "scall")
+    calls = []
+    ns = recording_recovery_functions()
+
+    async def run(config, *, signalling_mode):
+        calls.append((config, signalling_mode))
+        if len(calls) == 1:
+            raise ns["RecordingDtlsUnavailable"]("closed before dispatch")
+        return {"data": {"clip": "fixture"}}
+
+    async def sleep(seconds):
+        assert seconds == 1
+
+    ns.update(run=run, asyncio=SimpleNamespace(sleep=sleep))
+    result = asyncio.run(ns["run_recording_with_recovery"]({}))
+    assert calls == [({}, "scall"), ({"_recordingGatheredAnswer": True}, "scall")]
+    assert result["recordingConnectionRetries"] == 1
 
 
 @pytest.mark.parametrize('reason',['refused playback','authentication denied','partial transfer'])

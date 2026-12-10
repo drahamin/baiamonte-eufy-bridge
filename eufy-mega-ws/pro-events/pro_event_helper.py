@@ -34,11 +34,22 @@ from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSession
 from aiortc.sdp import candidate_from_sdp
 from aioice import TransportPolicy
 from aiortc.rtcdtlstransport import RTCCertificate
-from OpenSSL import crypto
+from OpenSSL import SSL, crypto
 
 # HomeBase Pro presents an RSA certificate. aiortc defaults to ECDSA-only
 # suites, so add the current browser-compatible RSA suites as well.
 _original_ssl_context = RTCCertificate._create_ssl_context
+
+
+def _record_dtls_alert(connection, where: int, result: int) -> None:
+    if where & SSL.SSL_CB_ALERT:
+        direction = "read" if where & SSL.SSL_CB_READ else "write"
+        # The OpenSSL callback packs TLS alert level and a protocol enum into
+        # two bytes. Keep only the first fatal alert in each direction.
+        if (result >> 8) == 2:
+            name = f"pro_dtls_fatal_alert_{direction}"
+            if not hasattr(connection, name):
+                setattr(connection, name, result & 0xFF)
 
 
 def _compatible_ssl_context(self, srtp_profiles):
@@ -50,6 +61,7 @@ def _compatible_ssl_context(self, srtp_profiles):
         b"ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES128-SHA:"
         b"ECDHE-ECDSA-AES256-SHA:ECDHE-RSA-AES256-SHA"
     )
+    context.set_info_callback(_record_dtls_alert)
     return context
 
 
@@ -526,7 +538,12 @@ def require_recording_local_relay(peer) -> None:
 def recording_transport_counts(peer) -> dict[str, int]:
     sctp = peer.sctp
     dtls = sctp.transport if sctp is not None else None
+    ssl = getattr(dtls, "_ssl", None)
     return {
+        "dtls_role_client": int(getattr(dtls, "_role", None) == "client"),
+        "dtls_role_server": int(getattr(dtls, "_role", None) == "server"),
+        "dtls_fatal_alert_read": getattr(ssl, "pro_dtls_fatal_alert_read", 0),
+        "dtls_fatal_alert_write": getattr(ssl, "pro_dtls_fatal_alert_write", 0),
         "dtls_connected": int(dtls is not None and dtls.state == "connected"),
         "dtls_failed": int(dtls is not None and dtls.state == "failed"),
         "dtls_connecting": int(dtls is not None and dtls.state == "connecting"),
@@ -1347,6 +1364,10 @@ class RecordingConnectionUnavailable(RuntimeError):
     """An owned recording call ended before any playback command was sent."""
 
 
+class RecordingDtlsUnavailable(RecordingConnectionUnavailable):
+    """ICE connected but the secure channel failed before playback dispatch."""
+
+
 class C31ConnectionUnavailable(RuntimeError):
     """The relay was granted, but the RTC command could not be dispatched."""
 
@@ -1399,15 +1420,20 @@ async def run_recording_with_recovery(config):
     signalling_mode = os.environ.get("BAIAMONTE_PRO_SIGNALING_MODE", "scall")
     try:
         return await run(config, signalling_mode=signalling_mode)
-    except RecordingConnectionUnavailable:
+    except RecordingConnectionUnavailable as exc:
         # run() has already closed its owned signalling/peer before raising.
         # Never repeat a sent, refused, or partly received playback request.
         log("Retrying stored-recording connection before command dispatch")
         await asyncio.sleep(1)
-        result = await run(
-            {**config, "_recordingTcpRelay": True},
-            signalling_mode="scall" if signalling_mode == "call" else "call",
-        )
+        if isinstance(exc, RecordingDtlsUnavailable):
+            # Keep the ICE route that connected. The older saved reader sent a
+            # complete gathered answer and an explicit scall acknowledgement.
+            result = await run({**config, "_recordingGatheredAnswer": True}, signalling_mode=signalling_mode)
+        else:
+            result = await run(
+                {**config, "_recordingTcpRelay": True},
+                signalling_mode="scall" if signalling_mode == "call" else "call",
+            )
         return {**result, "recordingConnectionRetries": 1}
 
 
@@ -1676,6 +1702,12 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
             maybe_start()
         elif peer.connectionState in {"failed", "closed"} and not collector.done.is_set():
             collector.error = RuntimeError("HomeBase Pro WebRTC connection closed")
+            if isinstance(collector, RecordingCollector) and not collector.start_sent:
+                counts = recording_transport_counts(peer)
+                if counts["dtls_fingerprint_rejected"]:
+                    collector.error = RuntimeError("HomeBase Pro DTLS fingerprint mismatch")
+                elif counts["dtls_failed"] and peer.iceConnectionState in {"connected", "completed"}:
+                    collector.error = RecordingDtlsUnavailable("Stored-recording DTLS failed before command dispatch")
             collector.done.set()
 
     async def consume_frames() -> None:
@@ -1803,7 +1835,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                     )
                     answer_sent = True
 
-                if saved_playback:
+                if saved_playback and config.get("_recordingGatheredAnswer") is not True:
                     # The portal sends the generated answer before local ICE completes.
                     # A CALL 200 already received its own signalling acknowledgement.
                     await send_recording_answer_while_gathering(peer, answer, send_answer)
@@ -1837,12 +1869,17 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                         continue
                     if inner.get("action") == 3 and inner.get("dataType") == "hangup":
                         remote_hangup = True
-                    if inner.get("action") == 3 and inner.get("dataType") == "hangup" and not command_open and signalling_mode == "scall":
-                        log("RTC hub hung up before the command channel opened")
-                        error_type = RecordingConnectionUnavailable if isinstance(collector, RecordingCollector) and not collector.start_sent else RuntimeError
-                        collector.error = error_type("HomeBase Pro ended the call before its command channel opened")
-                        collector.done.set()
-                        return
+                        saved_playback = isinstance(collector, RecordingCollector)
+                        should_release = signalling_mode == "scall" or (
+                            saved_playback and inner.get("sessionId") == signal.session_id
+                            and inner.get("sn") == signal.station_serial
+                        )
+                        if not command_open and should_release:
+                            log("RTC hub hung up before the command channel opened")
+                            error_type = RecordingConnectionUnavailable if saved_playback and not collector.start_sent else RuntimeError
+                            collector.error = error_type("HomeBase Pro ended the call before its command channel opened")
+                            collector.done.set()
+                            return
                     if inner.get("action") == 1:
                         code = inner.get("code", 200)
                         if type(code) is int and code not in {0, 200}:
@@ -2007,7 +2044,9 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 "relay_tcp_preferred": int(prefer_tcp_relay), "offer_received": int(offer_received),
                 "answer_sent": int(answer_sent),
                 "remote_candidate": remote_candidate, "candidate_rejected": candidate_rejected,
-                "remote_hangup": int(remote_hangup), **recording_remote_counts,
+                "remote_hangup": int(remote_hangup),
+                "recording_gathered_answer": int(config.get("_recordingGatheredAnswer") is True),
+                **recording_remote_counts,
                 **({"media_link": profile[0], "media_version": profile[1], "media_sign": profile[3],
                     "media_codec": profile[4], "media_width": profile[5], "media_height": profile[6]}
                    if (profile := next(iter(collector.buffer.profiles), None)) is not None else {})}}))

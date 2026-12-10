@@ -101,6 +101,40 @@ def test_acceptance_is_acknowledged_before_the_hub_offers(grant_status):
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize("matching", [False, True])
+def test_recording_call_releases_only_its_own_hangup_before_dispatch(matching):
+    async def exercise():
+        async def messages():
+            yield ({"action": 3, "dataType": "hangup", "sn": "test-hub",
+                    "sessionId": "owned" if matching else "other"}, {})
+
+        class RecordingCollector:
+            start_sent = False
+            done = asyncio.Event()
+            error = None
+
+        collector = RecordingCollector()
+        ns = namespace()
+        ns.update(websocket=messages(), parse_signal=lambda raw: raw, command_open=False,
+                  signalling_mode="call", signal=SimpleNamespace(session_id="owned", station_serial="test-hub"),
+                  collector=collector, RecordingCollector=RecordingCollector,
+                  RecordingConnectionUnavailable=ConnectionError, log=lambda _: None)
+        node = next(n for n in ast.walk(TREE) if isinstance(n, ast.AsyncFunctionDef)
+                    and n.name == "receive_signals")
+        wrapper = ast.parse(
+            "async def receiver_scope():\n answered = remote_hangup = False\n"
+            " answer_task = None\n signalling_authorized = relay_granted = offer_received = False\n"
+        ).body[0]
+        wrapper.body.extend([node, ast.parse("await receive_signals()").body[0]])
+        ast.fix_missing_locations(wrapper)
+        exec(compile(ast.Module(body=[wrapper], type_ignores=[]), str(PATH), "exec"), ns)
+        await ns["receiver_scope"]()
+        assert collector.done.is_set() is matching
+        assert isinstance(collector.error, ConnectionError) is matching
+
+    asyncio.run(exercise())
+
+
 def test_recording_consumes_trickle_candidates_while_local_ice_gathers():
     async def exercise():
         gathering = asyncio.Event()
@@ -230,6 +264,30 @@ def test_relay_timeout_without_dispatch_can_retry_both_connection_stages(has_off
         done.set()
         await ns["wait_for_c31_connection"](collector, lambda: has_offer, lambda: True)
     asyncio.run(exercise())
+
+
+def test_saved_dtls_diagnostics_preserve_first_fatal_alert_and_direction():
+    flags = SimpleNamespace(SSL_CB_ALERT=0x4000, SSL_CB_READ=4)
+    callback = next(node for node in TREE.body if isinstance(node, ast.FunctionDef)
+                    and node.name == "_record_dtls_alert")
+    ns = {"SSL": flags}
+    exec(compile(ast.Module(body=[callback], type_ignores=[]), str(PATH), "exec"), ns)
+    connection = SimpleNamespace()
+    observe = ns["_record_dtls_alert"]
+    observe(connection, 0, 0x250)
+    observe(connection, 0x4004, (1 << 8) | 90)
+    assert vars(connection) == {}
+    observe(connection, 0x4004, (2 << 8) | 40)
+    observe(connection, 0x4004, (2 << 8) | 80)
+    observe(connection, 0x4000, (2 << 8) | 47)
+    peer = SimpleNamespace(sctp=SimpleNamespace(
+        state="new", transport=SimpleNamespace(state="failed", _role="client", _ssl=connection)
+    ))
+    counts = namespace()["recording_transport_counts"](peer)
+    assert counts["dtls_fatal_alert_read"] == 40
+    assert counts["dtls_fatal_alert_write"] == 47
+    assert counts["dtls_role_client"] == 1
+    assert counts["dtls_role_server"] == 0
 
 
 @pytest.mark.parametrize(
