@@ -6,7 +6,7 @@ import { mediaGcm, RtcPmLiveStream } from "./native-rtc/transport/rtc/pm-live.js
 
 import { c31MediaCommands, c31MotionCommand } from "./native_rtc_protocol.mjs";
 
-export function openC31Media(signal, config, counter, { connected, count, video, fail }) {
+export function openC31Media(signal, config, counter, { connected, count, startResult, video, fail }) {
   const commands = c31MediaCommands(config);
   const sn = config.stationSn;
   const version = Number(String(config.nativeRtc.main_sw_version || "").replace(/\./g, "")) || 0;
@@ -19,7 +19,7 @@ export function openC31Media(signal, config, counter, { connected, count, video,
     call, gcm: mediaGcm(sn, version), cmdGcm: cmdGcm(sn, version),
     counter,
     start: commands.start, stop: commands.stop,
-    diagnostic: count,
+    diagnostic: count, startResult,
   });
   const onAnswer = (id) => { if (id === call.uuid) count("call_answered"); };
   signal.on("answer", onAnswer);
@@ -36,6 +36,9 @@ export function openC31Media(signal, config, counter, { connected, count, video,
     count("native_live_video");
     video(frame);
   });
+  if (config.cameraAdminUserId) count(config.cameraAdminUserId === config.accountId
+    ? "pm_player_admin_matches_station" : "pm_player_admin_differs_from_station");
+  else count("pm_player_admin_empty");
   stream.start();
   return () => {
     if (disposed) return;

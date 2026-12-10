@@ -7968,7 +7968,7 @@ export class Station extends TypedEmitter<StationEvents> {
         throw new StationBusyError();
       }
       if (device.getModel() === "T817L") {
-        this.startProLivestream(device.getChannel());
+        this.startProLivestream(device.getChannel(), device.getRawDevice().member);
         return;
       }
     }
@@ -8412,7 +8412,7 @@ export class Station extends TypedEmitter<StationEvents> {
   }
 
   /** The Pro serves one camera on an explicit RTC play slot. */
-  private startProLivestream(channel: number): void {
+  private startProLivestream(channel: number, player?: { admin_user_id?: string }): void {
     const helper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
     if (!helper) throw new NotSupportedError("HomeBase Pro RTC helper is unavailable");
     const busyOperation = this.proOperation ??
@@ -8553,7 +8553,11 @@ export class Station extends TypedEmitter<StationEvents> {
     }
     void this.api.getNativeRtcRecord(this.getSerial()).then((nativeRtc) => {
       if (stopping) return;
-      const config = JSON.stringify({ ...request, nativeLive, nativeRtc, nativePtz, cameraModel: "T817L" });
+      const cameraAdminUserId = typeof player?.admin_user_id === "string" ? player.admin_user_id : "";
+      const cameraCommandAccount = player ? cameraAdminUserId : this.api.getPersistentData()?.user_id ?? request.accountId;
+      const config = JSON.stringify({
+        ...request, nativeLive, nativeRtc, nativePtz, cameraModel: "T817L", cameraAdminUserId, cameraCommandAccount,
+      });
       if (nativePtz) worker.stdin.write(config + "\n");
       else worker.stdin.end(config);
     }).catch(() => {
