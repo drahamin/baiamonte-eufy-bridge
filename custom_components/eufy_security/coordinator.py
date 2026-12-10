@@ -139,6 +139,8 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                 await self._api.connect()
                 await self._refresh_bridge_status()
                 await self._restore_snapshot_cache()
+                if await self.async_physical_capture_blocked():
+                    _LOGGER.warning("Eufy rollout capture interlock is active")
                 self._api.add_inventory_listener(self._on_inventory_added)
                 self._inventory_recovery_task = self.hass.async_create_background_task(
                     self._recover_inventory(), "eufy_inventory_recovery"
