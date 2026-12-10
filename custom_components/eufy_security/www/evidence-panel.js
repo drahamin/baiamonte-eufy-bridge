@@ -11,6 +11,7 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
     this._error = "";
     this._rendered = false;
     this._objectUrls = [];
+    this._savedVideos = new Map();
     this._liveCameras = new Set();
     this._liveTimers = new Map();
     this._visibilityHandler = () => {
@@ -36,11 +37,23 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
 
   connectedCallback() {
     document.addEventListener("visibilitychange", this._visibilityHandler);
+    if (this._hass && !this._rendered) this.render();
   }
 
   disconnectedCallback() {
     document.removeEventListener("visibilitychange", this._visibilityHandler);
     void this.stopAllLive();
+    for (const state of this._savedVideos.values()) {
+      state.controller?.abort();
+      for (const player of state.players || []) {
+        player.pause();
+        player.removeAttribute("src");
+        player.load();
+      }
+      if (state.url) URL.revokeObjectURL(state.url);
+    }
+    this._savedVideos.clear();
+    this._rendered = false;
     this._objectUrls.forEach((url) => URL.revokeObjectURL(url));
     this._objectUrls = [];
   }
@@ -317,26 +330,62 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
     }
   }
 
+  updateSavedVideoControls(path, state) {
+    const buttons = [...this.shadowRoot.querySelectorAll(".video-load")]
+      .filter(button => button.dataset.video === path);
+    buttons.forEach((button, index) => {
+      button.disabled = state.status === "loading";
+      if (state.status === "loading") {
+        button.textContent = "Downloading from HomeBase…";
+      } else if (state.status === "error") {
+        button.textContent = state.message;
+      } else if (state.status === "ready") {
+        let player = state.players[index];
+        if (!player) {
+          player = document.createElement("video");
+          player.controls = true;
+          player.autoplay = index === 0;
+          player.src = state.url;
+          state.players[index] = player;
+        }
+        button.replaceWith(player);
+      }
+    });
+  }
+
   async loadVideo(button) {
-    const media = button.closest(".media");
-    button.disabled = true;
-    button.textContent = "Downloading from HomeBase…";
+    let path;
     try {
-      const response = await this._hass.fetchWithAuth(this.protectedEvidencePath(button.dataset.video));
-      if (!response.ok) throw new Error(await response.text());
-      const blob = await response.blob();
-      if (!button.isConnected) return;
-      const url = URL.createObjectURL(blob);
-      this._objectUrls.push(url);
-      const video = document.createElement("video");
-      video.controls = true;
-      video.autoplay = true;
-      video.src = url;
-      media.replaceChildren(video);
-    } catch (error) {
-      button.disabled = false;
-      button.textContent = error?.message || "Saved video unavailable";
+      path = this.protectedEvidencePath(button.dataset.video);
+      if (!path.endsWith("/video")) throw new Error();
+    } catch {
+      button.textContent = "Invalid stored video route";
+      return;
     }
+    const existing = this._savedVideos.get(path);
+    if (existing?.status === "loading" || existing?.status === "ready") return;
+    const controller = new AbortController();
+    const state = {status: "loading", controller};
+    this._savedVideos.set(path, state);
+    this.updateSavedVideoControls(path, state);
+    try {
+      const response = await this._hass.fetchWithAuth(path, {signal: controller.signal});
+      if (!response.ok) throw new Error(`Saved video unavailable (HTTP ${response.status}) · Retry`);
+      const blob = await response.blob();
+      if (this._savedVideos.get(path) !== state) return;
+      if (!blob.size || blob.type.split(";", 1)[0] !== "video/mp4") {
+        throw new Error("HomeBase did not return a saved MP4 · Retry");
+      }
+      state.url = URL.createObjectURL(blob);
+      state.players = [];
+      state.status = "ready";
+    } catch (error) {
+      if (this._savedVideos.get(path) !== state) return;
+      state.status = "error";
+      state.message = /^(Saved video unavailable \(HTTP \d{3}\)|HomeBase did not return a saved MP4) · Retry$/.test(error?.message)
+        ? error.message : "Saved video unavailable · Retry";
+    }
+    this.updateSavedVideoControls(path, state);
   }
 
   async startLive(entityId, button) {
@@ -540,6 +589,7 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
     });
     this.shadowRoot.querySelector("#refresh-snapshots")?.addEventListener("click", (event) => this.refreshSnapshots(event.currentTarget));
     this.shadowRoot.querySelectorAll(".video-load").forEach((button) => button.addEventListener("click", () => this.loadVideo(button)));
+    for (const [path, state] of this._savedVideos) this.updateSavedVideoControls(path, state);
     this.shadowRoot.querySelectorAll(".protected-image-load").forEach((button) => button.addEventListener("click", () => this.loadProtectedImage(button)));
     this.shadowRoot.querySelectorAll(".linked-person").forEach((button) => button.addEventListener("click", () => this.moreInfo(button.dataset.person)));
     this.shadowRoot.querySelectorAll(".camera").forEach((card) => {

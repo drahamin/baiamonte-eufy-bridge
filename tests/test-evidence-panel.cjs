@@ -4,9 +4,16 @@ const vm = require("node:vm");
 const fs = require("node:fs");
 const path = require("node:path");
 let Panel;
+const createdUrls = [], revokedUrls = [];
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../custom_components/eufy_security/www/evidence-panel.js"), "utf8"), {
   HTMLElement: class { attachShadow() {} },
   customElements: { define(_name, type) { Panel = type; } }, Date, Map, Set,
+  AbortController,
+  URL: {createObjectURL() { const url = `blob:fixture-${createdUrls.length}`; createdUrls.push(url); return url; },
+    revokeObjectURL(url) { revokedUrls.push(url); }},
+  document: {addEventListener() {}, removeEventListener() {}, createElement(tag) {
+    return {tag, pause() { this.paused = true; }, removeAttribute(key) { delete this[key]; }, load() {}};
+  }},
 });
 
 test("roster view is admin-only and escapes records, names and warnings", () => {
@@ -116,6 +123,90 @@ test("protected media refuses external, encoded traversal and unexpected routes"
  }
  assert.equal(fetched,0);
  assert.equal(panel.protectedEvidencePath("/api/baiamonte_eufy/evidence/opaque_12-3/ai/127"),"/api/baiamonte_eufy/evidence/opaque_12-3/ai/127");
+});
+
+const savedPath = "/api/baiamonte_eufy/evidence/front-fixture/video";
+const savedResponse = {ok: true, async blob() { return {type: "video/mp4", size: 400}; }};
+const buttonFor = (path = savedPath) => ({dataset: {video: path}, disabled: false,
+  replaceWith(player) { this.replacedBy = player; }});
+
+function savedVideoFixture() {
+  const panel = new Panel();
+  const calls = [];
+  let rows = [];
+  panel.shadowRoot = {querySelectorAll(selector) { assert.equal(selector, ".video-load"); return rows; }};
+  panel._hass = {fetchWithAuth(path, {signal}) {
+    return new Promise(resolve => calls.push({path, signal, resolve}));
+  }};
+  panel.stopAllLive = () => {};
+  return {panel, calls, replaceRows(...buttons) {
+    rows = buttons;
+    for (const [path, state] of panel._savedVideos) panel.updateSavedVideoControls(path, state);
+  }};
+}
+
+test("saved video survives detached rows, guards duplicate clicks, and restores the same player", async () => {
+  const {panel, calls, replaceRows} = savedVideoFixture();
+  const original = buttonFor();
+  replaceRows(original);
+  const pending = panel.loadVideo(original);
+  assert.equal(original.disabled, true);
+  assert.equal(calls[0].path, savedPath);
+  replaceRows(); // The original button can disappear while the registry redraws.
+  const replacement = buttonFor();
+  const other = buttonFor("/api/baiamonte_eufy/evidence/other-fixture/video");
+  replaceRows(replacement, other);
+  assert.equal(replacement.disabled, true);
+  assert.match(replacement.textContent, /Downloading/);
+  assert.equal(other.disabled, false);
+  await panel.loadVideo(replacement);
+  assert.equal(calls.length, 1);
+  calls[0].resolve(savedResponse);
+  await pending;
+  assert.equal(original.replacedBy, undefined);
+  assert.equal(replacement.replacedBy.tag, "video");
+  const next = buttonFor();
+  replaceRows(next);
+  assert.equal(next.replacedBy, replacement.replacedBy);
+  assert.equal(calls.length, 1);
+  const url = next.replacedBy.src;
+  panel.disconnectedCallback();
+  assert.equal(next.replacedBy.paused, true);
+  assert.equal(next.replacedBy.src, undefined);
+  assert.ok(revokedUrls.includes(url));
+});
+
+test("saved video keeps a redacted HTTP error across redraws and retries only on click", async () => {
+  const {panel, calls, replaceRows} = savedVideoFixture();
+  const original = buttonFor();
+  replaceRows(original);
+  const pending = panel.loadVideo(original);
+  calls[0].resolve({ok: false, status: 503, text() { throw new Error("Do not read response data"); }});
+  await pending;
+  const next = buttonFor();
+  replaceRows(next);
+  assert.equal(next.disabled, false);
+  assert.match(next.textContent, /HTTP 503.*Retry/);
+  assert.equal(calls.length, 1);
+  const retry = panel.loadVideo(next);
+  calls[1].resolve({ok: true, async blob() { return {type: "text/html", size: 400}; }});
+  await retry;
+  assert.match(next.textContent, /did not return a saved MP4/);
+  assert.equal(next.replacedBy, undefined);
+});
+
+test("leaving the panel aborts in-flight video and ignores a late response", async () => {
+  const {panel, calls, replaceRows} = savedVideoFixture();
+  const button = buttonFor();
+  replaceRows(button);
+  const pending = panel.loadVideo(button);
+  const urlsBefore = createdUrls.length;
+  panel.disconnectedCallback();
+  assert.equal(calls[0].signal.aborted, true);
+  calls[0].resolve(savedResponse);
+  await pending;
+  assert.equal(createdUrls.length, urlsBefore);
+  assert.equal(panel._savedVideos.size, 0);
 });
 
 test("storage refresh remains single-flight across HA renders", async () => {
