@@ -1,3 +1,7 @@
+## 1.6.136 — Bounded recovery for late saved-playback handshakes
+
+Give an established ICE connection up to eight additional seconds to complete DTLS and open the command channel. Preserve the first attempt's connection status when the alternate call fails, without logging session credentials or changing recording validation.
+
 ## 1.6.135 — Restore saved-playback result and diagnostics
 
 Collect transport state while the WebRTC peer is in scope. Decoder validation logs its own result independently.
