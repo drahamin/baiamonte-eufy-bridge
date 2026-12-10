@@ -1,3 +1,7 @@
+## 1.6.130 — Preserve HomeBase Pro WebRTC relay negotiation
+
+Use a validated TURN grant arriving at either call stage and preserve a candidate bundled with an SDP offer. Deduplicate bounded remote candidates and report accepted or malformed candidate counts during saved playback. Full recording validation remains required.
+
 ## 1.6.129 — C31 preview admission behind a stored image read
 
 Allow one requested C31 preview to wait up to five seconds for a HomeBase Pro stored-image read to finish. A canceled or disconnected viewer does not start a deferred preview. Other station operations retain their existing busy behavior, and camera steering remains disabled by default.
