@@ -11,7 +11,7 @@ import { rootMainLogger } from "../logging";
 import type { HTTPApiPersistentData, LoginOptions } from "./interfaces";
 import type { EufySecurityConfig, EufySecurityPersistentData } from "../interfaces";
 import type { DeviceListResponse } from "./models";
-import { DeviceType, ResponseErrorCode } from "./types";
+import { DeviceType, ResponseErrorCode, StorageType } from "./types";
 import { ensureError } from "../error";
 import { getError } from "../utils";
 import { formatCapabilitySummary } from "./cloudCapabilities";
@@ -262,6 +262,28 @@ export const isSharedCloudCover = (path: string): boolean => {
     return false;
   }
 };
+
+export function latestSharedLocalEvent(value: unknown, serial: string, now: number): {
+  count: number; cover?: NativeMegaDashboardCover; clipLocator?: "vendor_https" | "local_reference";
+} {
+  const records = Array.isArray(value) ? value : findMegaArray(value, "records");
+  const latest = records.slice(0, 40).map(recordOf).filter(row => row.device_sn === serial &&
+    (row.storage_type === StorageType.LOCAL || row.storage_type === StorageType.LOCAL_AND_CLOUD) && typeof row.start_time === "number" &&
+    Number.isSafeInteger(row.start_time) && row.start_time >= now - 7 * 86400 && row.start_time <= now
+  ).sort((a, b) => (b.start_time as number) - (a.start_time as number));
+  const event = latest[0];
+  if (!event) return { count: 0 };
+  const url = HTTPApi.selectDashboardCoverDeep(event)?.path ?? safeString(event.thumb_path);
+  const clipLocator = isSharedCloudCover(safeString(event.cloud_path))
+    ? "vendor_https"
+    : safeString(event.storage_path) || safeString(event.hevc_storage_path)
+      ? "local_reference" : undefined;
+  return {
+    count: latest.length,
+    ...(isSharedCloudCover(url) ? { cover: { path: url, time: event.start_time as number } } : {}),
+    ...(clipLocator ? { clipLocator } : {}),
+  };
+}
 
 /** A current-only guest camera exposes inventory and saved evidence, never a device session. */
 export const translateSharedGuestCamera = (
@@ -533,8 +555,23 @@ export class MegaTransition {
       rootMainLogger.info("Separate Guest camera discovery", { status: guests.length ? "ambiguous" : "not_returned" });
       return primary;
     }
+    const guest = {
+      ...guests[0], baiamonte_separate_guest_profile: true,
+      cover_path: "", cover_time: 0,
+    };
     rootMainLogger.info("Separate Guest camera discovery", { status: "discovered" });
-    return [...primary, { ...guests[0], baiamonte_separate_guest_profile: true }];
+    try {
+      const raw = await profile.client.getGuestLocalEventHistory(guest.device_sn);
+      const { count, cover, clipLocator } = latestSharedLocalEvent(raw, guest.device_sn, Math.trunc(Date.now() / 1000));
+      rootMainLogger.info("Separate Guest saved-event history", { status: "read", count, hasStill: !!cover, clipLocator: clipLocator ?? "none" });
+      if (cover) {
+        guest.cover_path = cover.path;
+        guest.cover_time = cover.time;
+      }
+    } catch {
+      rootMainLogger.info("Separate Guest saved-event history", { status: "unavailable" });
+    }
+    return [...primary, guest];
   }
 
   private async readSharedGuestCameras(mega: MegaHTTPApi, camera?: string): Promise<DeviceListResponse[]> {

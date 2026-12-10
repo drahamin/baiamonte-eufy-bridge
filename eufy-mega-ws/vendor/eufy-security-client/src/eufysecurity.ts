@@ -10,6 +10,7 @@ import { EufySecurityEvents, EufySecurityConfig, EufySecurityPersistentData } fr
 import { HTTPApi } from "./http/api";
 import { aicSnapshotCaptureTime, pictureWithCaptureEvidence, snapshotCaptureTime, snapshotRequestKey, SnapshotEvidenceSource } from "./http/snapshotMetadata";
 import { isSharedCloudCover, MegaTransition, MegaTransitionHost } from "./http/megaTransition";
+import { readGuestCover } from "./http/guestMedia";
 import {
   Devices,
   FullDevices,
@@ -1636,6 +1637,11 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
         this.dashboardSnapshotActive--;
         setTimeout(() => this.drainDashboardSnapshotQueue(), 1_250);
       };
+      const guest = item.device.getRawDevice().baiamonte_separate_guest_profile === true;
+      if (guest && (!item.capturedAt || !isValidUrl(item.value))) {
+        finished();
+        continue;
+      }
       if (!isValidUrl(item.value)) {
         this.getStation(item.device.getStationSerial())
           .then((station: Station) => {
@@ -1663,8 +1669,12 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
           .finally(finished);
         continue;
       }
-      getImage(this.api, item.device.getSerial(), item.value)
+      const request = guest
+        ? readGuestCover(item.value, this.SNAPSHOT_CACHE_MAX_BYTES)
+        : getImage(this.api, item.device.getSerial(), item.value);
+      request
         .then((picture) => {
+          if (guest && this.devices[item.device.getSerial()] !== item.device) return;
           if (
             Buffer.isBuffer(picture.data) &&
             picture.data.length > 0 &&
@@ -1672,10 +1682,14 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
             picture.type.mime.startsWith("image/")
           ) {
             item.device.updateProperty(PropertyName.DevicePicture, pictureWithCaptureEvidence(picture, item.capturedAt, item.source), true);
-            rootMainLogger.debug("Loaded authenticated dashboard snapshot", {
-              deviceSN: item.device.getSerial(),
-              bytes: picture.data.length,
-            });
+            if (guest) {
+              rootMainLogger.info("Separate Guest saved still", { status: "loaded", capturedAt: item.capturedAt });
+            } else {
+              rootMainLogger.debug("Loaded authenticated dashboard snapshot", {
+                deviceSN: item.device.getSerial(),
+                bytes: picture.data.length,
+              });
+            }
           } else {
             this.dashboardSnapshotUrls.delete(item.device.getSerial());
             this.dashboardSnapshotRequestedAt.delete(item.device.getSerial());
@@ -1684,6 +1698,10 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
         .catch((err) => {
           this.dashboardSnapshotUrls.delete(item.device.getSerial());
           this.dashboardSnapshotRequestedAt.delete(item.device.getSerial());
+          if (guest) {
+            rootMainLogger.info("Separate Guest saved still", { status: "unavailable" });
+            return;
+          }
           const error = ensureError(err);
           rootMainLogger.debug("Dashboard snapshot unavailable", {
             error: getError(error),
@@ -3185,7 +3203,7 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
       if (ready && !name.startsWith("hidden-")) {
         this.emit("device property changed", device, name, value);
       }
-      if (name === PropertyName.DevicePicture) {
+      if (name === PropertyName.DevicePicture && device.getRawDevice().baiamonte_separate_guest_profile !== true) {
         this.cacheSnapshot(device, value);
       }
       if (

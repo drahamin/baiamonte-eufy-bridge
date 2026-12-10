@@ -130,3 +130,47 @@ def test_explicitly_retired_camera_cannot_start_snapshot_capture_even_when_force
     exec(compile(ast.Module(body=[node], type_ignores=[]), "camera", "exec"), ns)
     camera = SimpleNamespace(product=SimpleNamespace(retired=True))
     assert asyncio.run(ns["async_refresh_stale_snapshot"](camera, force=True)) is False
+
+
+def test_guest_saved_picture_has_provider_time_and_ignores_old_or_undated_updates():
+    from datetime import datetime, timezone
+
+    source = API.with_name("product.py")
+    guest_class = next(node for node in ast.parse(source.read_text()).body
+                       if isinstance(node, ast.ClassDef) and node.name == "GuestCamera")
+
+    class Device:
+        def __init__(self, api, serial, properties, metadata, commands):
+            self.properties = properties
+
+    class PictureField(Enum):
+        NAME = "name"
+        VALUE = "value"
+        PICTURE = "picture"
+
+    def dated_picture(value, now):
+        assert now.tzinfo == timezone.utc
+        return value.get("verified") if isinstance(value, dict) else None
+
+    ns = dict(Device=Device, MessageField=PictureField, datetime=datetime,
+              timezone=timezone, dated_picture_evidence=dated_picture,
+              Any=object, Event=object)
+    exec(compile(ast.Module(body=[guest_class], type_ignores=[]), str(source), "exec"), ns)
+    initial = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    newer = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    guest = ns["GuestCamera"](None, "guest", {
+        "guestSavedImage": True,
+        "picture": {"verified": (b"initial", initial, "cloud_cover")},
+    }, {}, [])
+
+    async def update(picture):
+        await guest._handle_property_changed(SimpleNamespace(data={"name": "picture", "value": picture}))
+
+    assert guest.picture_bytes == b"initial"
+    asyncio.run(update({"verified": (b"newer", newer, "cloud_cover")}))
+    asyncio.run(update({"verified": (b"older", initial, "cloud_cover")}))
+    asyncio.run(update({"data": b"undated"}))
+    assert (guest.picture_bytes, guest.image_last_updated, guest.snapshot_source) == (
+        b"newer", newer, "cloud_cover",
+    )
+    assert "picture" not in guest.properties

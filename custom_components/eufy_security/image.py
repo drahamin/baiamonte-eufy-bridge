@@ -29,7 +29,7 @@ async def async_setup_entry(
     def build(devices, stations):
         product_properties = []
         for product in devices.values():
-            if product.is_camera is True:
+            if product.supports_saved_image:
                 product_properties.append(
                     Metadata.parse(product, {"name": "camera", "label": "Camera"})
                 )
