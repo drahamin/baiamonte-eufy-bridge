@@ -35,6 +35,9 @@ class ScriptedSocket:
             active = self.mode in ("busy", "another_viewer") and (
                 self.mode == "busy" or self.label == "observer"
             )
+            if self.mode == "retiring" and self.label == "observer":
+                active = sum(command == "device.is_livestreaming" and label == "observer"
+                             for label, command, _ in self.calls) == 1
             result = {"serialNumber": SERIAL, "livestreaming": active}
         elif command == "device.start_livestream":
             assert request["exclusive"] is True
@@ -128,7 +131,16 @@ def test_lost_start_reply_releases_only_the_dedicated_socket(monkeypatch):
         ("owner", "device.stop_livestream")) == 1
 
 
-def test_existing_later_viewer_is_reported_not_stopped():
+def test_stop_checks_idle_after_the_bridge_finishes_releasing_the_worker():
+    session, report = run("retiring")
+    assert report["status"] == "video_received"
+    assert report["idle_after_close"]
+    assert sum(label == "observer" and command == "device.is_livestreaming"
+               for label, command, _ in session.calls) == 2
+
+
+def test_existing_later_viewer_is_reported_not_stopped(monkeypatch):
+    monkeypatch.setattr(PROBE, "_RETIRE_SECONDS", 0.02)
     session, report = run("another_viewer")
     assert report["status"] == "video_received"
     assert report["idle_after_close"] is False
