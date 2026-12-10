@@ -120,6 +120,7 @@ export class HTTPApi extends TypedEmitter<HTTPApiEvents> {
   private connected = false;
 
   private requestEufyCloud!: Got;
+  private requestPortalInventory!: Got;
   private throttle!: pThrottledFunction;
 
   private devices: FullDevices = {};
@@ -291,6 +292,16 @@ export class HTTPApi extends TypedEmitter<HTTPApiEvents> {
     this.throttle = pThrottle({
       limit: 5,
       interval: 1000,
+    });
+    // This optional web inventory read must not invalidate the app session
+    // or send its headers to a redirected origin if the portal rejects it.
+    this.requestPortalInventory = got.extend({
+      prefixUrl: this.apiBase,
+      responseType: "json",
+      throwHttpErrors: false,
+      followRedirect: false,
+      timeout: { request: 6000 },
+      retry: { limit: 0 },
     });
     this.requestEufyCloud = got.extend({
       prefixUrl: this.apiBase,
@@ -969,6 +980,21 @@ export class HTTPApi extends TypedEmitter<HTTPApiEvents> {
       error: lastError ? getError(lastError) : "all supported request shapes returned no devices",
     });
     return [];
+  }
+
+  public async getPortalInventory(): Promise<unknown[]> {
+    if (!this.isConnected() || !this.token) throw new Error("Web inventory session unavailable");
+    const response = await this.requestPortalInventory<ResultResponse>("v3/web/get_devs_list", {
+      method: "POST",
+      responseType: "json",
+      headers: { ...this.headers, "X-Auth-Token": this.token },
+      json: { page: 0, num: 100, orderby: "", station_sn: "", device_sn: "" },
+    });
+    const result = response.body;
+    if (response.statusCode !== 200 || result?.code !== ResponseErrorCode.CODE_OK || result.data == null) {
+      throw new Error("Web inventory request unavailable");
+    }
+    return this.decodeDeviceListData(result.data);
   }
 
   public async getDeviceList(): Promise<Array<DeviceListResponse>> {
