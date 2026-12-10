@@ -1,3 +1,7 @@
+## 1.6.131 — Native C31 media startup diagnostics
+
+Report the chosen direct or relay ICE pair, distinguish a matching PM start reply from unrelated control traffic, and count video RTP and channel or authentication rejections before decoding. Camera settings and command handling remain unchanged.
+
 ## 1.6.130 — Preserve HomeBase Pro WebRTC relay negotiation
 
 Use a validated TURN grant arriving at either call stage and preserve a candidate bundled with an SDP offer. Deduplicate bounded remote candidates and report accepted or malformed candidate counts during saved playback. Full recording validation remains required.
