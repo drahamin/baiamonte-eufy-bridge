@@ -223,9 +223,13 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         stream_source = await self.stream_source()
         if stream_source is None:
             return await super().handle_async_mjpeg_stream(request)
-        stream = CameraMjpeg(self.ffmpeg.binary)
+        stream = None
+        relay_task = self.product.stream_future
         self._active_proxy_viewers += 1
         try:
+            if not await self.product.wait_for_live_relay():
+                raise ServiceValidationError("Camera video relay did not become ready")
+            stream = CameraMjpeg(self.ffmpeg.binary)
             async with asyncio.timeout(STREAM_TIMEOUT_SECONDS):
                 await stream.open_camera(stream_source)
             return await async_aiohttp_proxy_stream(
@@ -239,11 +243,13 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
                 f"{self.product.model} opened P2P but delivered no playable media"
             ) from exc
         finally:
-            await stream.close()
+            if stream is not None:
+                await stream.close()
             self._active_proxy_viewers = max(0, self._active_proxy_viewers - 1)
             if (
                 self.product.stream_provider == StreamProvider.P2P
                 and self.is_streaming
+                and self.product.stream_future is relay_task
                 and self._active_proxy_viewers == 0
             ):
                 self._schedule_p2p_stream_stop()
