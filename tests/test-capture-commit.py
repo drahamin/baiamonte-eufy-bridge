@@ -983,3 +983,83 @@ def test_owned_preview_stop_never_retires_a_different_active_attempt():
         camera.product.stop_livestream.assert_awaited_once()
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("mode", ["owner", "wrong_owner", "non_admin", "no_boundary"])
+def test_owned_preview_sse_repackages_only_the_current_admin_stream(mode):
+    import base64
+    import re
+    from email.message import Message
+    from aiohttp import web
+
+    async def exercise():
+        class Camera:
+            pass
+
+        camera = Camera()
+        owner = ("owner", "a" * 32)
+        camera._current_owned_preview = lambda: (owner, None)
+        camera.is_streaming = True
+        camera._active_proxy_viewers = 0
+        camera.ffmpeg = SimpleNamespace(binary="fixture-ffmpeg", ffmpeg_stream_content_type=(
+            'multipart/x-mixed-replace; boundary="fixture_boundary"'
+            if mode != "no_boundary" else "multipart/x-mixed-replace"
+        ))
+        camera.stream_source = AsyncMock(return_value="rtsp://fixture")
+        camera.product = SimpleNamespace(wait_for_live_relay=AsyncMock(return_value=True))
+        parts = [b"--fixture_boundary\r\n", b"\xff\xd8\xfffixture-jpeg\xff\xd9", b""]
+        reader = SimpleNamespace(read=AsyncMock(side_effect=parts))
+        stream = SimpleNamespace(open_camera=AsyncMock(), get_reader=AsyncMock(return_value=reader),
+                                 close=AsyncMock())
+        allocate = Mock(return_value=stream)
+
+        class Response:
+            prepared = False
+
+            def __init__(self, *, headers):
+                self.headers = headers
+                self.parts = []
+
+            async def prepare(self, _):
+                self.prepared = True
+
+            async def write(self, data):
+                self.parts.append(data)
+
+        fake_web = SimpleNamespace(StreamResponse=Response, Request=object, HTTPForbidden=web.HTTPForbidden,
+            HTTPBadRequest=web.HTTPBadRequest, HTTPNotFound=web.HTTPNotFound, HTTPConflict=web.HTTPConflict,
+            HTTPBadGateway=web.HTTPBadGateway, HTTPGatewayTimeout=web.HTTPGatewayTimeout)
+        path = ROOT / "custom_components/eufy_security/http.py"
+        definition = next(node for node in ast.parse(path.read_text()).body
+                          if isinstance(node, ast.ClassDef) and node.name == "OwnedPreviewView")
+        get = next(node for node in definition.body if isinstance(node, ast.AsyncFunctionDef))
+        get.body = [node for node in get.body if not isinstance(node, ast.ImportFrom)]
+        ns = dict(asyncio=asyncio, base64=base64, re=re, Message=Message, web=fake_web,
+                  HomeAssistantView=object, KEY_HASS_USER="user", KEY_HASS="hass",
+                  CameraMjpeg=allocate, EufySecurityCamera=Camera, HomeAssistantError=ValueError,
+                  get_camera_from_entity_id=lambda hass, entity: camera)
+        exec(compile(ast.Module(body=[definition], type_ignores=[]), str(path), "exec"), ns)
+
+        class Request(dict):
+            app = {"hass": object()}
+            query = {"attempt_id": "a" * 32}
+
+        request = Request(user=SimpleNamespace(id="other" if mode == "wrong_owner" else "owner",
+                                               is_admin=mode != "non_admin"))
+        view = ns["OwnedPreviewView"]()
+        errors = {"non_admin": web.HTTPForbidden, "wrong_owner": web.HTTPConflict,
+                  "no_boundary": web.HTTPBadGateway}
+        if mode in errors:
+            with pytest.raises(errors[mode]):
+                await view.get(request, "camera.fixture")
+            stream.open_camera.assert_not_awaited()
+        else:
+            response = await view.get(request, "camera.fixture")
+            assert response.headers["Content-Type"] == "text/event-stream"
+            assert response.parts[0] == b"event: boundary\ndata: fixture_boundary\n\n"
+            assert [base64.b64decode(part[6:].strip()) for part in response.parts[1:]] == parts[:2]
+            stream.open_camera.assert_awaited_once_with("rtsp://fixture")
+        assert camera._active_proxy_viewers == 0
+        assert stream.close.await_count == int(mode in {"owner", "no_boundary"})
+
+    asyncio.run(exercise())

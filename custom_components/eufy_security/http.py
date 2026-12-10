@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import re
+from email.message import Message
 
 import aiohttp
 from aiohttp import web
-from homeassistant.components.http import KEY_HASS, HomeAssistantView
+from haffmpeg.camera import CameraMjpeg
+from homeassistant.components.camera import get_camera_from_entity_id
+from homeassistant.components.http import KEY_HASS, KEY_HASS_USER, HomeAssistantView
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 
 from .eufy_security_api.exceptions import FailedCommandException, WebSocketConnectionException
 
@@ -232,8 +238,88 @@ class SnapshotRefreshDiagnosticsView(HomeAssistantView):
         )
 
 
+class OwnedPreviewView(HomeAssistantView):
+    """Stream an existing owned preview through the Supervisor SSE proxy."""
+
+    url = "/api/eufy_security/owned_preview/{entity_id}"
+    name = "api:eufy_security:owned_preview"
+    requires_auth = True
+
+    async def get(self, request: web.Request, entity_id: str) -> web.StreamResponse:
+        from .camera import EufySecurityCamera
+
+        user = request.get(KEY_HASS_USER)
+        if user is None or not user.is_admin:
+            raise web.HTTPForbidden()
+        attempt = request.query.get("attempt_id", "")
+        if re.fullmatch(r"[0-9a-f]{32}", attempt) is None:
+            raise web.HTTPBadRequest(text="Invalid preview request ID")
+        try:
+            entity = get_camera_from_entity_id(request.app[KEY_HASS], entity_id)
+        except HomeAssistantError as exc:
+            raise web.HTTPNotFound() from exc
+        if not isinstance(entity, EufySecurityCamera):
+            raise web.HTTPNotFound()
+        identity = (user.id, attempt)
+
+        def is_owner():
+            owner = entity._current_owned_preview()
+            return owner is not None and owner[0] == identity and entity.is_streaming
+
+        if not is_owner():
+            raise web.HTTPConflict(text="No active owned preview")
+        if entity._active_proxy_viewers:
+            raise web.HTTPConflict(text="Owned preview already has a viewer")
+        entity._active_proxy_viewers += 1
+        stream = CameraMjpeg(entity.ffmpeg.binary)
+        response = web.StreamResponse(headers={
+            "Content-Type": "text/event-stream",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        })
+        try:
+            header = Message()
+            header["Content-Type"] = entity.ffmpeg.ffmpeg_stream_content_type
+            boundary = header.get_boundary()
+            if (header.get_content_type() != "multipart/x-mixed-replace" or not boundary
+                    or re.fullmatch(r"[0-9A-Za-z'_()+,./:=?-]{1,70}", boundary) is None):
+                raise web.HTTPBadGateway(text="Camera preview returned no multipart boundary")
+            source = await entity.stream_source()
+            if not source or not await entity.product.wait_for_live_relay() or not is_owner():
+                raise web.HTTPConflict(text="Owned camera relay is unavailable")
+            async with asyncio.timeout(15):
+                await stream.open_camera(source)
+                reader = await stream.get_reader()
+                chunk = await reader.read(16384)
+            if not chunk or not is_owner():
+                raise web.HTTPBadGateway(text="Owned camera relay did not deliver video")
+            await response.prepare(request)
+            await response.write(f"event: boundary\ndata: {boundary}\n\n".encode("ascii"))
+            forwarded = 0
+            async with asyncio.timeout(90):
+                while chunk and is_owner():
+                    forwarded += len(chunk)
+                    if forwarded > 64 * 1024 * 1024:
+                        break
+                    await response.write(b"data: " + base64.b64encode(chunk) + b"\n\n")
+                    chunk = await reader.read(16384)
+        except TimeoutError as exc:
+            if not response.prepared:
+                raise web.HTTPGatewayTimeout(text="Owned camera relay did not deliver video") from exc
+        except ConnectionResetError:
+            if not response.prepared:
+                raise
+        finally:
+            try:
+                await stream.close()
+            finally:
+                entity._active_proxy_viewers -= 1
+        return response
+
+
 def register_evidence_views(hass: HomeAssistant, coordinator_getter) -> None:
     """Register the protected media routes once."""
+    hass.http.register_view(OwnedPreviewView())
     hass.http.register_view(EvidenceThumbnailView(coordinator_getter))
     hass.http.register_view(EvidenceVideoView(coordinator_getter))
     hass.http.register_view(EvidenceRecognitionImageView(coordinator_getter))
