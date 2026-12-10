@@ -1,3 +1,7 @@
+## 1.6.124 — S380 saved history with optional crop timestamps
+
+Keep S380 recording history when a crop row omits its event time or start time. Missing or invalid crop timestamps are returned as null, and the saved recording keeps the timestamps from the history row. Companion 9.6.78 remains compatible.
+
 ## 1.6.123 — Saved HomeBase media diagnostics
 
 Count native Pro playback messages at the RTC link and frame stages after a saved recording is requested. Report whether an S380 history reply arrived with the expected table and transaction. The diagnostics contain counts and flags only. Playback validation, camera operations and configuration defaults are unchanged. Companion 9.6.78 remains compatible.

@@ -449,7 +449,7 @@ export interface CropPictureInfo {
   pic_marking_flag: boolean;
   group_id: number;
   crop_id: number;
-  start_time: Date;
+  start_time: Date | null;
   storage_type: P2PStorageType;
   storage_status: number;
   storage_label: string;

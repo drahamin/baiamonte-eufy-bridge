@@ -4363,6 +4363,11 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
                   this.emit("database query local", DatabaseReturnCode.ERROR_DB_NOT_READY, [], databaseResponse.transaction, true);
                   break;
                 }
+                const pictureTime = (value: unknown): Date | null => {
+                  if (typeof value !== "string" || value.length === 0) return null;
+                  const timestamp: Date = parse(value, "YYYY-MM-DD HH:mm:ss");
+                  return Number.isFinite(timestamp.getTime()) ? timestamp : null;
+                };
                 const result: SortedMap<number, Partial<DatabaseQueryLocal>> = new SortedMap<
                   number,
                   Partial<DatabaseQueryLocal>
@@ -4425,20 +4430,14 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
                         detection_type: (tableRecord as P2PDatabaseQueryLocalRecordCropPictureInfo).detection_type,
                         person_id: (tableRecord as P2PDatabaseQueryLocalRecordCropPictureInfo).person_id,
                         crop_path: (tableRecord as P2PDatabaseQueryLocalRecordCropPictureInfo).crop_path,
-                        event_time: parse(
-                          (tableRecord as P2PDatabaseQueryLocalRecordCropPictureInfo).event_time,
-                          "YYYY-MM-DD HH:mm:ss"
-                        ),
+                        event_time: pictureTime((tableRecord as P2PDatabaseQueryLocalRecordCropPictureInfo).event_time),
                         person_recog_flag: (tableRecord as P2PDatabaseQueryLocalRecordCropPictureInfo)
                           .person_recog_flag,
                         crop_pic_quality: (tableRecord as P2PDatabaseQueryLocalRecordCropPictureInfo).crop_pic_quality,
                         pic_marking_flag: (tableRecord as P2PDatabaseQueryLocalRecordCropPictureInfo).pic_marking_flag,
                         group_id: (tableRecord as P2PDatabaseQueryLocalRecordCropPictureInfo).group_id,
                         crop_id: (tableRecord as P2PDatabaseQueryLocalRecordCropPictureInfo).crop_id,
-                        start_time: parse(
-                          (tableRecord as P2PDatabaseQueryLocalRecordCropPictureInfo).start_time,
-                          "YYYY-MM-DD HH:mm:ss"
-                        ),
+                        start_time: pictureTime((tableRecord as P2PDatabaseQueryLocalRecordCropPictureInfo).start_time),
                         storage_type: (tableRecord as P2PDatabaseQueryLocalRecordCropPictureInfo).storage_type,
                         storage_status: (tableRecord as P2PDatabaseQueryLocalRecordCropPictureInfo).storage_status,
                         storage_label: (tableRecord as P2PDatabaseQueryLocalRecordCropPictureInfo).storage_label,
