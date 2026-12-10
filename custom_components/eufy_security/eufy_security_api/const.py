@@ -14,6 +14,7 @@ UNSUPPORTED = "Unsupported"
 STREAM_TIMEOUT_SECONDS = 15
 # Includes connection setup before the bridge starts its 20-second first-video budget.
 STREAM_START_TIMEOUT_SECONDS = 45
+QUEUED_C31_START_TIMEOUT_SECONDS = 40
 STREAM_SLEEP_SECONDS = 0.25
 GO2RTC_RTSP_PORT = 8554
 GO2RTC_API_PORT = 1984
@@ -26,6 +27,7 @@ class MessageField(Enum):
     # general fields
     DUMMY = "dummy"
     MESSAGE_ID = "messageId"
+    START_ATTEMPT = "startAttempt"
     ERROR_CODE = "errorCode"
     DOMAIN = "domain"
     COMMAND = "command"
@@ -121,6 +123,7 @@ class EventNameToHandler(Enum):
     got_rtsp_url = "got rtsp url"
     livestream_started = "livestream started"
     livestream_stopped = "livestream stopped"
+    livestream_start_failed = "livestream start failed"
     rtsp_livestream_started = "rtsp livestream started"
     rtsp_livestream_stopped = "rtsp livestream stopped"
     livestream_video_data_received = "livestream video data"

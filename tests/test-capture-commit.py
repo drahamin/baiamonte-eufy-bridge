@@ -150,7 +150,7 @@ def test_stop_invalidates_pending_start_and_late_event_without_relay_restart():
         checker = asyncio.create_task(asyncio.sleep(60))
         camera = SimpleNamespace(_stream_start_lock=asyncio.Lock(),_stream_generation=0, stream_status=status.PREPARING,
             _initiate_start_stream=initiate, p2p_streamer=SimpleNamespace(retry=True, start=AsyncMock()),
-            stream_checker=checker, stream_future=None, video_queue=deque([b"old"]), audio_queue=deque(),
+            stream_checker=checker, stream_future=None, _p2p_start_attempt=None, video_queue=deque([b"old"]), audio_queue=deque(),
             api=SimpleNamespace(stop_livestream=AsyncMock()), product_type="camera", serial_no="test",
             p2p_started_event=asyncio.Event())
         pending = asyncio.create_task(start(camera))
@@ -163,7 +163,7 @@ def test_stop_invalidates_pending_start_and_late_event_without_relay_restart():
         assert camera.p2p_streamer.retry is False
         assert camera.stream_status == status.IDLE
         assert not camera.video_queue
-        await late(camera, object())
+        await late(camera, SimpleNamespace(data={}))
         assert not camera.p2p_started_event.is_set()
         assert camera.api.stop_livestream.await_count == 2
         camera.p2p_streamer.start.assert_not_awaited()
@@ -245,7 +245,7 @@ def test_rejected_late_stop_keeps_queued_camera_and_station_events_flowing():
         updates, notifications = [], []
         finished = asyncio.Event()
         rejected = namespace["FailedCommandException"]("stop-test", "device_livestream_not_running")
-        camera = SimpleNamespace(stream_status="idle", _stream_generation=1,
+        camera = SimpleNamespace(stream_status="idle", _stream_generation=1, _p2p_start_attempt=None,
             api=SimpleNamespace(stop_livestream=AsyncMock(side_effect=rejected)),
             product_type="camera", serial_no="test", p2p_started_event=asyncio.Event(),
             notify_state_update=lambda: notifications.append("camera"))
@@ -491,7 +491,7 @@ def test_api_level_failed_start_clears_preparing_for_automatic_retry_callers(fai
         camera=SimpleNamespace(_stream_start_lock=asyncio.Lock(),_stream_generation=0,stream_status=status.IDLE,_initiate_start_stream=initiate,
             p2p_streamer=SimpleNamespace(retry=True),stream_future=None,stream_checker=None,
             api=SimpleNamespace(stop_livestream=AsyncMock()),product_type='camera',serial_no='synthetic',
-            video_queue=deque(),audio_queue=deque())
+            video_queue=deque(),audio_queue=deque(),_p2p_start_attempt=None)
         camera._retire_failed_p2p_start=MethodType(retire,camera)
         camera.stop_livestream=MethodType(stop,camera)
         if failure:
@@ -524,7 +524,7 @@ def test_api_retry_retirement_cannot_race_a_new_user_start(new_rtsp, failed_rtsp
             _initiate_start_stream=initiate,p2p_streamer=SimpleNamespace(retry=True,start=AsyncMock()),
             stream_future=None,stream_checker=None,_check_live_stream=AsyncMock(),
             api=SimpleNamespace(stop_livestream=stop_remote,stop_rtsp_livestream=stop_remote),product_type='camera',serial_no='synthetic',
-            video_queue=deque(),audio_queue=deque())
+            video_queue=deque(),audio_queue=deque(),_p2p_start_attempt=None)
         camera._retire_failed_p2p_start=MethodType(retire,camera);camera.stop_livestream=MethodType(stop,camera)
         camera._retire_failed_rtsp_start=MethodType(method(path,'_retire_failed_rtsp_start',ns),camera)
         camera.stop_rtsp_livestream=MethodType(method(path,'stop_rtsp_livestream',ns),camera)
@@ -606,7 +606,7 @@ def make_live_admission_fixture(*, model="T817L", station_model="T9000", limit=0
     product = SimpleNamespace(
         model=model, properties={"stationSerialNumber": "hub"}, stream_status=status.IDLE,
         _stream_start_lock=asyncio.Lock(), _stream_generation=0,
-        _initiate_start_stream=AsyncMock(return_value=True),
+        _initiate_start_stream=AsyncMock(return_value=True), api=SimpleNamespace(queued_c31_livestream=False),
         _retire_failed_p2p_start=AsyncMock(), p2p_streamer=SimpleNamespace(start=AsyncMock()),
         _check_live_stream=AsyncMock(), start_rtsp_livestream=AsyncMock(return_value=True),
     )
@@ -814,5 +814,264 @@ def test_mjpeg_waits_for_relay_before_opening_ffmpeg():
         proxy.assert_not_awaited()
         assert camera._active_proxy_viewers == 0
         camera._schedule_p2p_stream_stop.assert_called_once()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("outcome", ["media", "failure", "timeout", "stop"])
+def test_owned_queued_c31_media_deadline_and_attempt_correlation(outcome):
+    from collections import deque
+    from logging import getLogger
+    from uuid import UUID
+
+    async def exercise():
+        path = "custom_components/eufy_security/eufy_security_api/camera.py"
+        status = SimpleNamespace(IDLE="idle", PREPARING="preparing", STREAMING="streaming")
+        identifier = UUID(hex="a" * 32)
+        ns = dict(
+            asyncio=asyncio, Event=object, StreamStatus=status, StreamProvider=SimpleNamespace(P2P="p2p"),
+            uuid4=lambda: identifier, QUEUED_C31_START_TIMEOUT_SECONDS=0.06, _LOGGER=getLogger("test"),
+        )
+        start = method(path, "_initiate_queued_c31_start", ns)
+        started = method(path, "_handle_livestream_started", ns)
+        failed = method(path, "_handle_livestream_start_failed", ns)
+        stop = method(path, "stop_livestream", ns)
+        acked = asyncio.Event()
+
+        async def accept(*args, **kwargs):
+            assert kwargs == {"start_attempt": identifier.hex}
+            acked.set()
+
+        remote_stop = AsyncMock()
+        camera = SimpleNamespace(
+            set_stream_provider=Mock(), p2p_started_event=asyncio.Event(), product_type="camera",
+            api=SimpleNamespace(start_livestream=accept, stop_livestream=remote_stop),
+            serial_no="fixture", stream_status=status.IDLE, stream_future=None, stream_checker=None,
+            _p2p_start_attempt=None, _stream_generation=0, p2p_streamer=SimpleNamespace(retry=None),
+            video_queue=deque(), audio_queue=deque(),
+        )
+        task = asyncio.create_task(start(camera))
+        await acked.wait()
+        assert camera.stream_status == status.PREPARING
+        assert not task.done()
+
+        unrelated = SimpleNamespace(data={"startAttempt": "b" * 32, "reason": "station_busy"})
+        await started(camera, unrelated)
+        await failed(camera, unrelated)
+        assert not camera.p2p_started_event.is_set()
+
+        event = SimpleNamespace(data={"startAttempt": identifier.hex, "reason": "station_busy"})
+        if outcome == "media":
+            await started(camera, event)
+        elif outcome == "failure":
+            await failed(camera, event)
+        elif outcome == "stop":
+            await stop(camera)
+            await started(camera, event)  # Delayed packet must not resurrect the source.
+        assert await task is (outcome == "media")
+        if outcome == "stop":
+            assert camera.stream_status == status.IDLE
+            remote_stop.assert_awaited_once_with("camera", "fixture", start_attempt=identifier.hex)
+
+    asyncio.run(exercise())
+
+
+def test_queue_capability_is_used_only_for_an_explicit_c31_live_start():
+    async def exercise():
+        camera, start, _ = make_live_admission_fixture()
+        camera.product.api.queued_c31_livestream = True
+        camera.product._initiate_queued_c31_start = AsyncMock(return_value=True)
+        await start(camera)
+        camera.product._initiate_queued_c31_start.assert_awaited_once()
+        camera.product._initiate_start_stream.assert_not_awaited()
+
+        automatic, _, _ = make_live_admission_fixture()
+        automatic.product.api.queued_c31_livestream = True
+        automatic.product._initiate_queued_c31_start = AsyncMock(return_value=True)
+        assert await automatic.product.start_livestream()
+        automatic.product._initiate_start_stream.assert_awaited_once()
+        automatic.product._initiate_queued_c31_start.assert_not_awaited()
+
+    asyncio.run(exercise())
+
+def make_owned_preview_fixture():
+    from collections import deque
+    import logging
+
+    status = SimpleNamespace(IDLE="idle", PREPARING="preparing", STREAMING="streaming")
+    ns = dict(asyncio=asyncio, StreamStatus=status, ServiceValidationError=ValueError, _LOGGER=logging.getLogger("test"),
+              _OWNED_PREVIEW_CANCEL_WINDOW_SECONDS=90)
+    camera = SimpleNamespace(
+        product=SimpleNamespace(model="T817L", properties={"stationSerialNumber": "hub"},
+            stream_status=status.IDLE, api=SimpleNamespace(queued_c31_livestream=True),
+            _p2p_start_attempt=None, stop_livestream=AsyncMock()),
+        coordinator=SimpleNamespace(stations={"hub": SimpleNamespace(model="T9000")}),
+        _owned_preview=None, _owned_preview_stopping=None, _cancelled_previews=deque(maxlen=64),
+        _active_proxy_viewers=0, _start_livestream=AsyncMock(),
+        _cancel_pending_stream_stop=Mock(), _stop_hass_streaming=AsyncMock(),
+        async_write_ha_state=Mock(),
+    )
+    for name in ("_is_c31_on_pro", "_current_owned_preview", "_start_owned_preview", "_stop_owned_preview"):
+        node = next(node for node in ast.walk(ast.parse((ROOT / "custom_components/eufy_security/camera.py").read_text()))
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name)
+        exec(compile(ast.Module(body=[node], type_ignores=[]), "camera.py", "exec"), ns)
+        setattr(camera, name, MethodType(ns[name], camera))
+    return camera
+
+
+def test_owned_preview_stop_before_start_cancels_only_matching_admin_attempt():
+    async def exercise():
+        camera = make_owned_preview_fixture()
+        attempt = "a" * 32
+        await camera._stop_owned_preview("admin-one", attempt)
+        with pytest.raises(ValueError, match="cancelled"):
+            await camera._start_owned_preview("admin-one", attempt)
+        camera._start_livestream.assert_not_awaited()
+        await camera._start_owned_preview("admin-two", attempt)
+        camera._start_livestream.assert_awaited_once_with(attempt_id=attempt)
+
+    asyncio.run(exercise())
+
+
+def test_owned_preview_wrong_owner_and_duplicate_stop_do_not_interrupt_cleanup():
+    async def exercise():
+        camera = make_owned_preview_fixture()
+        pending, cleanup_started, cleanup_done = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        cancellations = []
+
+        async def wait_for_index(*, attempt_id):
+            assert attempt_id == "b" * 32
+            pending.set()
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                cancellations.append(attempt_id)
+                cleanup_started.set()
+                await cleanup_done.wait()
+                raise
+
+        camera._start_livestream.side_effect = wait_for_index
+        start = asyncio.create_task(camera._start_owned_preview("owner", "b" * 32))
+        await pending.wait()
+        await camera._stop_owned_preview("wrong-owner", "b" * 32)
+        assert not start.done()
+        stop = asyncio.create_task(camera._stop_owned_preview("owner", "b" * 32))
+        await cleanup_started.wait()
+        await camera._stop_owned_preview("owner", "b" * 32)
+        assert not start.done()
+        cleanup_done.set()
+        await stop
+        assert start.cancelled() and cancellations == ["b" * 32]
+        camera.product.stop_livestream.assert_not_awaited()
+
+    asyncio.run(exercise())
+
+
+def test_owned_preview_stop_never_retires_a_different_active_attempt():
+    async def exercise():
+        camera = make_owned_preview_fixture()
+
+        async def media(*, attempt_id):
+            camera.product.stream_status = "streaming"
+            camera.product._p2p_start_attempt = attempt_id
+
+        camera._start_livestream.side_effect = media
+        await asyncio.create_task(camera._start_owned_preview("owner", "a" * 32))
+        await camera._stop_owned_preview("owner", "b" * 32)
+        camera.product.stop_livestream.assert_not_awaited()
+        await camera._stop_owned_preview("owner", "a" * 32)
+        await camera._stop_owned_preview("owner", "a" * 32)
+        camera.product.stop_livestream.assert_awaited_once()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("mode", ["owner", "wrong_owner", "non_admin", "no_boundary"])
+def test_owned_preview_sse_repackages_only_the_current_admin_stream(mode):
+    import base64
+    import re
+    from email.message import Message
+
+    class HTTPError(Exception):
+        def __init__(self, *, text=None):
+            super().__init__(text)
+
+    errors_by_name = {
+        name: type(name, (HTTPError,), {})
+        for name in ("HTTPForbidden", "HTTPBadRequest", "HTTPNotFound", "HTTPConflict",
+                     "HTTPBadGateway", "HTTPGatewayTimeout")
+    }
+
+    async def exercise():
+        class Camera:
+            pass
+
+        camera = Camera()
+        owner = ("owner", "a" * 32)
+        camera._current_owned_preview = lambda: (owner, None)
+        camera.is_streaming = True
+        camera._active_proxy_viewers = 0
+        camera.ffmpeg = SimpleNamespace(binary="fixture-ffmpeg", ffmpeg_stream_content_type=(
+            'multipart/x-mixed-replace; boundary="stale_cached_boundary"'
+        ))
+        camera.stream_source = AsyncMock(return_value="rtsp://fixture")
+        camera.product = SimpleNamespace(wait_for_live_relay=AsyncMock(return_value=True))
+        parts = [b"--fixture_", b"boundary\r\n", b"\xff\xd8\xfffixture-jpeg\xff\xd9", b""]
+        if mode == "no_boundary":
+            parts = [b"not a multipart stream", b""]
+        reader = SimpleNamespace(read=AsyncMock(side_effect=parts))
+        stream = SimpleNamespace(open_camera=AsyncMock(), get_reader=AsyncMock(return_value=reader),
+                                 close=AsyncMock())
+        allocate = Mock(return_value=stream)
+
+        class Response:
+            prepared = False
+
+            def __init__(self, *, headers):
+                self.headers = headers
+                self.parts = []
+
+            async def prepare(self, _):
+                self.prepared = True
+
+            async def write(self, data):
+                self.parts.append(data)
+
+        fake_web = SimpleNamespace(StreamResponse=Response, Request=object, **errors_by_name)
+        path = ROOT / "custom_components/eufy_security/http.py"
+        definition = next(node for node in ast.parse(path.read_text()).body
+                          if isinstance(node, ast.ClassDef) and node.name == "OwnedPreviewView")
+        get = next(node for node in definition.body if isinstance(node, ast.AsyncFunctionDef))
+        get.body = [node for node in get.body if not isinstance(node, ast.ImportFrom)]
+        ns = dict(asyncio=asyncio, base64=base64, re=re, Message=Message, web=fake_web,
+                  HomeAssistantView=object, KEY_HASS_USER="user", KEY_HASS="hass",
+                  CameraMjpeg=allocate, EufySecurityCamera=Camera, HomeAssistantError=ValueError,
+                  get_camera_from_entity_id=lambda hass, entity: camera)
+        exec(compile(ast.Module(body=[definition], type_ignores=[]), str(path), "exec"), ns)
+
+        class Request(dict):
+            app = {"hass": object()}
+            query = {"attempt_id": "a" * 32}
+
+        request = Request(user=SimpleNamespace(id="other" if mode == "wrong_owner" else "owner",
+                                               is_admin=mode != "non_admin"))
+        view = ns["OwnedPreviewView"]()
+        errors = {"non_admin": "HTTPForbidden", "wrong_owner": "HTTPConflict",
+                  "no_boundary": "HTTPBadGateway"}
+        if mode in errors:
+            with pytest.raises(errors_by_name[errors[mode]]):
+                await view.get(request, "camera.fixture")
+            if mode == "no_boundary":
+                stream.open_camera.assert_awaited_once_with("rtsp://fixture")
+            else:
+                stream.open_camera.assert_not_awaited()
+        else:
+            response = await view.get(request, "camera.fixture")
+            assert response.headers["Content-Type"] == "text/event-stream"
+            assert response.parts[0] == b"event: boundary\ndata: fixture_boundary\n\n"
+            assert b"".join(base64.b64decode(part[6:].strip()) for part in response.parts[1:]) == b"".join(parts)
+            stream.open_camera.assert_awaited_once_with("rtsp://fixture")
+        assert camera._active_proxy_viewers == 0
+        assert stream.close.await_count == int(mode in {"owner", "no_boundary"})
 
     asyncio.run(exercise())

@@ -12,6 +12,7 @@ class OutgoingMessageToParameter(Enum):
 
     schemaVersion = "schema_version"
     serialNumber = "serial_no"
+    startAttempt = "start_attempt"
     deviceSN = "device_serial_no"
     name = "name"
     value = "value"
@@ -169,10 +170,12 @@ class OutgoingMessageType(Enum):
     start_livestream = {
         MessageField.DUMMY: auto(),
         MessageField.DOMAIN: EventSourceType.device,
+        MessageField.START_ATTEMPT: None,
     }
     stop_livestream = {
         MessageField.DUMMY: auto(),
         MessageField.DOMAIN: EventSourceType.device,
+        MessageField.START_ATTEMPT: None,
     }
     is_livestreaming = {
         MessageField.DUMMY: auto(),
@@ -276,6 +279,9 @@ class OutgoingMessage:
                 )
             except KeyError:
                 pass
+
+        if self._message.get(MessageField.START_ATTEMPT.value) is None:
+            self._message.pop(MessageField.START_ATTEMPT.value, None)
 
         default_domain = message_type.value[MessageField.DOMAIN]
         if default_domain in [

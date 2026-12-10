@@ -55,6 +55,7 @@ class ApiClient:
         )
         self._on_error_callback = on_error_callback
         self._result_futures: dict[str, asyncio.Future] = {}
+        self.queued_c31_livestream = False
         self._devices: dict = None
         self._stations: dict = None
         self._pending_product_events: list[Event] = []
@@ -123,6 +124,10 @@ class ApiClient:
         self._captcha_future = asyncio.get_running_loop().create_future()
         self._mfa_future = asyncio.get_running_loop().create_future()
         result = await self._start_listening()
+        capabilities = result[MessageField.STATE.value].get("capabilities")
+        self.queued_c31_livestream = (
+            isinstance(capabilities, dict) and capabilities.get("queuedC31Livestream") is True
+        )
         _LOGGER.debug("_set_products 2")
 
         if (
@@ -532,16 +537,24 @@ class ApiClient:
         )
         return result[MessageField.CONNECTED.value]
 
-    async def start_livestream(self, product_type: ProductType, serial_no: str) -> None:
-        """Process start p2p livestream call"""
+    async def start_livestream(
+        self, product_type: ProductType, serial_no: str, *, start_attempt: str | None = None
+    ) -> None:
+        """Start a legacy or request-owned P2P livestream."""
         await self._send_message_get_response(
-            OutgoingMessage(OutgoingMessageType.start_livestream, serial_no=serial_no)
+            OutgoingMessage(
+                OutgoingMessageType.start_livestream, serial_no=serial_no, start_attempt=start_attempt
+            )
         )
 
-    async def stop_livestream(self, product_type: ProductType, serial_no: str) -> None:
-        """Process stop p2p livestream call"""
+    async def stop_livestream(
+        self, product_type: ProductType, serial_no: str, *, start_attempt: str | None = None
+    ) -> None:
+        """Stop this client’s P2P livestream or matching queued request."""
         await self._send_message_get_response(
-            OutgoingMessage(OutgoingMessageType.stop_livestream, serial_no=serial_no)
+            OutgoingMessage(
+                OutgoingMessageType.stop_livestream, serial_no=serial_no, start_attempt=start_attempt
+            )
         )
 
     async def _get_is_p2p_streaming(
@@ -840,6 +853,7 @@ class ApiClient:
         _LOGGER.debug("on_open - executed")
 
     def _on_close(self, future=None) -> None:
+        self.queued_c31_livestream = False
         exception = (
             future.exception()
             if future is not None and future.done() and not future.cancelled()

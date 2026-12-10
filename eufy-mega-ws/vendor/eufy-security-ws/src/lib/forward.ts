@@ -254,6 +254,9 @@ export class EventForwarder {
                 source: "device",
                 event: DeviceEvent.livestreamStarted,
                 serialNumber: serialNumber,
+                ...(client.livestreamAttempts.has(serialNumber) && {
+                  startAttempt: client.livestreamAttempts.get(serialNumber),
+                }),
               });
             }
           });
@@ -318,8 +321,12 @@ export class EventForwarder {
                 source: "device",
                 event: DeviceEvent.livestreamStopped,
                 serialNumber: serialNumber,
+                ...(client.livestreamAttempts.has(serialNumber) && {
+                  startAttempt: client.livestreamAttempts.get(serialNumber),
+                }),
               });
             }
+            client.livestreamAttempts.delete(serialNumber);
             client.receiveLivestream[serialNumber] = false;
             DeviceMessageHandler.removeStreamingDevice(
               station.getSerial(),

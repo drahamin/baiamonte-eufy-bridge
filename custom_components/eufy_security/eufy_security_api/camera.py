@@ -4,8 +4,14 @@ import logging
 from collections import deque
 from collections.abc import Callable
 from enum import Enum
+from uuid import uuid4
 
-from .const import GO2RTC_RTSP_PORT, STREAM_START_TIMEOUT_SECONDS, MessageField
+from .const import (
+    GO2RTC_RTSP_PORT,
+    QUEUED_C31_START_TIMEOUT_SECONDS,
+    STREAM_START_TIMEOUT_SECONDS,
+    MessageField,
+)
 from .event import Event
 from .exceptions import (
     CameraRTSPStreamNotEnabled,
@@ -85,6 +91,8 @@ class Camera(Device):
         self.stream_future = None
         self.stream_checker = None
         self._live_relay_start = None
+        self._p2p_start_attempt: str | None = None
+        self._p2p_start_failed = False
         self._stream_generation = 0
         self.stream_stopped_listener = None
 
@@ -112,6 +120,8 @@ class Camera(Device):
     async def _handle_livestream_started(self, event: Event):
         # automatically find this function for respective event
         _LOGGER.debug("Livestream started")
+        if event.data.get("startAttempt") != self._p2p_start_attempt:
+            return
         if self.stream_status == StreamStatus.IDLE and self._stream_generation:
             # A command can complete after its caller timed out or stopped it.
             # Do not resurrect the retired capture or its relay worker.
@@ -130,6 +140,13 @@ class Camera(Device):
     async def _handle_livestream_stopped(self, event: Event):
         # automatically find this function for respective event
         _LOGGER.debug("Livestream stopped")
+        if event.data.get("startAttempt") != self._p2p_start_attempt:
+            return
+        if self._p2p_start_attempt is not None and self.stream_status == StreamStatus.PREPARING:
+            self._p2p_start_failed = True
+            self.p2p_started_event.set()
+        else:
+            self._p2p_start_attempt = None
         self.stream_status = StreamStatus.IDLE
         self.video_queue = deque()
         self.audio_queue = deque()
@@ -137,6 +154,17 @@ class Camera(Device):
             self._snapshot_capture.close()
         if self.stream_stopped_listener is not None:
             await self.stream_stopped_listener()
+
+    async def _handle_livestream_start_failed(self, event: Event):
+        attempt = self._p2p_start_attempt
+        if attempt is None or event.data.get("startAttempt") != attempt or self.stream_status != StreamStatus.PREPARING:
+            return
+        self._p2p_start_failed = True
+        self.p2p_started_event.set()
+        if event.data.get("reason") == "station_busy":
+            _LOGGER.info("HomeBase stayed busy during the queued C31 preview")
+        else:
+            _LOGGER.info("Queued C31 preview failed before media")
 
     async def _handle_rtsp_livestream_started(self, event: Event):
         # automatically find this function for respective event
@@ -232,6 +260,7 @@ class Camera(Device):
     async def _initiate_start_stream(self, stream_type) -> bool:
         self.set_stream_provider(stream_type)
         self.stream_status = StreamStatus.PREPARING
+        self._p2p_start_attempt = None
         self.stream_debug = "info - send command to add-on"
         _LOGGER.debug(f"_initiate_start_stream - {self.stream_debug} - {stream_type}")
         event = None
@@ -260,6 +289,23 @@ class Camera(Device):
         except asyncio.TimeoutError:
             self.stream_debug = "error - no first video before startup deadline"
             _LOGGER.debug(f"_initiate_start_stream - {self.stream_debug}")
+            return False
+
+    async def _initiate_queued_c31_start(self, attempt: str | None = None) -> bool:
+        self.set_stream_provider(StreamProvider.P2P)
+        self.stream_status = StreamStatus.PREPARING
+        attempt = attempt or uuid4().hex
+        self._p2p_start_attempt = attempt
+        self._p2p_start_failed = False
+        self.p2p_started_event.clear()
+        try:
+            # One budget includes both acknowledgement and the first media event.
+            async with asyncio.timeout(QUEUED_C31_START_TIMEOUT_SECONDS):
+                await self.api.start_livestream(self.product_type, self.serial_no, start_attempt=attempt)
+                await self.p2p_started_event.wait()
+                return not self._p2p_start_failed and self._p2p_start_attempt == attempt
+        except TimeoutError:
+            self.stream_debug = "error - queued C31 start exceeded its first-frame deadline"
             return False
 
     async def _check_live_stream(self, *, restart_on_relay_error=True):
@@ -292,14 +338,22 @@ class Camera(Device):
                     f"async_restart_livestream - start live stream end - {self.p2p_streamer.retry}"
                 )
 
-    async def start_livestream(self, *, on_admitted: Callable[[], None] | None = None) -> bool:
+    async def start_livestream(
+        self, *, on_admitted: Callable[[], None] | None = None, attempt_id: str | None = None,
+    ) -> bool:
         """Start P2P after this request acquires the product lock."""
         async with self._stream_start_lock:
             if on_admitted is not None:
                 on_admitted()
             generation = self._stream_generation
             try:
-                started = await self._initiate_start_stream(StreamProvider.P2P)
+                if on_admitted is not None and self.api.queued_c31_livestream:
+                    started = (
+                        await self._initiate_queued_c31_start(attempt_id)
+                        if attempt_id is not None else await self._initiate_queued_c31_start()
+                    )
+                else:
+                    started = await self._initiate_start_stream(StreamProvider.P2P)
             except BaseException as exc:
                 if generation == self._stream_generation:
                     code = getattr(exc, "error_code", None)
@@ -356,9 +410,17 @@ class Camera(Device):
             for task in (self.stream_checker, self.stream_future):
                 if task is not None and task is not current and not task.done():
                     task.cancel()
+        attempt = self._p2p_start_attempt
+        self._p2p_start_attempt = None
+        if attempt is not None and self.stream_status == StreamStatus.PREPARING:
+            self._p2p_start_failed = True
+            self.p2p_started_event.set()
         try:
             # Send even if locally idle: the remote start may have arrived late.
-            await self.api.stop_livestream(self.product_type, self.serial_no)
+            if attempt is not None:
+                await self.api.stop_livestream(self.product_type, self.serial_no, start_attempt=attempt)
+            else:
+                await self.api.stop_livestream(self.product_type, self.serial_no)
         finally:
             self.stream_status = StreamStatus.IDLE
             self.video_queue.clear()

@@ -1,3 +1,33 @@
+start_owned_preview:
+  name: Start an owned C31 preview
+  description: Administrator only. Queues one preview on a C31 attached to HomeBase Pro.
+  target:
+    entity:
+      domain: camera
+      integration: eufy_security
+  fields:
+    attempt_id:
+      name: Preview request ID
+      description: A unique 32-character lowercase hexadecimal ID.
+      required: true
+      selector:
+        text:
+
+stop_owned_preview:
+  name: Stop an owned C31 preview
+  description: Administrator only. Stops only the matching preview started by the same administrator.
+  target:
+    entity:
+      domain: camera
+      integration: eufy_security
+  fields:
+    attempt_id:
+      name: Preview request ID
+      description: The same ID used to start this preview.
+      required: true
+      selector:
+        text:
+
 live_diagnostic:
   name: Run isolated C31 live diagnostic
   description: Administrator only. Tests one configured camera and returns packet counts, timing, and cleanup status without returning footage.

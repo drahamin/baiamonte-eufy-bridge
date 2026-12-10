@@ -8391,15 +8391,15 @@ export class Station extends TypedEmitter<StationEvents> {
   }
 
   /** Reserve the next HomeBase media slot for one C31 preview without stopping the active read. */
-  public deferC31LiveForCurrentRead(device: Device): { ready: Promise<boolean>; release: () => void } | undefined {
+  public deferC31LiveForCurrentRead(device: Device, queued = false): { ready: Promise<boolean>; release: () => void } | undefined {
     const operation = this.proOperation;
     if (device.getStationSerial() !== this.getSerial() || device.getModel() !== "T817L" ||
         !this.isStationHomeBasePro()) return undefined;
     if (this.proLiveWaitingForRead) throw new StationBusyError();
     if (!this.proReadCompletion || (operation !== "stored-image" && operation !== "event-index")) return undefined;
     this.proLiveWaitingForRead = true;
-    // Keep the handoff within the companion's 30-second command response budget.
-    const waitMs = operation === "event-index" ? 20_000 : 5_000;
+    // Acknowledged reservations can outlive the legacy WebSocket response budget.
+    const waitMs = operation === "event-index" ? (queued ? 32_000 : 20_000) : 5_000;
     rootHTTPLogger.info("HomeBase Pro C31 preview waiting for its media slot", { operation, waitMs });
     let timer: NodeJS.Timeout | undefined;
     let cancelWait!: (ready: boolean) => void;

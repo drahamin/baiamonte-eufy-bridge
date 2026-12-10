@@ -80,10 +80,12 @@ export interface IncomingCommandDeviceSetProperty extends IncomingCommandDeviceB
 export interface IncomingCommandDeviceStartLivestream extends IncomingCommandDeviceBase {
   command: DeviceCommand.startLivestream;
   exclusive?: boolean;
+  startAttempt?: string;
 }
 
 export interface IncomingCommandDeviceStopLivestream extends IncomingCommandDeviceBase {
   command: DeviceCommand.stopLivestream;
+  startAttempt?: string;
 }
 
 export interface IncomingCommandDeviceIsLiveStreaming extends IncomingCommandDeviceBase {
