@@ -463,3 +463,8 @@ homebase_tables:
       name: Optional HomeBase serial
       selector:
         text:
+    recording_date:
+      name: S380 recording date
+      description: A calendar date in the selected S380 HomeBase's local timezone. Requires its station serial.
+      selector:
+        date:

@@ -68,7 +68,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         user = await hass.auth.async_get_user(call.context.user_id) if call.context.user_id else None
         if user is None or not user.is_admin:
             raise Unauthorized()
-        return await _coordinator(hass).homebase_tables(**call.data)
+        try:
+            return await _coordinator(hass).homebase_tables(**call.data)
+        except ValueError as exc:
+            raise ServiceValidationError(str(exc)) from exc
 
     async def handle_refresh_storage(call: ServiceCall) -> dict:
         return await _coordinator(hass).refresh_homebase_storage(
@@ -88,6 +91,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         schema=vol.Schema({
             vol.Optional("days", default=1): vol.All(vol.Coerce(int), vol.Range(min=1, max=31)),
             vol.Optional("station_serial", default=""): cv.string,
+            vol.Optional("recording_date"): cv.date,
         }),
         supports_response=SupportsResponse.ONLY,
     )

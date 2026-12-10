@@ -1,4 +1,4 @@
-/** Bounded PRIV1 control worker. Native metadata and stored images only; no live start commands. */
+/** Bounded native worker for evidence, saved playback and the separate opted-in C31 media route. */
 import readline from "node:readline";
 import { createC31Motion, openC31Media } from "./native_c31_live.mjs";
 import fs from "node:fs";
@@ -9,6 +9,8 @@ import {
   nativeInputs,
   readOnlyQuery,
   nativeCommandBody,
+  nativeRecordingCommand,
+  nativePlaybackFrames,
   nativeReply,
   writeWorkerMessage,
 } from "./native_rtc_protocol.mjs";
@@ -67,6 +69,12 @@ let signal,
   closeNativeLive,
   nativeMotion,
   nativeMotionPending = false,
+  recordingConfig,
+  recordingStarted = false,
+  recordingAccepted = false,
+  recordingStopped = false,
+  bufferedPlayback = [],
+  bufferedPlaybackBytes = 0,
   initialized = false,
   ready = false,
   pending = 0,
@@ -125,6 +133,10 @@ function cacheScope(c, host, domain, user) {
 async function initialize(c) {
   if (initialized) throw Error("Already initialized");
   initialized = true;
+  if ((c.mode === "recording") !== (c.nativeRecording === true) ||
+      (c.nativeRecording === true && (c.nativeLive || c.nativePtz))) {
+    throw Error("Invalid native playback mode");
+  }
   // Existing authenticated account only. No new login, push registration, or face matching.
   const state = JSON.parse(fs.readFileSync(c.persistentPath, "utf8"));
   const auth = state.megaApi?.user_id ? state.megaApi : state.httpApi;
@@ -211,6 +223,12 @@ async function initialize(c) {
         fail: () => finish(1),
       };
     }
+    if (c.mode === "recording") {
+      recordingConfig = c;
+      clearTimeout(watchdog);
+      watchdog = setTimeout(() => finish(1), 114000);
+      watchdog.unref();
+    }
     const version =
       Number(String(c.nativeRtc.main_sw_version || "").replace(/\./g, "")) || 0;
     channel = priv1(signal, {
@@ -227,7 +245,24 @@ async function initialize(c) {
       if (diagnosticKinds.has(kind))
         counts[kind] = Math.min(1000000, (counts[kind] || 0) + 1);
     });
+    if (recordingConfig) {
+      const readPlayback = nativePlaybackFrames((frame) => {
+        if (recordingAccepted) {
+          output({ event: "frame", link: 4, data: frame.toString("base64") });
+        } else {
+          bufferedPlaybackBytes += frame.length;
+          if (bufferedPlaybackBytes > 2 * 1024 * 1024 || bufferedPlayback.length >= 64) return finish(1);
+          bufferedPlayback.push(frame);
+        }
+      });
+      channel.on("link", (link, bytes) => {
+        if (link !== 4 || !recordingStarted || recordingStopped || closing) return;
+        try { readPlayback(bytes); }
+        catch { finish(1); }
+      });
+    }
     channel.on("notify", (cmd, body, head) => {
+      if (recordingConfig) return;
       const tag =
         cmd === 1306
           ? "table_reply"
@@ -267,6 +302,31 @@ async function initialize(c) {
   });
   await signal.start();
 }
+function storedPlayback(frame) {
+  const stop = recordingStarted;
+  if (stop && (!recordingAccepted || recordingStopped)) return finish(1);
+  const request = nativeRecordingCommand(frame, recordingConfig, stop);
+  if (stop) recordingStopped = true;
+  else recordingStarted = true;
+  void channel.command(1700, request.body, request.channel, request.flag).then((reply) => {
+    if (closing || stop) return;
+    if (reply.length < 4) return finish(1);
+    const header = Buffer.from(frame.subarray(0, 16));
+    header.writeUInt32LE(reply.length, 6);
+    output({ event: "frame", link: 0, data: Buffer.concat([header, reply]).toString("base64") });
+    if (reply.readInt32LE(0) === 0) {
+      recordingAccepted = true;
+      for (const retained of bufferedPlayback) {
+        output({ event: "frame", link: 4, data: retained.toString("base64") });
+      }
+    }
+    bufferedPlayback = [];
+    bufferedPlaybackBytes = 0;
+  }).catch(() => {
+    if (!closing && !stop) finish(1);
+  });
+}
+
 function command(m) {
   if (
     !ready ||
@@ -277,6 +337,10 @@ function command(m) {
     return finish(1);
   const frame = decodePortalFrame(Buffer.from(m.data, "base64"));
   if (!frame) return finish(1);
+  if (recordingConfig) {
+    try { return storedPlayback(frame); }
+    catch { return finish(1); }
+  }
   const cmd = frame.readUInt16LE(4),
     body = frame.subarray(16);
   // Only the existing evidence/table/image queries are accepted on this transport.

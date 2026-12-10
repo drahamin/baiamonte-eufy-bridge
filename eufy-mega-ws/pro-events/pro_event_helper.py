@@ -1871,7 +1871,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
     }
 
 
-def load_native_runner(*, live=False):
+def load_native_runner(*, live=False, recording=False):
     # HA's isolated/safe-path Python may omit the script directory from sys.path.
     # Resolve only this shipped sibling, never a working-directory module.
     import importlib.util
@@ -1882,6 +1882,8 @@ def load_native_runner(*, live=False):
         raise ImportError("Native RTC adapter is unavailable")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    if recording:
+        return module.run_native_recording
     return module.run_native_live if live else module.run_native
 
 
@@ -1897,6 +1899,11 @@ async def run_with_native(config: dict[str, Any]) -> dict[str, Any]:
         import sys
         return await load_native_runner(live=True)(config, sys.modules[__name__])
     if config.get("mode") == "recording":
+        if config.get("nativeRecording") is True:
+            if not config.get("nativeRtc"):
+                raise RuntimeError("Native RTC saved-recording route unavailable")
+            import sys
+            return await load_native_runner(recording=True)(config, sys.modules[__name__])
         return await run_recording_with_recovery(config)
     if config.get("mode") in {"snapshot", "live"}:
         if config.get("mode") == "live" or config.get("c31OfferRecovery") is True:
