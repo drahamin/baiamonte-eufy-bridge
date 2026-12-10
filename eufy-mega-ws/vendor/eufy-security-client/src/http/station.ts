@@ -364,7 +364,10 @@ export class Station extends TypedEmitter<StationEvents> {
       const read = this.s380HistoryRead;
       if (read) {
         if (combined ? String(transaction) !== read.fallback :
-          transaction != null && String(transaction) !== read.primary) return;
+          transaction != null && String(transaction) !== read.primary) {
+          rootHTTPLogger.info("Ignoring S380 history reply with unmatched transaction", { combined });
+          return;
+        }
         if (returnCode !== 0 && !combined) return; // Let the bounded alternate request try the hub.
         clearTimeout(read.timer);
         this.s380HistoryRead = undefined;
