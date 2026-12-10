@@ -1,3 +1,7 @@
+## 1.6.137 — Hand off the HomeBase Pro read slot to C31 previews
+
+Allow one C31 preview to wait up to twelve seconds for an active HomeBase event-index read to release its slot. Keep the stored-image wait at five seconds and preserve existing handling for all other operations. Log redacted worker start, first frame and early closure stages.
+
 ## 1.6.136 — Bounded recovery for late saved-playback handshakes
 
 Give an established ICE connection up to eight additional seconds to complete DTLS and open the command channel. Preserve the first attempt's connection status when the alternate call fails, without logging session credentials or changing recording validation.

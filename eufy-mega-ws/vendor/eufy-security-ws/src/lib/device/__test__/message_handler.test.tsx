@@ -59,7 +59,7 @@ function createMockStation(serial = "STATION001") {
     enableDevice: jest.fn(),
     lockDevice: jest.fn(),
     isLiveStreaming: jest.fn().mockReturnValue(false),
-    deferC31LiveForStoredImage: jest.fn(),
+    deferC31LiveForCurrentRead: jest.fn(),
     startLivestream: jest.fn(),
     stopLivestream: jest.fn(),
     isDownloading: jest.fn().mockReturnValue(false),
@@ -519,7 +519,7 @@ describe("DeviceMessageHandler", () => {
       "waits for a stored image and only starts a still-authorized preview (%s)",
       async (outcome) => {
         let releaseImage!: () => void;
-        mockStation.deferC31LiveForStoredImage.mockReturnValue(new Promise<void>((resolve) => {
+        mockStation.deferC31LiveForCurrentRead.mockReturnValue(new Promise<void>((resolve) => {
           releaseImage = resolve;
         }));
         const start = DeviceMessageHandler.handle(message, mockDriver, mockClient);
