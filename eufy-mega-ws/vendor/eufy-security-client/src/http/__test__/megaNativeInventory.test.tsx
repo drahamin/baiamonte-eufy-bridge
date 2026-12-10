@@ -6,6 +6,7 @@ import { summarizeE10OtaRecords } from "../otaDiagnostics";
 import { DeviceType, PropertyName } from "../types";
 import { Camera } from "../device";
 import { HTTPApi } from "../api";
+import { MegaHTTPApi } from "../megaApi";
 
 const host = {
   config: {},
@@ -397,14 +398,41 @@ it("selects a still only from the newest matching saved local event", () => {
   const other = { ...local, device_sn: "T8160FIXTURE002", start_time: now - 5 };
   const cloud = { ...local, storage_type: 2, start_time: now - 10 };
   expect(latestSharedLocalEvent([other, cloud, local], serial, now)).toEqual({
-    count: 1, cover: { time: now - 120, path: local.thumb_path },
+    count: 1, received: 3, exact: 2, local: 1, arrayFound: true,
+    cover: { time: now - 120, path: local.thumb_path },
   });
-  const newerWithoutStill = { ...local, thumb_path: "", start_time: now - 60 };
-  expect(latestSharedLocalEvent({ data: { records: [local, newerWithoutStill] } }, serial, now)).toEqual({ count: 2 });
+  const newerWithoutStill = { ...local, thumb_path: "", storage_type: "1", start_time: String(now - 60) };
+  expect(latestSharedLocalEvent({ data: { records: [local, newerWithoutStill] } }, serial, now)).toEqual({ count: 2, received: 2, exact: 2, local: 2, arrayFound: true });
   expect(latestSharedLocalEvent([
     local,
     { ...newerWithoutStill, storage_path: "/retained/example" },
-  ], serial, now)).toEqual({ count: 2, clipLocator: "local_reference" });
+  ], serial, now)).toEqual({ count: 2, received: 2, exact: 2, local: 2, arrayFound: true, clipLocator: "local_reference" });
+});
+
+it("distinguishes a missing Guest event envelope from a verified empty array", () => {
+  const now = 1796890500;
+  expect(latestSharedLocalEvent({ data: { unexpected: [] } }, sharedGuest.device_sn, now).arrayFound).toBe(false);
+  expect(latestSharedLocalEvent({ data: { records: [] } }, sharedGuest.device_sn, now).arrayFound).toBe(true);
+});
+
+it("passes the discovered Guest Home selector along with the exact camera", async () => {
+  const api = Object.create(MegaHTTPApi.prototype) as MegaHTTPApi;
+  const call = jest.fn().mockResolvedValue({ result: { code: 0, data: [] }, identity: {} });
+  Object.assign(api, {
+    authToken: "fixture",
+    hasValidSession: () => true,
+    clusterHost: () => "openapi-us-pr.eufy.com",
+    callWithIdentity: call,
+  });
+  await expect(api.getGuestLocalEventHistory(sharedGuest.device_sn, "guest-home")).resolves.toEqual([]);
+  expect(call).toHaveBeenLastCalledWith(
+    "security-app.eufylife.com", "/v3/event/app/get_all_video_record",
+    expect.objectContaining({ device_sn: sharedGuest.device_sn, house_id: "guest-home",
+      id_type: 1, shared: true, exclude_guest: false, storage: 1 }),
+    expect.any(AbortSignal), "fixture",
+  );
+  await api.getGuestLocalEventHistory(sharedGuest.device_sn);
+  expect(call.mock.lastCall?.[2].house_id).toBe("HOUSEID_ALL_DEVICE");
 });
 
 it("scopes the saved-event request to the discovered Home and filters unrelated cameras", async () => {
