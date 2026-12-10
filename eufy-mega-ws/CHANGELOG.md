@@ -1,3 +1,8 @@
+## 1.6.159 — Keep steering-enabled C31 video startup open for its first keyframe
+
+- After a matching zero start reply, give a steering-enabled C31 up to five seconds to deliver its first validated video keyframe. A zero reply still does not confirm a start.
+- Retain the current call and cancel the wait immediately when the viewer closes. Ordinary live video, steering commands and clip playback retain their existing handling.
+
 ## 1.6.157 — Discover one camera through a separate Guest account
 
 - Add an optional, isolated Eufy login for a camera already shared as Guest. The primary bridge account and its sessions stay in place.

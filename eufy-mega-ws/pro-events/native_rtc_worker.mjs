@@ -63,6 +63,7 @@ const diagnosticKinds = new Set([
   "pm_start_reply",
   "pm_start_accepted",
   "pm_start_rejected",
+  "pm_start_zero_video_grace",
   "pm_player_admin_matches_station",
   "pm_player_admin_differs_from_station",
   "pm_player_admin_empty",

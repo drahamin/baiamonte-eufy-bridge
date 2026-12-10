@@ -45,7 +45,7 @@ class NativeOracle:
                                     "recording_other_type2", "recording_other_type7", "recording_other_type62_63",
                                     "recording_other_unknown", "recording_other_playback_header", "recording_other_large"})
                     allowed.update({"ice_selected_direct", "ice_selected_relay",
-                                    "pm_start_reply", "pm_start_other_reply", "pm_start_accepted", "pm_start_rejected", "pm_video_rtp",
+                                    "pm_start_reply", "pm_start_other_reply", "pm_start_accepted", "pm_start_rejected", "pm_start_zero_video_grace", "pm_video_rtp",
                                     "pm_result_magnitude", "pm_result_negative", "pm_player_admin_matches_station",
                                     "pm_player_admin_differs_from_station", "pm_player_admin_empty",
                                     "pm_video_channel_rejected", "pm_video_auth_rejected"})

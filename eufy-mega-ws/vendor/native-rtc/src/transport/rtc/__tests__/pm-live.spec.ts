@@ -150,9 +150,12 @@ describe("RtcPmLiveStream", () => {
     ];
   }
 
-  function stream(gcm = true, start = START, logger?: Logger, diagnostic?: (kind: string) => void) {
+  function stream(gcm = true, start = START, logger?: Logger, diagnostic?: (kind: string) => void,
+                  waitForKeyframeAfterZeroStart = false) {
     const agent = fakeAgent();
-    const s = new RtcPmLiveStream(agent, { call: CALL, gcm, cmdGcm: gcm, start, stop: STOP, logger, diagnostic });
+    const s = new RtcPmLiveStream(agent, {
+      call: CALL, gcm, cmdGcm: gcm, start, stop: STOP, logger, diagnostic, waitForKeyframeAfterZeroStart,
+    });
     const errors: Error[] = [];
     const frames: LiveVideoFrame[] = [];
     s.on("error", (e) => errors.push(e)).on("video", (f) => frames.push(f));
@@ -354,6 +357,52 @@ describe("RtcPmLiveStream", () => {
     agent.emit("data", rtcpApp(ankeFrame(0, 1, xzyhReply(0))));
     await vi.advanceTimersByTimeAsync(1_100);
     expect(errors).toHaveLength(1);
+  });
+
+  it("lets a steering preview receive authenticated video after a matching zero without accepting zero", async () => {
+    const diagnostics: string[] = [];
+    const c = stream(true, START, undefined, (kind) => diagnostics.push(kind), true);
+    c.s.start();
+    c.agent.emit("connected");
+    c.agent.emit("data", rtcpApp(ankeFrame(0, 1, xzyhReply(0))));
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(diagnostics).toEqual(["pm_start_reply", "pm_start_rejected", "pm_start_zero_video_grace"]);
+    expect(c.frames).toHaveLength(0);
+    for (const packet of keyframe(100)) c.agent.emit("data", packet);
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(c.frames).toHaveLength(1);
+    expect(c.errors).toEqual([]);
+    expect(diagnostics).not.toContain("pm_start_accepted");
+  });
+
+  it("fails closed when the zero reply has no subsequent keyframe, and keeps negative replies immediate", async () => {
+    const empty = stream(true, START, undefined, undefined, true);
+    empty.s.start();
+    empty.agent.emit("connected");
+    empty.agent.emit("data", rtcpApp(ankeFrame(0, 1, xzyhReply(0))));
+    await vi.advanceTimersByTimeAsync(5_900);
+    expect(empty.errors).toEqual([]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(empty.errors).toHaveLength(1);
+
+    const negative = stream(true, START, undefined, undefined, true);
+    negative.s.start();
+    negative.agent.emit("connected");
+    negative.agent.emit("data", rtcpApp(ankeFrame(0, 1, xzyhReply(-2))));
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(negative.errors).toHaveLength(1);
+  });
+
+  it("allows the viewer to close while waiting for a video keyframe", async () => {
+    const c = stream(true, START, undefined, undefined, true);
+    c.s.start();
+    c.agent.emit("connected");
+    c.agent.emit("data", rtcpApp(ankeFrame(0, 1, xzyhReply(0))));
+    await vi.advanceTimersByTimeAsync(1_100);
+    c.s.stop();
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(c.frames).toEqual([]);
+    expect(c.errors).toEqual([]);
   });
 
   it("sends the stop as the next ANKE frame, inner cmd 1004", () => {
