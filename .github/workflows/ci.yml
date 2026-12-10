@@ -217,13 +217,33 @@ jobs:
       - name: Verify runtime TURN transport order
         run: |
           docker run --rm -i --entrypoint /opt/baiamonte-pro-events/venv/bin/python eufy-mega-ws:test - <<'PY'
+          import asyncio
           import runpy
+          from aioice import TransportPolicy
+          from aiortc import RTCConfiguration, RTCPeerConnection
           from aiortc.rtcicetransport import connection_kwargs
           helper = runpy.run_path("/opt/baiamonte-pro-events/pro_event_helper.py")
           grant = {"turn_user": "user", "turn_password": "password", "turn_addr": "relay.example.com", "turn_port": 3478}
           for prefer_tcp, expected in ((False, "udp"), (True, "tcp")):
               rows = helper["pro_turn_servers"](grant, prefer_tcp=prefer_tcp)
               assert connection_kwargs(rows)["turn_transport"] == expected
+
+          async def verify_relay_policy():
+              servers = helper["pro_turn_servers"](grant, prefer_tcp=True)
+              offer_peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+              answer_peer = RTCPeerConnection(RTCConfiguration(iceServers=servers))
+              try:
+                  offer_peer.createDataChannel("test")
+                  await answer_peer.setRemoteDescription(await offer_peer.createOffer())
+                  helper["require_recording_local_relay"](answer_peer)
+                  gatherer = answer_peer.sctp.transport.transport.iceGatherer
+                  assert gatherer.state == "new"
+                  assert gatherer._connection._transport_policy is TransportPolicy.RELAY
+              finally:
+                  await answer_peer.close()
+                  await offer_peer.close()
+
+          asyncio.run(verify_relay_policy())
           PY
 
       - name: Verify native worker input rejection

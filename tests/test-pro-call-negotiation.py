@@ -12,7 +12,7 @@ TREE = ast.parse(PATH.read_text())
 
 def namespace():
     ns = {"Any": object, "json": json, "re": re, "RTCIceServer": lambda **kw: SimpleNamespace(**kw)}
-    names = {"offer_sdp", "pro_offer_sdp", "pro_turn_servers", "pro_application_section", "pro_call_info", "compact_answer_setup", "recording_transport_counts"}
+    names = {"offer_sdp", "pro_offer_sdp", "pro_turn_servers", "pro_application_section", "pro_call_info", "compact_answer_setup", "recording_transport_counts", "recording_relay_sdp", "require_recording_local_relay"}
     nodes = [n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name in names]
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PATH), "exec"), ns)
     return ns
@@ -140,7 +140,7 @@ def test_recording_consumes_trickle_candidates_while_local_ice_gathers():
             websocket=messages(), parse_signal=lambda raw: raw, signalling_mode="call",
             log=lambda _: None, peer=Peer(), remote_description={}, pending_candidates=[],
             channels={}, attach=lambda _: None, RTCSessionDescription=SimpleNamespace,
-            RecordingCollector=RecordingCollector, collector=RecordingCollector(),
+            RecordingCollector=RecordingCollector, collector=RecordingCollector(), prefer_tcp_relay=False,
             asyncio=asyncio, add_candidate=add_candidate, complete_answer=complete_answer,
             answer_finished=lambda _: None,
         )
@@ -275,3 +275,30 @@ def test_recording_validation_logs_without_a_transport_object(decoder_fails):
     assert len(messages) == 1
     counts = json.loads(messages[0].split(": ", 1)[1])["counts"]
     assert (counts["decoded_frames"], counts["decode_error"]) == ((3, 2) if decoder_fails else (4, 0))
+
+
+def test_saved_relay_offer_keeps_only_routed_candidates_and_original_sdp_metadata():
+    host = "a=candidate:1 1 UDP 1 192.0.2.10 48001 typ host"
+    reflexive = "a=candidate:2 1 UDP 1 192.0.2.11 48002 typ srflx"
+    relay = "a=candidate:3 1 UDP 1 192.0.2.12 48003 typ relay raddr 192.0.2.11 rport 48002"
+    end = "a=end-of-candidates"
+    completed = FULL + "\r\n".join([host, reflexive, relay, end, ""])
+    assert namespace()["recording_relay_sdp"](completed) == FULL + relay + "\r\n" + end + "\r\n"
+
+
+def test_saved_relay_policy_is_set_before_the_control_peer_gathers():
+    ns = namespace()
+    ns["TransportPolicy"] = SimpleNamespace(RELAY="relay")
+
+    class Dtls:
+        def __init__(self):
+            connection = SimpleNamespace(_transport_policy="all")
+            self.transport = SimpleNamespace(iceGatherer=SimpleNamespace(state="new", _connection=connection))
+
+    transport = Dtls()
+    peer = SimpleNamespace(getTransceivers=lambda: [], sctp=SimpleNamespace(transport=transport))
+    ns["require_recording_local_relay"](peer)
+    assert transport.transport.iceGatherer._connection._transport_policy == "relay"
+    transport.transport.iceGatherer.state = "gathering"
+    with pytest.raises(RuntimeError, match="relay-only"):
+        ns["require_recording_local_relay"](peer)

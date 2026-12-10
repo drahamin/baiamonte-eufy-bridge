@@ -1,3 +1,7 @@
+## 1.6.139 — Use relay-only ICE on the saved-playback retry
+
+Use only the authorized TURN relay on the alternate WebRTC attempt for a stored HomeBase Pro recording. Keep the first attempt and all recording validation and live-camera behavior unchanged.
+
 ## 1.6.138 — Use the C31 camera member in its native live command
 
 Use the camera member for the PM start and stop payloads while authenticating the HomeBase session with the existing account. Include only bounded numeric start-result diagnostics and whether the camera member was present.
