@@ -37,6 +37,7 @@ function createMockDevice(
     getStationSerial: jest.fn().mockReturnValue(stationSerial),
     getModel: jest.fn().mockReturnValue("T817L"),
     getSerial: jest.fn().mockReturnValue(serial),
+    getRawDevice: jest.fn().mockReturnValue({}),
     getPropertiesMetadata: jest
       .fn()
       .mockReturnValue({ prop1: "metadata_raw" }),
@@ -438,6 +439,18 @@ describe("DeviceMessageHandler", () => {
         properties: { prop1: "value1" },
       });
     });
+  });
+
+  it("advertises saved images for the isolated Guest without a station lookup", async () => {
+    mockDevice.getRawDevice.mockReturnValue({ baiamonte_separate_guest_profile: true });
+    const result = await DeviceMessageHandler.handle({
+      command: DeviceCommand.getProperties, serialNumber: "DEVICE001", messageId: "guest",
+    }, mockDriver, createMockClient(21));
+    expect(result).toEqual({
+      serialNumber: "DEVICE001",
+      properties: { prop1: "value1", guestSavedImage: true },
+    });
+    expect(mockDriver.getStation).not.toHaveBeenCalled();
   });
 
   // --- setProperty ---

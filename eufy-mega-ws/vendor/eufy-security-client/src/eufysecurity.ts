@@ -1637,6 +1637,11 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
         this.dashboardSnapshotActive--;
         setTimeout(() => this.drainDashboardSnapshotQueue(), 1_250);
       };
+      const guest = item.device.getRawDevice().baiamonte_separate_guest_profile === true;
+      if (guest && (!item.capturedAt || !isValidUrl(item.value))) {
+        finished();
+        continue;
+      }
       if (!isValidUrl(item.value)) {
         this.getStation(item.device.getStationSerial())
           .then((station: Station) => {
@@ -1664,7 +1669,6 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
           .finally(finished);
         continue;
       }
-      const guest = item.device.getRawDevice().baiamonte_native_source === "mega-guest";
       const request = guest
         ? readGuestCover(item.value, this.SNAPSHOT_CACHE_MAX_BYTES)
         : getImage(this.api, item.device.getSerial(), item.value);
@@ -3191,7 +3195,7 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
       if (ready && !name.startsWith("hidden-")) {
         this.emit("device property changed", device, name, value);
       }
-      if (name === PropertyName.DevicePicture) {
+      if (name === PropertyName.DevicePicture && device.getRawDevice().baiamonte_separate_guest_profile !== true) {
         this.cacheSnapshot(device, value);
       }
       if (

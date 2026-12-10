@@ -1,8 +1,10 @@
 import asyncio
 import logging
 from collections.abc import Callable
+from datetime import datetime, timezone
 from typing import Any
 
+from ..snapshot import dated_picture_evidence
 from .const import EventNameToHandler, MessageField, ProductCommand, ProductType
 from .event import Event
 from .metadata import Metadata
@@ -178,6 +180,11 @@ class Product:
         )
 
     @property
+    def supports_saved_image(self) -> bool:
+        """Expose stored stills from cameras and the isolated Guest profile."""
+        return self.is_camera or self.properties.get("guestSavedImage") is True
+
+    @property
     def is_safe_lock(self):
         """checks if Product is safe lock"""
         return (
@@ -198,6 +205,34 @@ class Device(Product):
         super().__init__(
             api, ProductType.device, serial_no, properties, metadata, commands
         )
+
+
+class GuestCamera(Device):
+    """Read-only shared camera with provider-dated saved stills."""
+
+    def __init__(self, api, serial_no, properties, metadata, commands) -> None:
+        super().__init__(api, serial_no, properties, metadata, commands)
+        self.picture_bytes = None
+        self.image_last_updated = None
+        self.snapshot_source = None
+        self._accept_picture(self.properties.pop(MessageField.PICTURE.value, None))
+
+    def _accept_picture(self, value: Any) -> None:
+        picture = dated_picture_evidence(value, datetime.now(timezone.utc))
+        if picture is None:
+            return
+        content, captured, source = picture
+        if self.image_last_updated is not None and captured <= self.image_last_updated:
+            return
+        self.picture_bytes = content
+        self.image_last_updated = captured
+        self.snapshot_source = source
+
+    async def _handle_property_changed(self, event: Event):
+        if event.data[MessageField.NAME.value] == MessageField.PICTURE.value:
+            self._accept_picture(event.data[MessageField.VALUE.value])
+        else:
+            await super()._handle_property_changed(event)
 
 
 class Station(Product):

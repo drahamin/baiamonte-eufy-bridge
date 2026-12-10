@@ -401,6 +401,10 @@ it("selects a still only from the newest matching saved local event", () => {
   });
   const newerWithoutStill = { ...local, thumb_path: "", start_time: now - 60 };
   expect(latestSharedLocalEvent({ data: { records: [local, newerWithoutStill] } }, serial, now)).toEqual({ count: 2 });
+  expect(latestSharedLocalEvent([
+    local,
+    { ...newerWithoutStill, storage_path: "/retained/example" },
+  ], serial, now)).toEqual({ count: 2, clipLocator: "local_reference" });
 });
 
 it("scopes the saved-event request to the discovered Home and filters unrelated cameras", async () => {

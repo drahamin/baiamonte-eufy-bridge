@@ -264,7 +264,7 @@ export const isSharedCloudCover = (path: string): boolean => {
 };
 
 export function latestSharedLocalEvent(value: unknown, serial: string, now: number): {
-  count: number; cover?: NativeMegaDashboardCover;
+  count: number; cover?: NativeMegaDashboardCover; clipLocator?: "vendor_https" | "local_reference";
 } {
   const records = Array.isArray(value) ? value : findMegaArray(value, "records");
   const latest = records.slice(0, 40).map(recordOf).filter(row => row.device_sn === serial &&
@@ -274,9 +274,15 @@ export function latestSharedLocalEvent(value: unknown, serial: string, now: numb
   const event = latest[0];
   if (!event) return { count: 0 };
   const url = HTTPApi.selectDashboardCoverDeep(event)?.path ?? safeString(event.thumb_path);
-  return isSharedCloudCover(url)
-    ? { count: latest.length, cover: { path: url, time: event.start_time as number } }
-    : { count: latest.length };
+  const clipLocator = isSharedCloudCover(safeString(event.cloud_path))
+    ? "vendor_https"
+    : safeString(event.storage_path) || safeString(event.hevc_storage_path)
+      ? "local_reference" : undefined;
+  return {
+    count: latest.length,
+    ...(isSharedCloudCover(url) ? { cover: { path: url, time: event.start_time as number } } : {}),
+    ...(clipLocator ? { clipLocator } : {}),
+  };
 }
 
 /** A current-only guest camera exposes inventory and saved evidence, never a device session. */
@@ -549,13 +555,16 @@ export class MegaTransition {
       rootMainLogger.info("Separate Guest camera discovery", { status: guests.length ? "ambiguous" : "not_returned" });
       return primary;
     }
-    const guest = { ...guests[0], baiamonte_separate_guest_profile: true };
+    const guest = {
+      ...guests[0], baiamonte_separate_guest_profile: true,
+      cover_path: "", cover_time: 0,
+    };
     rootMainLogger.info("Separate Guest camera discovery", { status: "discovered" });
     try {
       const raw = await profile.client.getGuestLocalEventHistory(guest.device_sn);
-      const { count, cover } = latestSharedLocalEvent(raw, guest.device_sn, Math.trunc(Date.now() / 1000));
-      rootMainLogger.info("Separate Guest saved-event history", { status: "read", count, hasStill: !!cover });
-      if (cover && (!guest.cover_time || cover.time >= guest.cover_time)) {
+      const { count, cover, clipLocator } = latestSharedLocalEvent(raw, guest.device_sn, Math.trunc(Date.now() / 1000));
+      rootMainLogger.info("Separate Guest saved-event history", { status: "read", count, hasStill: !!cover, clipLocator: clipLocator ?? "none" });
+      if (cover) {
         guest.cover_path = cover.path;
         guest.cover_time = cover.time;
       }

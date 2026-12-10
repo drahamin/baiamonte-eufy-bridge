@@ -162,10 +162,12 @@ export class DeviceMessageHandler {
         return { serialNumber: device.getSerial(), properties };
       return {
         serialNumber: device.getSerial(),
-        properties: dumpDeviceProperties(
-          device,
-          client.schemaVersion,
-        ) as unknown as Record<string, unknown>,
+        properties: {
+          ...dumpDeviceProperties(device, client.schemaVersion),
+          ...(device.getRawDevice()?.baiamonte_separate_guest_profile === true
+            ? { guestSavedImage: true }
+            : {}),
+        },
       };
     }
     if (command === DeviceCommand.getCommands) {

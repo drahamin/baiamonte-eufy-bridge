@@ -31,7 +31,7 @@ from .exceptions import (
     WebSocketConnectionException,
 )
 from .outgoing_message import OutgoingMessage, OutgoingMessageType
-from .product import Device, Product, Station
+from .product import Device, GuestCamera, Product, Station
 from .web_socket_client import WebSocketClient
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
@@ -212,6 +212,8 @@ class ApiClient:
                     is_p2p_streaming,
                     voices,
                 )
+            elif properties.get("guestSavedImage") is True:
+                product = GuestCamera(self, serial_no, properties, metadata, commands)
             else:
                 product = Device(self, serial_no, properties, metadata, commands)
         else:
