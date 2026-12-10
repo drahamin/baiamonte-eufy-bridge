@@ -58,6 +58,13 @@ const diagnosticKinds = new Set([
   "peer_controlled",
   "ice_buffer_ready",
   "ice_buffer_short",
+  "ice_selected_direct",
+  "ice_selected_relay",
+  "pm_start_reply",
+  "pm_start_other_reply",
+  "pm_video_rtp",
+  "pm_video_channel_rejected",
+  "pm_video_auth_rejected",
 
 
 ]);

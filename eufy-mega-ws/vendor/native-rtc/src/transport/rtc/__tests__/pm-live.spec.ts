@@ -150,9 +150,9 @@ describe("RtcPmLiveStream", () => {
     ];
   }
 
-  function stream(gcm = true, start = START, logger?: Logger) {
+  function stream(gcm = true, start = START, logger?: Logger, diagnostic?: (kind: string) => void) {
     const agent = fakeAgent();
-    const s = new RtcPmLiveStream(agent, { call: CALL, gcm, cmdGcm: gcm, start, stop: STOP, logger });
+    const s = new RtcPmLiveStream(agent, { call: CALL, gcm, cmdGcm: gcm, start, stop: STOP, logger, diagnostic });
     const errors: Error[] = [];
     const frames: LiveVideoFrame[] = [];
     s.on("error", (e) => errors.push(e)).on("video", (f) => frames.push(f));
@@ -313,6 +313,28 @@ describe("RtcPmLiveStream", () => {
     expect(c.errors).toEqual([]);
     await vi.advanceTimersByTimeAsync(200);
     expect(c.errors.map((e) => e.message)).toEqual(["rtc pm live: start not answered"]);
+  });
+
+  it("distinguishes a matching start reply from an unrelated one and counts RTP", async () => {
+    const diagnostics: string[] = [];
+    const collect = (kind: string) => diagnostics.push(kind);
+    const a = stream(true, START, undefined, collect);
+    a.s.start();
+    a.agent.emit("connected");
+    a.agent.emit("data", rtcpApp(ankeFrame(0, 1, xzyhReply(1))));
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(diagnostics).toEqual(["pm_start_reply"]);
+
+    const b = stream(true, START, undefined, collect);
+    b.s.start();
+    b.agent.emit("connected");
+    b.agent.emit("data", rtcpApp(ankeFrame(0, 1, xzyhReply(1, 1700))));
+    await vi.advanceTimersByTimeAsync(1100);
+    for (const packet of keyframe(1)) b.agent.emit("data", packet);
+    expect(diagnostics).toEqual([
+      "pm_start_reply", "pm_start_other_reply", "pm_video_rtp", "pm_video_rtp", "pm_video_rtp",
+    ]);
+    expect(b.frames).toHaveLength(1);
   });
 
   it("checks a 1700 start's answer under 1700, with its flag in header byte 14", async () => {

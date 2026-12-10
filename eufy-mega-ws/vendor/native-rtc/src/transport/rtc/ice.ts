@@ -245,6 +245,7 @@ export class IceAgent extends EventEmitter<IceEvents> {
       this.selected = pair;
       this.checks.clear(); this.checkRoles.clear();
       if (this.controlling) this.check(pair);
+      this.emit("diagnostic", pair.relay ? "ice_selected_relay" : "ice_selected_direct");
       this.emit("connected");
     } else if (m.type === (Stun.BINDING | Stun.CLASS)) {
       this.emit("diagnostic", "ice_error");
