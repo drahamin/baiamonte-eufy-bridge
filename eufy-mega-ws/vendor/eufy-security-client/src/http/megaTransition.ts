@@ -265,22 +265,33 @@ export const isSharedCloudCover = (path: string): boolean => {
 
 export function latestSharedLocalEvent(value: unknown, serial: string, now: number): {
   count: number; cover?: NativeMegaDashboardCover; clipLocator?: "vendor_https" | "local_reference";
+  received: number; exact: number; local: number; arrayFound: boolean;
 } {
-  const records = Array.isArray(value) ? value : findMegaArray(value, "records");
-  const latest = records.slice(0, 40).map(recordOf).filter(row => row.device_sn === serial &&
-    (row.storage_type === StorageType.LOCAL || row.storage_type === StorageType.LOCAL_AND_CLOUD) && typeof row.start_time === "number" &&
-    Number.isSafeInteger(row.start_time) && row.start_time >= now - 7 * 86400 && row.start_time <= now
-  ).sort((a, b) => (b.start_time as number) - (a.start_time as number));
-  const event = latest[0];
-  if (!event) return { count: 0 };
+  const records = Array.isArray(value) ? value : findMegaArrayOrUndefined(value, "records");
+  const ownRows = (records ?? []).slice(0, 40).map(recordOf).filter(row => row.device_sn === serial);
+  const localRows = ownRows.filter(row =>
+    row.storage_type === StorageType.LOCAL || row.storage_type === StorageType.LOCAL_AND_CLOUD
+    || row.storage_type === String(StorageType.LOCAL) || row.storage_type === String(StorageType.LOCAL_AND_CLOUD)
+  );
+  const dated = localRows.flatMap(row => {
+    const time = typeof row.start_time === "string" && /^\d{10}$/.test(row.start_time)
+      ? Number(row.start_time) : row.start_time;
+    return typeof time === "number" && Number.isSafeInteger(time) && time >= now - 7 * 86400 && time <= now
+      ? [{ row, time }] : [];
+  });
+  const summary = { count: dated.length, received: records?.length ?? 0, exact: ownRows.length,
+    local: localRows.length, arrayFound: records !== undefined };
+  const latest = dated.sort((a, b) => b.time - a.time)[0];
+  if (!latest) return summary;
+  const { row: event, time } = latest;
   const url = HTTPApi.selectDashboardCoverDeep(event)?.path ?? safeString(event.thumb_path);
   const clipLocator = isSharedCloudCover(safeString(event.cloud_path))
     ? "vendor_https"
     : safeString(event.storage_path) || safeString(event.hevc_storage_path)
       ? "local_reference" : undefined;
   return {
-    count: latest.length,
-    ...(isSharedCloudCover(url) ? { cover: { path: url, time: event.start_time as number } } : {}),
+    ...summary,
+    ...(isSharedCloudCover(url) ? { cover: { path: url, time } } : {}),
     ...(clipLocator ? { clipLocator } : {}),
   };
 }
@@ -561,9 +572,11 @@ export class MegaTransition {
     };
     rootMainLogger.info("Separate Guest camera discovery", { status: "discovered" });
     try {
-      const raw = await profile.client.getGuestLocalEventHistory(guest.device_sn);
-      const { count, cover, clipLocator } = latestSharedLocalEvent(raw, guest.device_sn, Math.trunc(Date.now() / 1000));
-      rootMainLogger.info("Separate Guest saved-event history", { status: "read", count, hasStill: !!cover, clipLocator: clipLocator ?? "none" });
+      const raw = await profile.client.getGuestLocalEventHistory(guest.device_sn, guest.house_id);
+      const { cover, clipLocator, ...counts } = latestSharedLocalEvent(raw, guest.device_sn, Math.trunc(Date.now() / 1000));
+      rootMainLogger.info("Separate Guest saved-event history", {
+        status: "read", ...counts, homeScoped: !!guest.house_id, hasStill: !!cover, clipLocator: clipLocator ?? "none",
+      });
       if (cover) {
         guest.cover_path = cover.path;
         guest.cover_time = cover.time;

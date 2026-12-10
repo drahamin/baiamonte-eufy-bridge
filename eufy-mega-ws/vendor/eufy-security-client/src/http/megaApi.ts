@@ -1254,7 +1254,7 @@ export class MegaHTTPApi {
   }
 
   /** Read the signed-in account's saved event metadata for a single Guest camera. */
-  public async getGuestLocalEventHistory(serial: string): Promise<unknown> {
+  public async getGuestLocalEventHistory(serial: string, houseId?: string): Promise<unknown> {
     const token = this.authToken;
     if (!token || !this.hasValidSession() || !/^[A-Z0-9]{8,32}$/.test(serial))
       throw new Error("Guest saved events require a scoped authenticated camera");
@@ -1264,7 +1264,9 @@ export class MegaHTTPApi {
     const end = Math.trunc(Date.now() / 1000);
     const { result, identity } = await this.callWithIdentity(host, "/v3/event/app/get_all_video_record", {
       device_sn: serial, start_time: end - 7 * 86400, end_time: end,
-      num: 40, id: 0, offset: 0, storage: 1, shared: true, pullup: true, exclude_guest: false,
+      house_id: houseId && /^[a-zA-Z0-9_-]{1,128}$/.test(houseId) ? houseId : "HOUSEID_ALL_DEVICE",
+      station_sn: "", num: 40, id: 0, id_type: 1, is_favorite: false,
+      storage: 1, shared: true, pullup: true, exclude_guest: false, transaction: String(Date.now()),
     }, AbortSignal.timeout(12_000), token);
     if (result.code !== 0) throw new Error("Guest saved event lookup was rejected");
     return typeof result.data === "string" ? JSON.parse(this.decryptForCluster(identity, result.data)) : result.data;
