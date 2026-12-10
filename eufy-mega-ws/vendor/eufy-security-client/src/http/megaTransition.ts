@@ -11,7 +11,7 @@ import { rootMainLogger } from "../logging";
 import type { HTTPApiPersistentData, LoginOptions } from "./interfaces";
 import type { EufySecurityConfig, EufySecurityPersistentData } from "../interfaces";
 import type { DeviceListResponse } from "./models";
-import { DeviceType, ResponseErrorCode } from "./types";
+import { DeviceType, ResponseErrorCode, StorageType } from "./types";
 import { ensureError } from "../error";
 import { getError } from "../utils";
 import { formatCapabilitySummary } from "./cloudCapabilities";
@@ -268,7 +268,7 @@ export function latestSharedLocalEvent(value: unknown, serial: string, now: numb
 } {
   const records = Array.isArray(value) ? value : findMegaArray(value, "records");
   const latest = records.slice(0, 40).map(recordOf).filter(row => row.device_sn === serial &&
-    (row.storage_type === 1 || row.storage_type === 3) && typeof row.start_time === "number" &&
+    (row.storage_type === StorageType.LOCAL || row.storage_type === StorageType.LOCAL_AND_CLOUD) && typeof row.start_time === "number" &&
     Number.isSafeInteger(row.start_time) && row.start_time >= now - 7 * 86400 && row.start_time <= now
   ).sort((a, b) => (b.start_time as number) - (a.start_time as number));
   const event = latest[0];

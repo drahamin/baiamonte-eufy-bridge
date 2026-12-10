@@ -1682,10 +1682,14 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
             picture.type.mime.startsWith("image/")
           ) {
             item.device.updateProperty(PropertyName.DevicePicture, pictureWithCaptureEvidence(picture, item.capturedAt, item.source), true);
-            rootMainLogger.debug("Loaded authenticated dashboard snapshot", {
-              deviceSN: item.device.getSerial(),
-              bytes: picture.data.length,
-            });
+            if (guest) {
+              rootMainLogger.info("Separate Guest saved still", { status: "loaded", capturedAt: item.capturedAt });
+            } else {
+              rootMainLogger.debug("Loaded authenticated dashboard snapshot", {
+                deviceSN: item.device.getSerial(),
+                bytes: picture.data.length,
+              });
+            }
           } else {
             this.dashboardSnapshotUrls.delete(item.device.getSerial());
             this.dashboardSnapshotRequestedAt.delete(item.device.getSerial());
@@ -1694,6 +1698,10 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
         .catch((err) => {
           this.dashboardSnapshotUrls.delete(item.device.getSerial());
           this.dashboardSnapshotRequestedAt.delete(item.device.getSerial());
+          if (guest) {
+            rootMainLogger.info("Separate Guest saved still", { status: "unavailable" });
+            return;
+          }
           const error = ensureError(err);
           rootMainLogger.debug("Dashboard snapshot unavailable", {
             error: getError(error),
