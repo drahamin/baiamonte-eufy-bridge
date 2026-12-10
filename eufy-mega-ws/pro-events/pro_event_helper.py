@@ -22,6 +22,7 @@ import uuid
 from fractions import Fraction
 from datetime import datetime, timedelta, timezone
 from collections.abc import Callable
+from contextvars import ContextVar
 import truststore
 truststore.inject_into_ssl()
 
@@ -39,6 +40,8 @@ from OpenSSL import SSL, crypto
 # HomeBase Pro presents an RSA certificate. aiortc defaults to ECDSA-only
 # suites, so add the current browser-compatible RSA suites as well.
 _original_ssl_context = RTCCertificate._create_ssl_context
+_recording_dtls12 = ContextVar("recording_dtls12", default=False)
+DTLS_1_2 = 0xFEFD  # RFC 6347 protocol version
 
 
 def _record_dtls_alert(connection, where: int, result: int) -> None:
@@ -61,6 +64,9 @@ def _compatible_ssl_context(self, srtp_profiles):
         b"ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES128-SHA:"
         b"ECDHE-ECDSA-AES256-SHA:ECDHE-RSA-AES256-SHA"
     )
+    if _recording_dtls12.get():
+        context.set_min_proto_version(DTLS_1_2)
+        context.set_max_proto_version(DTLS_1_2)
     context.set_info_callback(_record_dtls_alert)
     return context
 
@@ -1367,6 +1373,10 @@ class RecordingConnectionUnavailable(RuntimeError):
 class RecordingDtlsUnavailable(RecordingConnectionUnavailable):
     """ICE connected but the secure channel failed before playback dispatch."""
 
+    def __init__(self, reason: str, *, peer_decode_error: bool = False) -> None:
+        super().__init__(reason)
+        self.peer_decode_error = peer_decode_error
+
 
 class C31ConnectionUnavailable(RuntimeError):
     """The relay was granted, but the RTC command could not be dispatched."""
@@ -1431,7 +1441,11 @@ async def run_recording_with_recovery(config):
         if isinstance(exc, RecordingDtlsUnavailable):
             # Keep the ICE route that connected. The older saved reader sent a
             # complete gathered answer and an explicit scall acknowledgement.
-            result = await run({**config, "_recordingGatheredAnswer": True}, signalling_mode=signalling_mode)
+            token = _recording_dtls12.set(exc.peer_decode_error)
+            try:
+                result = await run({**config, "_recordingGatheredAnswer": True}, signalling_mode=signalling_mode)
+            finally:
+                _recording_dtls12.reset(token)
         else:
             result = await run(
                 {**config, "_recordingTcpRelay": True},
@@ -1710,7 +1724,13 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 if counts["dtls_fingerprint_rejected"]:
                     collector.error = RuntimeError("HomeBase Pro DTLS fingerprint mismatch")
                 elif counts["dtls_failed"] and peer.iceConnectionState in {"connected", "completed"}:
-                    collector.error = RecordingDtlsUnavailable("Stored-recording DTLS failed before command dispatch")
+                    # TLS alert 50 (decode_error) was sent by the HomeBase before
+                    # it presented a fingerprint. Try the prior protocol version
+                    # for this recording retry while retaining secure DTLS.
+                    collector.error = RecordingDtlsUnavailable(
+                        "Stored-recording DTLS failed before command dispatch",
+                        peer_decode_error=bool(counts["dtls_role_client"] and counts["dtls_fatal_alert_read"] == 50),
+                    )
             collector.done.set()
 
     async def consume_frames() -> None:
@@ -2056,6 +2076,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 "remote_candidate": remote_candidate, "candidate_rejected": candidate_rejected,
                 "remote_hangup": int(remote_hangup),
                 "recording_gathered_answer": int(config.get("_recordingGatheredAnswer") is True),
+                "recording_dtls12_only": int(_recording_dtls12.get()),
                 **recording_remote_counts,
                 **({"media_link": profile[0], "media_version": profile[1], "media_sign": profile[3],
                     "media_codec": profile[4], "media_width": profile[5], "media_height": profile[6]}
