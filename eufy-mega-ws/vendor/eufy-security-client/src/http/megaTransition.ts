@@ -590,6 +590,13 @@ export class MegaTransition {
   private async readSharedGuestCameras(mega: MegaHTTPApi, camera?: string): Promise<DeviceListResponse[]> {
     const rows = new Map<string, DeviceListResponse>();
     const reportedParents = new Set<string>();
+    const reportedHomes = new Set<string>();
+    const houseLinks: { entries: unknown[]; scope?: string }[] = [];
+    const recordParents = (row: Record<string, unknown>): void => {
+      for (const parent of [row.parent_sn, row.station_sn]) {
+        if (typeof parent === "string" && /^[A-Z0-9]{8,32}$/.test(parent)) reportedParents.add(parent);
+      }
+    };
     let unavailable = 0;
     const counts = () => ({ attempts: 0, unavailable: 0, unexpectedEnvelope: 0, rows: 0, nested: 0, scopeMismatch: 0,
       guest: 0, missingRole: 0, otherRole: 0, conflictingRole: 0, invalidCamera: 0, accepted: 0 });
@@ -611,6 +618,10 @@ export class MegaTransition {
       stats.attempts++;
       try {
         const raw = await query();
+        if (camera !== undefined && (source === "homeDefault" || source === "homeScoped")) {
+          const ecology = findMegaArrayOrUndefined(raw, "ecology_devices");
+          if (ecology?.length) houseLinks.push({ entries: ecology.slice(0, 2048), scope });
+        }
         const entries = source === "webInventory" && Array.isArray(raw)
           ? raw : findMegaArrayOrUndefined(raw, "devices");
         if (!entries) { stats.unexpectedEnvelope++; return; }
@@ -638,11 +649,9 @@ export class MegaTransition {
           if (!device) { stats.invalidCamera++; continue; }
           if (camera !== undefined) {
             // The app's house inventory converts parent_sn to the device model's parentSn.
-            for (const parent of [row.parent_sn, row.station_sn]) {
-              if (typeof parent === "string" && /^[A-Z0-9]{8,32}$/.test(parent)) {
-                reportedParents.add(parent);
-              }
-            }
+            recordParents(row);
+            const reportedHome = scope ?? statedHome;
+            if (reportedHome) reportedHomes.add(reportedHome);
           }
           stats.accepted++;
           const existing = rows.get(device.device_sn);
@@ -666,9 +675,24 @@ export class MegaTransition {
     if (camera === undefined) await read("webInventory", () => this.host.api.getPortalInventory());
     rootMainLogger.info("Shared Eufy Home discovery", { homes: ids.length, guests: rows.size, unavailable, sources });
     if (camera !== undefined && rows.size === 1) {
-      const [deviceSerial] = rows.keys();
+      const [device] = rows.values();
+      // The app also joins ecology_devices to devices by exact serial. Use those
+      // rows only as association evidence for the already-authorized camera.
+      for (const { entries, scope } of houseLinks) {
+        for (const entry of entries) {
+          const row = recordOf(entry);
+          if (row.device_sn !== device.device_sn) continue;
+          const memberType = recordOf(row.member).member_type;
+          if (memberType !== undefined && memberType !== 0) continue;
+          const rowHome = homeId(row.house_id);
+          if (reportedHomes.size > 1 || (rowHome && scope && rowHome !== scope) ||
+              (rowHome && reportedHomes.size === 1 && !reportedHomes.has(rowHome)) ||
+              (scope && reportedHomes.size === 1 && !reportedHomes.has(scope))) continue;
+          recordParents(row);
+        }
+      }
       const status = reportedParents.size > 1 ? "conflicting" :
-        reportedParents.has(deviceSerial) ? "self" :
+        reportedParents.has(device.device_sn) ? "self" :
         reportedParents.size === 1 ? "reported" : "missing";
       // A relationship in account inventory does not authorize a station session.
       rootMainLogger.info("Separate Guest archive parent metadata", { status });
