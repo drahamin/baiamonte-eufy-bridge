@@ -429,6 +429,74 @@ it("limits a separate authenticated Guest profile to one explicit matching camer
   expect(await transition.getSharedGuestCameras()).toEqual([]);
 });
 
+it("checks S380 and channel descriptors using only the isolated Guest client", async () => {
+  const transition = new MegaTransition(host);
+  const primaryRead = jest.fn();
+  const home = "fixture-home";
+  const parent = "T8030FIXTURE001";
+  const camera = { ...sharedGuest, house_id: home, station_sn: parent };
+  const cameraDescriptor = { device_sn: camera.device_sn, parent_sn: parent, device_channel: 4 };
+  const stationDescriptor = { device_sn: parent, device_type: 18, station_name: "Private station name" };
+  const details = jest.fn(async (): Promise<unknown> => ({ data: { devices: [cameraDescriptor, stationDescriptor] } }));
+  const inventory = jest.fn(async (): Promise<unknown> => ({ devices: [camera] }));
+  Object.assign(transition, {
+    megaLoggedIn: true,
+    getMegaApi: async () => ({
+      getSharedHomeScopesDecrypted: async () => ({ house_infos: [] }),
+      getSharedHomeInventoryDecrypted: async () => ({ devices: [] }),
+      getDeviceRelationsDecrypted: async () => ({ devices: [] }),
+      getDeviceDetailsDecrypted: primaryRead,
+    }),
+    guestProfile: {
+      getClient: async () => ({
+        camera: camera.device_name.toLowerCase(),
+        client: {
+          getSharedHomeScopesDecrypted: async () => ({ house_infos: [{ house_id: home }] }),
+          getSharedHomeInventoryDecrypted: inventory,
+          getDeviceRelationsDecrypted: async () => ({ devices: [] }),
+          getDeviceDetailsDecrypted: details,
+          getGuestLocalEventHistory: async () => ({ event_infos: [] }),
+        },
+      }),
+    },
+  });
+  const rows = await transition.getSharedGuestCameras();
+  expect(primaryRead).not.toHaveBeenCalled();
+  expect(details).toHaveBeenCalledTimes(1);
+  expect(details).toHaveBeenCalledWith(home, 7);
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ station_sn: "", device_channel: 0, permission: {}, baiamonte_read_only: true });
+  expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest S380 archive descriptors", {
+    status: "matched_station_and_channel",
+  });
+  expect(JSON.stringify([rows, mockLogger.info.mock.calls])).not.toContain(parent);
+  expect(JSON.stringify(mockLogger.info.mock.calls)).not.toContain("Private station name");
+
+  for (const [descriptors, status] of [
+    [[cameraDescriptor, { ...stationDescriptor, device_sn: "T8030UNRELATED01" }], "station_missing"],
+    [[cameraDescriptor, { ...stationDescriptor, device_type: 19 }], "station_type_unconfirmed"],
+    [[{ ...cameraDescriptor, parent_sn: "T8030UNRELATED01" }, stationDescriptor], "camera_parent_unconfirmed"],
+    [[{ ...cameraDescriptor, device_channel: "4" }, stationDescriptor], "camera_channel_unconfirmed"],
+    [[cameraDescriptor, stationDescriptor, stationDescriptor], "ambiguous_descriptor"],
+  ] as const) {
+    mockLogger.info.mockClear();
+    details.mockResolvedValueOnce({ devices: descriptors });
+    expect(await transition.getSharedGuestCameras()).toHaveLength(1);
+    expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest S380 archive descriptors", { status });
+  }
+
+  mockLogger.info.mockClear();
+  details.mockRejectedValueOnce(new Error("Private vendor response"));
+  expect(await transition.getSharedGuestCameras()).toHaveLength(1);
+  expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest S380 archive descriptors", { status: "unavailable" });
+  expect(JSON.stringify(mockLogger.info.mock.calls)).not.toContain("Private vendor response");
+
+  details.mockClear();
+  inventory.mockResolvedValue({ devices: [{ ...camera, parent_sn: "T8030UNRELATED01" }] });
+  expect(await transition.getSharedGuestCameras()).toHaveLength(1);
+  expect(details).not.toHaveBeenCalled();
+});
+
 it("selects a still only from the newest matching saved local event", () => {
   const serial = "T8160FIXTURE001";
   const now = 1800000000;

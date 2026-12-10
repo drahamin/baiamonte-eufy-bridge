@@ -123,6 +123,27 @@ const findMegaArrayOrUndefined = (value: unknown, key: string, depth = 0): unkno
 export const findMegaArray = (value: unknown, key: string): unknown[] =>
   findMegaArrayOrUndefined(value, key) ?? [];
 
+function guestS380DescriptorStatus(response: unknown, cameraSerial: string, parentSerial: string): string {
+  const devices = findMegaArrayOrUndefined(response, "devices");
+  if (!devices || devices.length > 2048) return "unexpected_response";
+  const rows = devices.map(recordOf);
+  const cameras = rows.filter(row => row.device_sn === cameraSerial);
+  const stations = rows.filter(row => row.device_sn === parentSerial);
+  if (cameras.length > 1 || stations.length > 1) return "ambiguous_descriptor";
+  if (!stations.length) return "station_missing";
+  if (stations[0].device_type !== DeviceType.HB3) return "station_type_unconfirmed";
+  if (!cameras.length) return "camera_missing";
+  const camera = cameras[0];
+  const parents = [camera.parent_sn, camera.station_sn].filter(value => value !== undefined && value !== "");
+  if (!parents.length || parents.some(value => value !== parentSerial)) return "camera_parent_unconfirmed";
+  const channel = camera.device_channel;
+  if (typeof channel !== "number" || !Number.isInteger(channel) || channel < 0 || channel >= 255) {
+    return "camera_channel_unconfirmed";
+  }
+  // Descriptors alone do not grant access to the station or its archive.
+  return "matched_station_and_channel";
+}
+
 const romRecords = (value: unknown): Record<string, unknown>[] => {
   const response = recordOf(value);
   const candidates = Array.isArray(response.rom_versions)
@@ -699,6 +720,17 @@ export class MegaTransition {
       // A relationship in account inventory does not authorize a station session.
       rootMainLogger.info("Separate Guest archive inventory join", { responses: houseLinks.length, matchedRows });
       rootMainLogger.info("Separate Guest archive parent metadata", { status });
+      if (status === "reported" && reportedHomes.size <= 1) {
+        const [parent] = reportedParents;
+        let descriptorStatus: string;
+        try {
+          const details = await mega.getDeviceDetailsDecrypted(device.house_id ?? "", 7);
+          descriptorStatus = guestS380DescriptorStatus(details, device.device_sn, parent);
+        } catch {
+          descriptorStatus = "unavailable";
+        }
+        rootMainLogger.info("Separate Guest S380 archive descriptors", { status: descriptorStatus });
+      }
     }
     return [...rows.values()];
   }
