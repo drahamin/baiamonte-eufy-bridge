@@ -1,9 +1,11 @@
 const mockLogger = { error: jest.fn(), debug: jest.fn(), info: jest.fn(), warn: jest.fn(), trace: jest.fn() };
-jest.mock("../../logging", () => ({ rootMainLogger: mockLogger }));
+jest.mock("../../logging", () => ({ rootMainLogger: mockLogger, rootHTTPLogger: mockLogger }));
 
-import { findMegaArray, MegaTransition, MegaTransitionHost, translateNativeMegaDevice } from "../megaTransition";
+import { findMegaArray, MegaTransition, MegaTransitionHost, translateNativeMegaDevice, translateSharedGuestCamera } from "../megaTransition";
 import { summarizeE10OtaRecords } from "../otaDiagnostics";
-import { DeviceType } from "../types";
+import { DeviceType, PropertyName } from "../types";
+import { Camera } from "../device";
+import { HTTPApi } from "../api";
 
 const host = {
   config: {},
@@ -235,4 +237,73 @@ describe("E10 OTA diagnostics", () => {
       packageObjects: [],
     });
   });
+});
+
+
+const sharedGuest = {
+  device_sn: "T8170SHAREDTEST00", device_name: "Guest camera", device_model: "T8170",
+  device_type: DeviceType.CAMERA, member: { member_type: 0, admin_user_id: "do-not-copy" },
+  station_sn: "T9000TEST", p2p_did: "do-not-copy", permission: { canChangeState: true },
+  cover_path: "https://images.eufy.com/saved.jpg", cover_time: 1796890500,
+};
+
+it("projects the scoped guest camera without station credentials or advertised rights", () => {
+  expect(translateSharedGuestCamera(sharedGuest, "shared-home")).toMatchObject({
+    device_sn: sharedGuest.device_sn, house_id: "shared-home", station_sn: "",
+    baiamonte_read_only: true, permission: {}, member: {}, params: [],
+    cover_path: sharedGuest.cover_path,
+  });
+  expect(JSON.stringify(translateSharedGuestCamera(sharedGuest, "shared-home"))).not.toContain("do-not-copy");
+  expect(translateSharedGuestCamera({ ...sharedGuest, member: { member_type: 1 } }, "")).toBeUndefined();
+  expect(translateSharedGuestCamera({ ...sharedGuest, cover_path: "https://localhost/secret" }, "")?.cover_path).toBe("");
+});
+
+it("discovers an authenticated shared-only camera, deduplicates the default row and tolerates a denied Home", async () => {
+  const transition = new MegaTransition(host);
+  const read = jest.fn(async (home?: string) => {
+    if (home === "denied-home") throw new Error("forbidden");
+    if (home === "guest-home") return { data: { devices: [sharedGuest, { ...sharedGuest, device_sn: "T8170ONLYSHARED00" }] } };
+    return { devices: [sharedGuest] };
+  });
+  Object.assign(transition, {
+    megaLoggedIn: true,
+    getMegaApi: async () => ({
+      getSharedHomeScopesDecrypted: async () => ({
+        house_infos: [{ house_id: "denied-home" }, { house_id: "guest-home" }, { house_id: "guest-home" }],
+      }),
+      getSharedHomeInventoryDecrypted: read,
+    }),
+  });
+  const devices = await transition.getSharedGuestCameras();
+  expect(read.mock.calls).toEqual([[undefined], ["denied-home"], ["guest-home"]]);
+  expect(devices).toHaveLength(2);
+  expect(devices.every((device) => device.house_id === "guest-home")).toBe(true);
+});
+
+it("scopes the saved-event request to the discovered Home and filters unrelated cameras", async () => {
+  const api = Object.create(HTTPApi.prototype) as HTTPApi;
+  api.setSharedGuestHomes(new Map([[sharedGuest.device_sn, "guest-home"]]));
+  const request = jest.fn(async () => ({ status: 200, data: { code: 0, data: "encrypted" } }));
+  Object.assign(api, {
+    makePostRequest: request,
+    decryptAPIData: () => [{ device_sn: "OTHER" }, { device_sn: sharedGuest.device_sn, start_time: 1796890500 }],
+  });
+  const start = new Date(1796890000000);
+  const end = new Date(1796890600000);
+  const events = await api.getHistoryEvents(start, end, { deviceSN: sharedGuest.device_sn });
+  expect(request).toHaveBeenCalledWith(undefined, expect.objectContaining({
+    house_id: "guest-home", device_sn: sharedGuest.device_sn, shared: true, exclude_guest: false,
+  }));
+  expect(events).toEqual([{ device_sn: sharedGuest.device_sn, start_time: 1796890500 }]);
+});
+
+
+it("gives shared-only cameras no writable properties or camera commands", async () => {
+  const raw = translateSharedGuestCamera(sharedGuest, "guest-home")!;
+  const device = await Camera.getInstance({} as never, raw, {} as never);
+  expect(device.isCamera()).toBe(true);
+  expect(device.getStationSerial()).toBe("");
+  expect(device.getCommands()).toEqual([]);
+  expect(device.getPropertiesMetadata()[PropertyName.DeviceEnabled]?.writeable).toBe(false);
+  expect(Object.values(device.getPropertiesMetadata()).some((property) => property.writeable)).toBe(false);
 });

@@ -5,6 +5,7 @@ import { Readable, Transform } from "stream";
 import { pipeline } from "stream/promises";
 
 import { HTTPApi } from "./api";
+import { Device } from "./device";
 import { MegaHTTPApi, buildObservedMegaProductCatalogs, megaLoginHash, summarizeMegaHouseInventory } from "./megaApi";
 import { rootMainLogger } from "../logging";
 import type { HTTPApiPersistentData, LoginOptions } from "./interfaces";
@@ -154,14 +155,24 @@ export const translateNativeMegaDevice = (device: NativeMegaDevice): DeviceListR
   const serial = safeString(device.device_sn);
   if (model !== "T87A0" || device.category !== "eufy_mega" || serial.length === 0) return undefined;
 
+  return nativeReadOnlyDevice(device, serial, model, DeviceType.SMART_DISPLAY_E10, "eufy Smart Display E10");
+};
+
+const nativeReadOnlyDevice = (
+  device: NativeMegaDevice,
+  serial: string,
+  model: string,
+  type: DeviceType,
+  fallbackName: string,
+): DeviceListResponse => {
   return {
     device_id: typeof device.device_id === "number" ? device.device_id : 0,
     is_init_complete: false,
     device_sn: serial,
-    device_name: safeString(device.device_name, "eufy Smart Display E10"),
+    device_name: safeString(device.device_name, fallbackName),
     device_model: model,
     time_zone: "",
-    device_type: DeviceType.SMART_DISPLAY_E10,
+    device_type: type,
     device_channel: 0,
     station_sn: "",
     schedule: "",
@@ -234,6 +245,39 @@ export const translateNativeMegaDevice = (device: NativeMegaDevice): DeviceListR
     baiamonte_read_only: true,
     // Device's legacy raw boolean converter consumes cloud values as strings.
     baiamonte_connected: "true",
+  };
+};
+
+export const isSharedCloudCover = (path: string): boolean => {
+  try {
+    const url = new URL(path);
+    return url.protocol === "https:" && !url.username && !url.password && firmwareHostAllowed(url.hostname);
+  } catch {
+    return false;
+  }
+};
+
+/** A current-only guest camera exposes inventory and saved evidence, never a device session. */
+export const translateSharedGuestCamera = (
+  device: NativeMegaDevice,
+  discoveredHome: string,
+): DeviceListResponse | undefined => {
+  const model = safeString(device.device_model ?? device.device_new_pn);
+  const serial = safeString(device.device_sn);
+  const type = device.device_type;
+  if (!/^T[A-Z0-9]{4,7}$/.test(model) || !/^[A-Z0-9]{8,32}$/.test(serial) ||
+      !Number.isInteger(type) || !Device.isCamera(type as DeviceType) ||
+      recordOf(device.member).member_type !== 0) return undefined;
+  const cover = HTTPApi.selectDashboardCoverDeep(device);
+  // Only a vendor-hosted image URL can be read without a camera or station connection.
+  const image = cover && isSharedCloudCover(cover.path) ? cover : undefined;
+  return {
+    ...nativeReadOnlyDevice(device, serial, model, type as DeviceType, "Shared Eufy camera"),
+    baiamonte_native_source: "mega-guest",
+    baiamonte_connected: undefined,
+    house_id: discoveredHome || undefined,
+    cover_path: image?.path ?? "",
+    cover_time: image?.time ?? 0,
   };
 };
 
@@ -465,6 +509,47 @@ export class MegaTransition {
       });
       return [];
     }
+  }
+
+  public async getSharedGuestCameras(): Promise<DeviceListResponse[]> {
+    if (!this.megaLoggedIn) return [];
+    const mega = await this.getMegaApi();
+    const rows = new Map<string, DeviceListResponse>();
+    let unavailable = 0;
+    const homeId = (value: unknown): string | undefined =>
+      typeof value === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(value) ? value : undefined;
+    const scopes = new Set<string>();
+    try {
+      const homes = await mega.getSharedHomeScopesDecrypted();
+      for (const entry of findMegaArray(homes, "house_infos")) {
+        const id = homeId(recordOf(entry).house_id);
+        if (id) scopes.add(id);
+      }
+    } catch {
+      unavailable++;
+    }
+    const read = async (scope?: string): Promise<void> => {
+      try {
+        const raw = await mega.getSharedHomeInventoryDecrypted(scope);
+        for (const entry of findMegaArray(raw, "devices")) {
+          const row = recordOf(entry);
+          const statedHome = homeId(row.house_id);
+          if (scope && statedHome && statedHome !== scope) continue;
+          const device = translateSharedGuestCamera(row, scope ?? (statedHome && scopes.has(statedHome) ? statedHome : ""));
+          if (!device) continue;
+          const existing = rows.get(device.device_sn);
+          if (!existing || (!existing.house_id && device.house_id)) rows.set(device.device_sn, device);
+        }
+      } catch {
+        unavailable++;
+      }
+    };
+    await read();
+    // Bound concurrent portal requests without skipping discovered Homes on larger accounts.
+    const ids = [...scopes];
+    for (let i = 0; i < ids.length; i += 3) await Promise.all(ids.slice(i, i + 3).map(read));
+    rootMainLogger.info("Shared Eufy Home discovery", { homes: ids.length, guests: rows.size, unavailable });
+    return [...rows.values()];
   }
 
   /** App dashboard covers for devices already represented by the mature legacy inventory. */
