@@ -95,3 +95,28 @@ it.each([false, true])("binds the authenticated C31 worker and scopes the longer
     else process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE = previousNative;
   }
 });
+
+it("waits once for a stored image with a five-second ceiling", async () => {
+  jest.useFakeTimers();
+  const station = {
+    getSerial: () => "station", isStationHomeBasePro: () => true,
+    proOperation: "stored-image",
+    proStoredImageCompletion: new Promise<void>(() => undefined),
+    proLiveWaitingForImage: false,
+  };
+  const device = { getStationSerial: () => "station", getModel: () => "T817L" };
+  const defer = Station.prototype.deferC31LiveForStoredImage.bind(station as never);
+  try {
+    const waiting = defer(device as never);
+    expect(station.proLiveWaitingForImage).toBe(true);
+    expect(() => defer(device as never)).toThrow("busy");
+    const expired = expect(waiting).rejects.toThrow("busy");
+    await jest.advanceTimersByTimeAsync(5000);
+    await expired;
+    expect(station.proLiveWaitingForImage).toBe(false);
+    station.proOperation = "event-index";
+    expect(defer(device as never)).toBeUndefined();
+  } finally {
+    jest.useRealTimers();
+  }
+});

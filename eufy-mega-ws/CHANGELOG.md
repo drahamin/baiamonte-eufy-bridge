@@ -1,3 +1,7 @@
+## 1.6.129 — C31 preview admission behind a stored image read
+
+Allow one requested C31 preview to wait up to five seconds for a HomeBase Pro stored-image read to finish. A canceled or disconnected viewer does not start a deferred preview. Other station operations retain their existing busy behavior, and camera steering remains disabled by default.
+
 ## 1.6.128 — Wait for native saved-playback control readiness
 
 Send the one stored playback request after a verified HomeBase KCP application message arrives. ICE alone no longer releases a saved-playback request. Report whether the peer responded, while retaining the existing playback validation and other native RTC behavior. Companion 9.6.78 remains compatible.

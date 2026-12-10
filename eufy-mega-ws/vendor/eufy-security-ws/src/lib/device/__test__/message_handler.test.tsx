@@ -59,6 +59,7 @@ function createMockStation(serial = "STATION001") {
     enableDevice: jest.fn(),
     lockDevice: jest.fn(),
     isLiveStreaming: jest.fn().mockReturnValue(false),
+    deferC31LiveForStoredImage: jest.fn(),
     startLivestream: jest.fn(),
     stopLivestream: jest.fn(),
     isDownloading: jest.fn().mockReturnValue(false),
@@ -108,6 +109,8 @@ function createMockDriver(device: any, station: any) {
 function createMockClient(schemaVersion = 13) {
   return {
     schemaVersion,
+    isConnected: true,
+    pendingLivestream: new Set<string>(),
     receiveLivestream: {} as Record<string, boolean>,
     receiveDownloadStream: {} as Record<string, boolean>,
     sendTalkbackStream: {} as Record<string, boolean>,
@@ -511,6 +514,29 @@ describe("DeviceMessageHandler", () => {
       ).toContain(mockClient);
       expect(result).toEqual({ async: true });
     });
+
+    it.each(["normal", "disconnected", "cancelled"])(
+      "waits for a stored image and only starts a still-authorized preview (%s)",
+      async (outcome) => {
+        let releaseImage!: () => void;
+        mockStation.deferC31LiveForStoredImage.mockReturnValue(new Promise<void>((resolve) => {
+          releaseImage = resolve;
+        }));
+        const start = DeviceMessageHandler.handle(message, mockDriver, mockClient);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(mockStation.startLivestream).not.toHaveBeenCalled();
+        if (outcome === "disconnected") mockClient.isConnected = false;
+        if (outcome === "cancelled") {
+          await DeviceMessageHandler.handle({
+            ...message, command: DeviceCommand.stopLivestream,
+          }, mockDriver, mockClient);
+        }
+        releaseImage();
+        await expect(start).resolves.toEqual({ async: outcome === "normal" });
+        expect(mockStation.startLivestream).toHaveBeenCalledTimes(outcome === "normal" ? 1 : 0);
+        expect(mockClient.pendingLivestream.size).toBe(0);
+      },
+    );
 
     it("sends event when another client joins existing livestream", async () => {
       mockClient = createMockClient(13);
