@@ -221,12 +221,28 @@ async def run_native_live(config, helper):
     oracle = NativeOracle(config)
     video = NativeVideoOutput()
     motion = None
+    failure = asyncio.create_task(oracle.failure.wait())
+
+    async def read_video(timeout):
+        frame = asyncio.create_task(oracle.frames.get())
+        try:
+            done, _ = await asyncio.wait(
+                (frame, failure), timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+            )
+            return frame.result() if frame in done else None
+        finally:
+            if not frame.done():
+                frame.cancel()
+                await asyncio.gather(frame, return_exceptions=True)
+
     try:
         async with asyncio.timeout(33):
             await oracle.start()
             while not video.started:
-                codec, data = await asyncio.wait_for(oracle.frames.get(), timeout=12)
-                video.write(codec, data)
+                frame = await read_video(12)
+                if frame is None:
+                    raise RuntimeError("Native RTC delivered no decodable live frame")
+                video.write(*frame)
         if config.get("nativePtz") is True:
             motion = asyncio.create_task(relay_c31_motion(oracle, video, helper))
         # Allow a steering step, visual settlement and a checked return on
@@ -234,15 +250,16 @@ async def run_native_live(config, helper):
         stream_timeout = 105 if config.get("nativePtz") is True else 55
         async with asyncio.timeout(stream_timeout):
             while True:
-                try:
-                    codec, data = await asyncio.wait_for(oracle.frames.get(), timeout=5)
-                except asyncio.TimeoutError:
+                frame = await read_video(5)
+                if frame is None:
                     break
-                video.write(codec, data)
+                video.write(*frame)
     except asyncio.TimeoutError:
         if not video.started:
             raise RuntimeError("Native RTC delivered no decodable live frame") from None
     finally:
+        failure.cancel()
+        await asyncio.gather(failure, return_exceptions=True)
         if motion is not None:
             motion.cancel()
             await asyncio.gather(motion, return_exceptions=True)

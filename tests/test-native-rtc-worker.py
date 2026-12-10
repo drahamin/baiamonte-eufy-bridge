@@ -91,6 +91,38 @@ def test_native_success_is_tagged_and_never_opens_web(monkeypatch):
     assert result=={"data":{"record_list":[]},"transport":"native","transportMode":"auto","webFallbackUsed":False}
 
 
+def test_native_live_retires_worker_as_soon_as_post_ice_failure_arrives(monkeypatch):
+    class FailedLiveOracle:
+        def __init__(self):
+            self.failure = asyncio.Event()
+            self.frames = asyncio.Queue()
+            self.diagnostics = {"counts": {"pm_start_rejected": 1}}
+            self.closed = False
+
+        async def start(self):
+            # The PM reply arrives after the ICE readiness handshake.
+            asyncio.get_running_loop().call_soon(self.failure.set)
+
+        async def close(self):
+            self.closed = True
+
+    async def exercise():
+        oracle = FailedLiveOracle()
+        monkeypatch.setattr(adapter, "NativeOracle", lambda config: oracle)
+        logs = []
+
+        class Helper:
+            log = logs.append
+
+        with pytest.raises(RuntimeError, match="no decodable live frame"):
+            await asyncio.wait_for(adapter.run_native_live({"mode": "live"}, Helper), 1)
+        assert oracle.closed
+        assert '"pm_start_rejected":1' in logs[-1]
+        assert '"live_decoded":0' in logs[-1]
+
+    asyncio.run(exercise())
+
+
 def test_native_live_opens_binary_pipe_only_after_a_decodable_frame(monkeypatch):
     import io
     import struct
