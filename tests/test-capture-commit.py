@@ -150,7 +150,7 @@ def test_stop_invalidates_pending_start_and_late_event_without_relay_restart():
         checker = asyncio.create_task(asyncio.sleep(60))
         camera = SimpleNamespace(_stream_start_lock=asyncio.Lock(),_stream_generation=0, stream_status=status.PREPARING,
             _initiate_start_stream=initiate, p2p_streamer=SimpleNamespace(retry=True, start=AsyncMock()),
-            stream_checker=checker, stream_future=None, video_queue=deque([b"old"]), audio_queue=deque(),
+            stream_checker=checker, stream_future=None, _p2p_start_attempt=None, video_queue=deque([b"old"]), audio_queue=deque(),
             api=SimpleNamespace(stop_livestream=AsyncMock()), product_type="camera", serial_no="test",
             p2p_started_event=asyncio.Event())
         pending = asyncio.create_task(start(camera))
@@ -163,7 +163,7 @@ def test_stop_invalidates_pending_start_and_late_event_without_relay_restart():
         assert camera.p2p_streamer.retry is False
         assert camera.stream_status == status.IDLE
         assert not camera.video_queue
-        await late(camera, object())
+        await late(camera, SimpleNamespace(data={}))
         assert not camera.p2p_started_event.is_set()
         assert camera.api.stop_livestream.await_count == 2
         camera.p2p_streamer.start.assert_not_awaited()
@@ -245,7 +245,7 @@ def test_rejected_late_stop_keeps_queued_camera_and_station_events_flowing():
         updates, notifications = [], []
         finished = asyncio.Event()
         rejected = namespace["FailedCommandException"]("stop-test", "device_livestream_not_running")
-        camera = SimpleNamespace(stream_status="idle", _stream_generation=1,
+        camera = SimpleNamespace(stream_status="idle", _stream_generation=1, _p2p_start_attempt=None,
             api=SimpleNamespace(stop_livestream=AsyncMock(side_effect=rejected)),
             product_type="camera", serial_no="test", p2p_started_event=asyncio.Event(),
             notify_state_update=lambda: notifications.append("camera"))
@@ -491,7 +491,7 @@ def test_api_level_failed_start_clears_preparing_for_automatic_retry_callers(fai
         camera=SimpleNamespace(_stream_start_lock=asyncio.Lock(),_stream_generation=0,stream_status=status.IDLE,_initiate_start_stream=initiate,
             p2p_streamer=SimpleNamespace(retry=True),stream_future=None,stream_checker=None,
             api=SimpleNamespace(stop_livestream=AsyncMock()),product_type='camera',serial_no='synthetic',
-            video_queue=deque(),audio_queue=deque())
+            video_queue=deque(),audio_queue=deque(),_p2p_start_attempt=None)
         camera._retire_failed_p2p_start=MethodType(retire,camera)
         camera.stop_livestream=MethodType(stop,camera)
         if failure:
@@ -524,7 +524,7 @@ def test_api_retry_retirement_cannot_race_a_new_user_start(new_rtsp, failed_rtsp
             _initiate_start_stream=initiate,p2p_streamer=SimpleNamespace(retry=True,start=AsyncMock()),
             stream_future=None,stream_checker=None,_check_live_stream=AsyncMock(),
             api=SimpleNamespace(stop_livestream=stop_remote,stop_rtsp_livestream=stop_remote),product_type='camera',serial_no='synthetic',
-            video_queue=deque(),audio_queue=deque())
+            video_queue=deque(),audio_queue=deque(),_p2p_start_attempt=None)
         camera._retire_failed_p2p_start=MethodType(retire,camera);camera.stop_livestream=MethodType(stop,camera)
         camera._retire_failed_rtsp_start=MethodType(method(path,'_retire_failed_rtsp_start',ns),camera)
         camera.stop_rtsp_livestream=MethodType(method(path,'stop_rtsp_livestream',ns),camera)
@@ -606,7 +606,7 @@ def make_live_admission_fixture(*, model="T817L", station_model="T9000", limit=0
     product = SimpleNamespace(
         model=model, properties={"stationSerialNumber": "hub"}, stream_status=status.IDLE,
         _stream_start_lock=asyncio.Lock(), _stream_generation=0,
-        _initiate_start_stream=AsyncMock(return_value=True),
+        _initiate_start_stream=AsyncMock(return_value=True), api=SimpleNamespace(queued_c31_livestream=False),
         _retire_failed_p2p_start=AsyncMock(), p2p_streamer=SimpleNamespace(start=AsyncMock()),
         _check_live_stream=AsyncMock(), start_rtsp_livestream=AsyncMock(return_value=True),
     )
@@ -814,5 +814,82 @@ def test_mjpeg_waits_for_relay_before_opening_ffmpeg():
         proxy.assert_not_awaited()
         assert camera._active_proxy_viewers == 0
         camera._schedule_p2p_stream_stop.assert_called_once()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("outcome", ["media", "failure", "timeout", "stop"])
+def test_owned_queued_c31_media_deadline_and_attempt_correlation(outcome):
+    from collections import deque
+    from logging import getLogger
+    from uuid import UUID
+
+    async def exercise():
+        path = "custom_components/eufy_security/eufy_security_api/camera.py"
+        status = SimpleNamespace(IDLE="idle", PREPARING="preparing", STREAMING="streaming")
+        identifier = UUID(hex="a" * 32)
+        ns = dict(
+            asyncio=asyncio, Event=object, StreamStatus=status, StreamProvider=SimpleNamespace(P2P="p2p"),
+            uuid4=lambda: identifier, QUEUED_C31_START_TIMEOUT_SECONDS=0.06, _LOGGER=getLogger("test"),
+        )
+        start = method(path, "_initiate_queued_c31_start", ns)
+        started = method(path, "_handle_livestream_started", ns)
+        failed = method(path, "_handle_livestream_start_failed", ns)
+        stop = method(path, "stop_livestream", ns)
+        acked = asyncio.Event()
+
+        async def accept(*args, **kwargs):
+            assert kwargs == {"start_attempt": identifier.hex}
+            acked.set()
+
+        remote_stop = AsyncMock()
+        camera = SimpleNamespace(
+            set_stream_provider=Mock(), p2p_started_event=asyncio.Event(), product_type="camera",
+            api=SimpleNamespace(start_livestream=accept, stop_livestream=remote_stop),
+            serial_no="fixture", stream_status=status.IDLE, stream_future=None, stream_checker=None,
+            _p2p_start_attempt=None, _stream_generation=0, p2p_streamer=SimpleNamespace(retry=None),
+            video_queue=deque(), audio_queue=deque(),
+        )
+        task = asyncio.create_task(start(camera))
+        await acked.wait()
+        assert camera.stream_status == status.PREPARING
+        assert not task.done()
+
+        unrelated = SimpleNamespace(data={"startAttempt": "b" * 32, "reason": "station_busy"})
+        await started(camera, unrelated)
+        await failed(camera, unrelated)
+        assert not camera.p2p_started_event.is_set()
+
+        event = SimpleNamespace(data={"startAttempt": identifier.hex, "reason": "station_busy"})
+        if outcome == "media":
+            await started(camera, event)
+        elif outcome == "failure":
+            await failed(camera, event)
+        elif outcome == "stop":
+            await stop(camera)
+            await started(camera, event)  # Delayed packet must not resurrect the source.
+        assert await task is (outcome == "media")
+        if outcome == "stop":
+            assert camera.stream_status == status.IDLE
+            remote_stop.assert_awaited_once_with("camera", "fixture", start_attempt=identifier.hex)
+
+    asyncio.run(exercise())
+
+
+def test_queue_capability_is_used_only_for_an_explicit_c31_live_start():
+    async def exercise():
+        camera, start, _ = make_live_admission_fixture()
+        camera.product.api.queued_c31_livestream = True
+        camera.product._initiate_queued_c31_start = AsyncMock(return_value=True)
+        await start(camera)
+        camera.product._initiate_queued_c31_start.assert_awaited_once()
+        camera.product._initiate_start_stream.assert_not_awaited()
+
+        automatic, _, _ = make_live_admission_fixture()
+        automatic.product.api.queued_c31_livestream = True
+        automatic.product._initiate_queued_c31_start = AsyncMock(return_value=True)
+        assert await automatic.product.start_livestream()
+        automatic.product._initiate_start_stream.assert_awaited_once()
+        automatic.product._initiate_queued_c31_start.assert_not_awaited()
 
     asyncio.run(exercise())

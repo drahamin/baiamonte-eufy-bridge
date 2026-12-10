@@ -72,6 +72,7 @@ export class Client {
   private _outstandingPing = false;
   public schemaVersion = minSchemaVersion;
   public readonly pendingLivestream = new Map<string, () => void>();
+  public readonly livestreamAttempts = new Map<string, string>();
   public receiveLivestream: {
     [index: string]: boolean;
   } = {};
@@ -123,6 +124,7 @@ export class Client {
     socket.once("close", () => {
       for (const release of this.pendingLivestream.values()) release();
       this.pendingLivestream.clear();
+      this.livestreamAttempts.clear();
     });
   }
 
@@ -177,7 +179,7 @@ export class Client {
         this.sendResultSuccess(msg.messageId, {
           state: {
             ...await dumpState(this.driver, this.schemaVersion),
-            ...(this.schemaVersion >= 21 && { capabilities: { exclusiveLivestream: true } }),
+            ...(this.schemaVersion >= 21 && { capabilities: { exclusiveLivestream: true, queuedC31Livestream: true } }),
           },
         });
         this.receiveEvents = true;

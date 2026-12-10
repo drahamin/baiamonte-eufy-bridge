@@ -35,6 +35,7 @@ function createMockDevice(
 ) {
   return {
     getStationSerial: jest.fn().mockReturnValue(stationSerial),
+    getModel: jest.fn().mockReturnValue("T817L"),
     getSerial: jest.fn().mockReturnValue(serial),
     getPropertiesMetadata: jest
       .fn()
@@ -60,6 +61,7 @@ function createMockStation(serial = "STATION001") {
     enableDevice: jest.fn(),
     lockDevice: jest.fn(),
     isLiveStreaming: jest.fn().mockReturnValue(false),
+    isStationHomeBasePro: jest.fn().mockReturnValue(true),
     deferC31LiveForCurrentRead: jest.fn(),
     startLivestream: jest.fn(),
     stopLivestream: jest.fn(),
@@ -112,6 +114,7 @@ function createMockClient(schemaVersion = 13) {
     schemaVersion,
     isConnected: true,
     pendingLivestream: new Map<string, () => void>(),
+    livestreamAttempts: new Map<string, string>(),
     receiveLivestream: {} as Record<string, boolean>,
     receiveDownloadStream: {} as Record<string, boolean>,
     sendTalkbackStream: {} as Record<string, boolean>,
@@ -544,27 +547,102 @@ describe("DeviceMessageHandler", () => {
       },
     );
 
-    it("releases the actual WebSocket client's queued preview on socket close", async () => {
+    it.each([false, true])("releases the actual client's reservation on close (early ack=%s)", async (earlyAck) => {
       const { Client } = await import("../../server.js");
       const socket = Object.assign(new EventEmitter(), { readyState: 1, OPEN: 1 });
       const owner = new Client(socket as never, mockDriver, {} as never, {} as never);
-      owner.schemaVersion = 13;
+      owner.schemaVersion = earlyAck ? 21 : 13;
+      const attempt = "a".repeat(32);
       let complete!: (ready: boolean) => void;
       const ready = new Promise<boolean>((resolve) => { complete = resolve; });
       const release = jest.fn(() => complete(false));
       mockStation.deferC31LiveForCurrentRead.mockReturnValue({ ready, release });
 
-      const start = DeviceMessageHandler.handle(message, mockDriver, owner);
+      const start = DeviceMessageHandler.handle(
+        earlyAck ? { ...message, startAttempt: attempt } : message, mockDriver, owner,
+      );
+      if (earlyAck) await expect(start).resolves.toEqual({ async: true });
       await new Promise<void>((resolve) => setImmediate(resolve));
       expect(owner.pendingLivestream.size).toBe(1);
       socket.readyState = 3;
       socket.emit("close");
 
-      await expect(start).resolves.toEqual({ async: false });
+      if (!earlyAck) await expect(start).resolves.toEqual({ async: false });
+      complete(true);
+      await new Promise<void>((resolve) => setImmediate(resolve));
       expect(release).toHaveBeenCalled();
       expect(owner.pendingLivestream.size).toBe(0);
+      expect(owner.livestreamAttempts.size).toBe(0);
       expect(mockStation.startLivestream).not.toHaveBeenCalled();
       expect(mockStation.stopLivestream).not.toHaveBeenCalled();
+    });
+
+    it("acknowledges a queued preview before the index releases its slot", async () => {
+      const owner = createMockClient(21);
+      const attempt = "a".repeat(32);
+      let complete!: (ready: boolean) => void;
+      const ready = new Promise<boolean>((resolve) => { complete = resolve; });
+      const release = jest.fn(() => complete(false));
+      mockStation.deferC31LiveForCurrentRead.mockReturnValue({ ready, release });
+
+      await expect(DeviceMessageHandler.handle(
+        { ...message, startAttempt: attempt }, mockDriver, owner,
+      )).resolves.toEqual({ async: true });
+      expect(mockStation.deferC31LiveForCurrentRead).toHaveBeenCalledWith(mockDevice, true);
+      expect(mockStation.startLivestream).not.toHaveBeenCalled();
+      expect(release).not.toHaveBeenCalled();
+
+      // A stale stop from an earlier request must not release this owner.
+      await DeviceMessageHandler.handle({
+        ...message, command: DeviceCommand.stopLivestream, startAttempt: "b".repeat(32),
+      }, mockDriver, owner);
+      expect(release).not.toHaveBeenCalled();
+      complete(true);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(mockStation.startLivestream).toHaveBeenCalledTimes(1);
+      expect(owner.livestreamAttempts.get("DEVICE001")).toBe(attempt);
+      expect(owner.pendingLivestream.size).toBe(0);
+    });
+
+    it("terminates a failed acknowledged start only for its requesting attempt", async () => {
+      const owner = createMockClient(21);
+      const attempt = "a".repeat(32);
+      let fail!: (error: Error) => void;
+      const ready = new Promise<boolean>((_resolve, reject) => { fail = reject; });
+      mockStation.deferC31LiveForCurrentRead.mockReturnValue({ ready, release: jest.fn() });
+      await expect(DeviceMessageHandler.handle(
+        { ...message, startAttempt: attempt }, mockDriver, owner,
+      )).resolves.toEqual({ async: true });
+
+      fail(new Error("fixture error details"));
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(owner.sendEvent).toHaveBeenCalledWith({
+        source: "device", event: DeviceEvent.livestreamStartFailed,
+        serialNumber: "DEVICE001", startAttempt: attempt, reason: "start_failed",
+      });
+      expect(owner.pendingLivestream.size).toBe(0);
+      expect(owner.livestreamAttempts.size).toBe(0);
+      expect(mockStation.startLivestream).not.toHaveBeenCalled();
+      expect(mockStation.stopLivestream).not.toHaveBeenCalled();
+    });
+
+    it("does not dispatch an acknowledged queue after its owner stops it", async () => {
+      const owner = createMockClient(21);
+      const attempt = "a".repeat(32);
+      let complete!: (ready: boolean) => void;
+      const ready = new Promise<boolean>((resolve) => { complete = resolve; });
+      const release = jest.fn(() => complete(false));
+      mockStation.deferC31LiveForCurrentRead.mockReturnValue({ ready, release });
+      await DeviceMessageHandler.handle({ ...message, startAttempt: attempt }, mockDriver, owner);
+      await DeviceMessageHandler.handle({
+        ...message, command: DeviceCommand.stopLivestream, startAttempt: attempt,
+      }, mockDriver, owner);
+      complete(true);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(mockStation.startLivestream).not.toHaveBeenCalled();
+      expect(mockStation.stopLivestream).not.toHaveBeenCalled();
+      expect(owner.sendEvent).not.toHaveBeenCalled();
+      expect(owner.pendingLivestream.size).toBe(0);
     });
 
     it("refuses an exclusive preview when another viewer is active", async () => {

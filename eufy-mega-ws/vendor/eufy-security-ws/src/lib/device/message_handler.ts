@@ -1,6 +1,7 @@
 import {
   CommandName,
   EufySecurity,
+  StationBusyError,
   TalkbackStream,
 } from "eufy-security-client";
 
@@ -302,18 +303,18 @@ export class DeviceMessageHandler {
           if (exclusive && hasActiveViewer()) {
             throw new LivestreamAlreadyRunningError("HomeBase already has an active viewer");
           }
-          const handoff = station.deferC31LiveForCurrentRead(device);
-          try {
-            if (handoff) {
-              client.pendingLivestream.set(serialNumber, handoff.release);
-              if (
-                !(await handoff.ready) ||
-                client.pendingLivestream.get(serialNumber) !== handoff.release ||
-                !client.isConnected
-              ) {
-                return client.schemaVersion >= 13 ? { async: false } : {};
-              }
-            }
+          const attempt = message.startAttempt;
+          if (attempt !== undefined && (
+            client.schemaVersion < 21 || exclusive || typeof attempt !== "string" ||
+            !/^[0-9a-f]{32}$/.test(attempt) || device.getModel() !== "T817L" || !station.isStationHomeBasePro()
+          )) {
+            throw new TypeError("Invalid queued camera preview request");
+          }
+          const handoff = station.deferC31LiveForCurrentRead(device, attempt !== undefined);
+          const ownsHandoff = () => handoff !== undefined &&
+            client.pendingLivestream.get(serialNumber) === handoff.release && client.isConnected;
+          const dispatch = () => {
+            if (attempt !== undefined && hasActiveViewer()) throw new LivestreamAlreadyRunningError();
             if (exclusive) {
               if (!client.isConnected) return client.schemaVersion >= 13 ? { async: false } : {};
               if (hasActiveViewer()) {
@@ -324,45 +325,75 @@ export class DeviceMessageHandler {
               // Release the reservation and claim the slot in the same turn.
               handoff?.release();
               station.startLivestream(device);
+              if (attempt !== undefined) client.livestreamAttempts.set(serialNumber, attempt);
               client.receiveLivestream[serialNumber] = true;
-              DeviceMessageHandler.addStreamingDevice(
-                station.getSerial(),
-                client,
-              );
+              DeviceMessageHandler.addStreamingDevice(station.getSerial(), client);
             } else if (client.receiveLivestream[serialNumber] !== true) {
               //TODO: Cache last received I-Frame and send that with the rest to the new client
               client.sendEvent({
                 source: "device",
                 event: DeviceEvent.livestreamStarted,
-                serialNumber: serialNumber,
+                serialNumber,
               });
               client.receiveLivestream[serialNumber] = true;
-              DeviceMessageHandler.addStreamingDevice(
-                station.getSerial(),
-                client,
-              );
+              DeviceMessageHandler.addStreamingDevice(station.getSerial(), client);
             } else {
               throw new LivestreamAlreadyRunningError(
                 `Livestream for device ${serialNumber} is already running`,
               );
             }
             return client.schemaVersion >= 13 ? { async: true } : {};
-          } finally {
-            if (handoff) {
-              if (client.pendingLivestream.get(serialNumber) === handoff.release) {
-                client.pendingLivestream.delete(serialNumber);
-              }
-              handoff.release();
+          };
+          if (!handoff) return dispatch();
+
+          client.pendingLivestream.set(serialNumber, handoff.release);
+          const releaseHandoff = () => {
+            if (client.pendingLivestream.get(serialNumber) === handoff.release) {
+              client.pendingLivestream.delete(serialNumber);
             }
+            handoff.release();
+          };
+          if (attempt !== undefined) {
+            client.livestreamAttempts.set(serialNumber, attempt);
+            void handoff.ready.then((ready) => {
+              if (ready && ownsHandoff()) dispatch();
+            }).catch((error: unknown) => {
+              if (!ownsHandoff()) return;
+              client.sendEvent({
+                source: "device",
+                event: DeviceEvent.livestreamStartFailed,
+                serialNumber,
+                startAttempt: attempt,
+                reason: error instanceof StationBusyError ? "station_busy" : "start_failed",
+              });
+            }).finally(() => {
+              releaseHandoff();
+              if (client.livestreamAttempts.get(serialNumber) === attempt && client.receiveLivestream[serialNumber] !== true) {
+                client.livestreamAttempts.delete(serialNumber);
+              }
+            });
+            return { async: true };
+          }
+          try {
+            if (!(await handoff.ready) || !ownsHandoff()) {
+              return client.schemaVersion >= 13 ? { async: false } : {};
+            }
+            return dispatch();
+          } finally {
+            releaseHandoff();
           }
         } else {
           throw new UnknownCommandError(command);
         }
       case DeviceCommand.stopLivestream:
         if (client.schemaVersion >= 2) {
+          if (message.startAttempt !== undefined && client.livestreamAttempts.get(serialNumber) !== message.startAttempt) {
+            return client.schemaVersion >= 13 ? { async: false } : {};
+          }
           client.pendingLivestream.get(serialNumber)?.();
           client.pendingLivestream.delete(serialNumber);
           if (!station.isLiveStreaming(device)) {
+            client.livestreamAttempts.delete(serialNumber);
             client.receiveLivestream[serialNumber] = false;
             DeviceMessageHandler.removeStreamingDevice(
               station.getSerial(),
@@ -399,7 +430,11 @@ export class DeviceMessageHandler {
                 source: "device",
                 event: DeviceEvent.livestreamStopped,
                 serialNumber: serialNumber,
+                ...(client.livestreamAttempts.has(serialNumber) && {
+                  startAttempt: client.livestreamAttempts.get(serialNumber),
+                }),
               });
+              client.livestreamAttempts.delete(serialNumber);
             }
           }
           return client.schemaVersion >= 13 ? { async: true } : {};

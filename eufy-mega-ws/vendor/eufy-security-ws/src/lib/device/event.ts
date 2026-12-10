@@ -27,6 +27,7 @@ export enum DeviceEvent {
   propertyChanged = "property changed",
   livestreamStarted = "livestream started",
   livestreamStopped = "livestream stopped",
+  livestreamStartFailed = "livestream start failed",
   livestreamVideoData = "livestream video data",
   livestreamAudioData = "livestream audio data",
   downloadStarted = "download started",
@@ -171,12 +172,22 @@ export interface OutgoingEventDeviceLivestreamStarted extends OutgoingEventDevic
   source: "device";
   event: DeviceEvent.livestreamStarted;
   serialNumber: string;
+  startAttempt?: string;
 }
 
 export interface OutgoingEventDeviceLivestreamStopped extends OutgoingEventDeviceBase {
   source: "device";
   event: DeviceEvent.livestreamStopped;
   serialNumber: string;
+  startAttempt?: string;
+}
+
+export interface OutgoingEventDeviceLivestreamStartFailed extends OutgoingEventDeviceBase {
+  source: "device";
+  event: DeviceEvent.livestreamStartFailed;
+  serialNumber: string;
+  startAttempt: string;
+  reason: "station_busy" | "start_failed";
 }
 
 export interface OutgoingEventDeviceLivestreamVideoData extends OutgoingEventDeviceBase {
@@ -492,6 +503,7 @@ export type OutgoingEventDevice =
   | OutgoingEventDevicePropertyChanged
   | OutgoingEventDeviceLivestreamStarted
   | OutgoingEventDeviceLivestreamStopped
+  | OutgoingEventDeviceLivestreamStartFailed
   | OutgoingEventDeviceLivestreamVideoData
   | OutgoingEventDeviceLivestreamAudioData
   | OutgoingEventDeviceDownloadStarted

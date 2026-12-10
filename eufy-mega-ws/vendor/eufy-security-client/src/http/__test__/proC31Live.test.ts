@@ -98,9 +98,11 @@ it.each([false, true])("binds the authenticated C31 worker and scopes the longer
 });
 
 it.each([
-  ["stored-image", 5_000],
-  ["event-index", 20_000],
-])("waits once for an active %s read up to %s milliseconds", async (operation, waitMs) => {
+  ["stored-image", 5_000, false],
+  ["stored-image", 5_000, true],
+  ["event-index", 20_000, false],
+  ["event-index", 32_000, true],
+])("waits once for an active %s read up to %s milliseconds (queued=%s)", async (operation, waitMs, queued) => {
   jest.useFakeTimers();
   const station = {
     getSerial: () => "station", isStationHomeBasePro: () => true,
@@ -111,7 +113,7 @@ it.each([
   const device = { getStationSerial: () => "station", getModel: () => "T817L" };
   const defer = Station.prototype.deferC31LiveForCurrentRead.bind(station as never);
   try {
-    const waiting = defer(device as never);
+    const waiting = defer(device as never, queued);
     expect(station.proLiveWaitingForRead).toBe(true);
     expect(() => defer(device as never)).toThrow("busy");
     if (operation === "event-index") {
@@ -131,8 +133,12 @@ it.each([
         else process.env.BAIAMONTE_PRO_EVENT_HELPER = original;
       }
     }
-    const expired = expect(waiting!.ready).rejects.toThrow("busy");
-    await jest.advanceTimersByTimeAsync(waitMs);
+    let completed = false;
+    const expired = expect(waiting!.ready).rejects.toThrow("busy").then(() => { completed = true; });
+    await jest.advanceTimersByTimeAsync(waitMs - 1);
+    expect(completed).toBe(false);
+    expect(station.proLiveWaitingForRead).toBe(true);
+    await jest.advanceTimersByTimeAsync(1);
     await expired;
     expect(station.proLiveWaitingForRead).toBe(false);
     station.proOperation = "recording";
