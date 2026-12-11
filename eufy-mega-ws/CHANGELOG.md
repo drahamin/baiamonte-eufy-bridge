@@ -1,3 +1,8 @@
+## 1.6.185 — Send the classic Guest cloud check as a signed request
+
+- Send the classic Guest history request through the same signed, encrypted security-gateway transport as the native cipher read, using the existing Guest session and decrypting the response with the gateway identity.
+- Allow one catalog POST and disable redirects on both steps. Report which stage ran, the HTTP status when available, and whether the gateway returned readable event rows.
+
 ## 1.6.184 — Improve classic Guest cloud check diagnostics
 
 - Add selected Mega app headers to the classic request and retain the HTTP status when the response is non-JSON.

@@ -815,6 +815,9 @@ export const summarizeMegaHouseInventory = (value: unknown): MegaHouseInventoryS
   };
 };
 
+/** HTTP status of a parsed gateway response, kept outside the result so result shapes are unchanged. */
+const megaResponseStatus = new WeakMap<object, number>();
+
 export class MegaHTTPApi {
   private readonly ab: string;
   private readonly osType: string;
@@ -895,7 +898,8 @@ export class MegaHTTPApi {
     bootstrap?: { keyIdent: string; encryptedValue: string; presetKey?: string },
     signal?: AbortSignal,
     expectedAuthToken?: string,
-    extraHeaders: Record<string, string> = {}
+    extraHeaders: Record<string, string> = {},
+    rejectRedirects = false,
   ): Promise<MegaResult> {
     const ts = `${Math.floor(Date.now() / 1000)}`;
     const nonce = generateKeyIdent();
@@ -968,6 +972,7 @@ export class MegaHTTPApi {
         responseType: "text",
         throwHttpErrors: false,
         retry: { limit: 0 },
+        ...(rejectRedirects ? { followRedirect: false } : {}),
         ...(signal ? { signal } : {}),
         ...(this.isSecurityAppHost(host) ? { timeout: { request: 8000 } } : {}),
       });
@@ -978,8 +983,14 @@ export class MegaHTTPApi {
     try {
       parsed = JSON.parse(responseText) as MegaResult;
     } catch {
-      throw new Error(`${host}${path} → HTTP ${resp.statusCode}, non-JSON body (${responseText.length} bytes)`);
+      throw Object.assign(new Error(`${host}${path} → HTTP ${resp.statusCode}, non-JSON body (${responseText.length} bytes)`),
+        { httpStatus: resp.statusCode as number });
     }
+    if (rejectRedirects && (!parsed || typeof parsed !== "object" || Array.isArray(parsed))) {
+      throw Object.assign(new Error("Unexpected security gateway response envelope"),
+        { httpStatus: resp.statusCode as number, invalidEnvelope: true });
+    }
+    if (parsed && typeof parsed === "object") megaResponseStatus.set(parsed, resp.statusCode);
     rootHTTPLogger.debug("MegaApi response", { host, path, status: resp.statusCode, code: parsed.code });
 
     if (
@@ -1042,32 +1053,44 @@ export class MegaHTTPApi {
     return /^security-app(?:-(?:eu|ie))?\.eufylife\.com$/.test(host);
   }
 
-  public async keyExchange(openapiHost: string, signal?: AbortSignal): Promise<MegaIdentity> {
+  public async keyExchange(openapiHost: string, signal?: AbortSignal, rejectRedirects = false): Promise<MegaIdentity> {
     signal?.throwIfAborted();
     const security = this.isSecurityAppHost(openapiHost), token = this.authToken;
     const cached = (security ? this.securityIdentities : this.identities).get(openapiHost);
     if (cached && (!security || this.securityIdentityTokens.get(openapiHost) === token)) return cached;
-    const flightKey = `${openapiHost}\n${token ?? ""}`;
+    const flightKey = `${openapiHost}\n${token ?? ""}\n${rejectRedirects}`;
     const joining = security ? this.securityKeyExchanges.get(flightKey) : undefined;
     if (joining) return joining;
-    const exchange = this.exchangeIdentity(openapiHost, security, token, signal);
+    const exchange = this.exchangeIdentity(openapiHost, security, token, signal, rejectRedirects);
     if (!security) return exchange;
     this.securityKeyExchanges.set(flightKey, exchange);
     try { return await exchange; }
     finally { if (this.securityKeyExchanges.get(flightKey) === exchange) this.securityKeyExchanges.delete(flightKey); }
   }
 
-  private async exchangeIdentity(host: string, security: boolean, token: string | undefined, signal?: AbortSignal): Promise<MegaIdentity> {
+  private async exchangeIdentity(host: string, security: boolean, token: string | undefined, signal: AbortSignal | undefined,
+                                 rejectRedirects: boolean): Promise<MegaIdentity> {
     const preset = security ? SECURITY_PRESET_KEY : MEGA_PRESET_KEY;
     const { ecdh, clientPublicKeyBody, clientPublicKey, keyIdent } = buildKeyExchange(preset);
     const result = await this.signedPost(host, security ? "/v3/openapi/oauth/key/exchange" : "/openapi/oauth/key/exchange", undefined, undefined, {
       keyIdent, encryptedValue: clientPublicKeyBody, presetKey: preset,
-    }, signal, security ? token : undefined);
+    }, signal, security ? token : undefined, {}, rejectRedirects);
     signal?.throwIfAborted();
-    if (result.code !== 0) throw new Error(`key/exchange failed on ${host}: ${result.code}`);
+    const httpStatus = megaResponseStatus.get(result);
+    if (result.code !== 0 || (rejectRedirects && httpStatus !== 200)) {
+      throw Object.assign(new Error(`key/exchange failed on ${host}: ${result.code}`), {
+        httpStatus, vendorCode: Number.isSafeInteger(result.code) ? result.code : undefined,
+      });
+    }
     if (security && token !== this.authToken) throw new Error("Security identity authentication changed during exchange");
-    const serverPubEnc = (result.data as { server_public_key: string }).server_public_key;
-    const identity = finalizeKeyExchange(ecdh, serverPubEnc, keyIdent, clientPublicKey, preset);
+    let identity: MegaIdentity;
+    try {
+      const serverPubEnc = (result.data as { server_public_key: string }).server_public_key;
+      identity = finalizeKeyExchange(ecdh, serverPubEnc, keyIdent, clientPublicKey, preset);
+    } catch (error) {
+      if (!rejectRedirects) throw error;
+      throw Object.assign(new Error("Invalid security key exchange response"), { httpStatus });
+    }
     (security ? this.securityIdentities : this.identities).set(host, identity);
     if (security) this.securityIdentityTokens.set(host, token);
     rootHTTPLogger.info("MegaApi key/exchange ok", { openapiHost: host });
@@ -1281,9 +1304,14 @@ export class MegaHTTPApi {
     } finally { if (timer) clearTimeout(timer); }
   }
 
-  /** One classic event request with the existing isolated Guest token. */
+  /**
+   * One classic event request with the existing isolated Guest token, sent as a signed and encrypted
+   * Mega request on the security gateway (the same transport as the native cipher read). The gateway
+   * may first need its own key exchange, which is part of this single check.
+   */
   public async probeGuestClassicVideoEvents(serial: string, houseId?: string): Promise<{
-    status: number; vendorCode?: number; envelope: "rows" | "encrypted" | "missing" | "non_json"; rows?: unknown[];
+    stage: "key_exchange" | "catalog"; status?: number; vendorCode?: number; field?: string; rows?: unknown[];
+    envelope: "rows" | "decrypted_no_rows" | "decrypt_failed" | "missing" | "non_json" | "exchange_failed" | "transport_failed";
   }> {
     const token = this.authToken;
     if (!token || !this.hasValidSession() || !/^[A-Z0-9]{8,32}$/.test(serial)) {
@@ -1295,40 +1323,45 @@ export class MegaHTTPApi {
     const now = Date.now();
     const end = Math.trunc(now / 1000);
     const home = houseId && /^[a-zA-Z0-9_-]{1,128}$/.test(houseId) ? houseId : "HOUSEID_ALL_DEVICE";
-    const response = await this.got(`https://${host}/v2/event/app/get_all_video_record`, {
-      method: "POST",
-      headers: {
-        "X-Auth-Token": token, authorization: token, gtoken: this.gtoken,
-        openudid: this.openudid, country: this.ab.toUpperCase(), language: this.ab, ab_code: this.ab,
-        "user-agent": "ktor-client",
-      },
-      json: {
+    const signal = AbortSignal.timeout(12_000);
+    let identity: MegaIdentity;
+    try {
+      identity = await this.keyExchange(host, signal, true);
+    } catch (error) {
+      const details = error as { httpStatus?: unknown; vendorCode?: unknown } | null;
+      return { stage: "key_exchange", envelope: "exchange_failed",
+        ...(typeof details?.httpStatus === "number" ? { status: details.httpStatus } : {}),
+        ...(typeof details?.vendorCode === "number" ? { vendorCode: details.vendorCode } : {}) };
+    }
+    let result: MegaResult;
+    try {
+      result = await this.signedPost(host, "/v2/event/app/get_all_video_record", {
         device_sn: serial, station_sn: "", house_id: home, start_time: end - 7 * 86400, end_time: end,
         exclude_guest: false, id: 0, id_type: 1, is_favorite: false, num: 40, pullup: true,
         shared: true, storage: StorageType.NONE, transaction: String(now),
-      },
-      responseType: "text",
-      throwHttpErrors: false,
-      followRedirect: false,
-      retry: { limit: 0 },
-      signal: AbortSignal.timeout(12_000),
-    });
-    if (token !== this.authToken) throw new Error("Classic Guest session changed");
-    let result: Partial<MegaResult> | null = null;
-    if (response.body) {
-      try {
-        result = JSON.parse(response.body) as Partial<MegaResult> | null;
-      } catch {
-        return { status: response.statusCode, envelope: "non_json" };
-      }
+      }, identity, undefined, signal, token, {}, true);
+    } catch (error) {
+      const details = error as { httpStatus?: unknown; invalidEnvelope?: boolean } | null;
+      return typeof details?.httpStatus === "number"
+        ? { stage: "catalog", status: details.httpStatus, envelope: details.invalidEnvelope ? "missing" : "non_json" }
+        : { stage: "catalog", envelope: "transport_failed" };
     }
-    const vendorCode = Number.isSafeInteger(result?.code) ? result?.code : undefined;
-    const data: unknown = response.statusCode === 200 && vendorCode === 0 ? result?.data : undefined;
-    // Classic encrypted responses need the matching classic login key. The
-    // isolated Mega session's regional key is a different protocol context.
-    const rows = Array.isArray(data) ? data.slice(0, 40) : undefined;
-    return { status: response.statusCode, vendorCode,
-      envelope: rows ? "rows" : typeof data === "string" ? "encrypted" : "missing", rows };
+    if (token !== this.authToken) throw new Error("Classic Guest session changed");
+    const status = megaResponseStatus.get(result);
+    const vendorCode = Number.isSafeInteger(result.code) ? result.code : undefined;
+    if (status !== 200 || vendorCode !== 0) {
+      const message = typeof result.msg === "string" ? result.msg.slice(0, 256).toLowerCase() : "";
+      const field = /\b(house_id|device_sn|station_sn|start_time|end_time|transaction|storage|id_type|num)\b/.exec(message)?.[0];
+      return { stage: "catalog", status, vendorCode, envelope: "missing", ...(field ? { field } : {}) };
+    }
+    let data: unknown = result.data;
+    if (typeof data === "string") {
+      try { data = JSON.parse(this.decryptForCluster(identity, data)); }
+      catch { return { stage: "catalog", status, vendorCode, envelope: "decrypt_failed" }; }
+    }
+    const list = Array.isArray(data) ? data : (data as { event_infos?: unknown } | null)?.event_infos;
+    const rows = Array.isArray(list) ? list.slice(0, 40) : undefined;
+    return { stage: "catalog", status, vendorCode, envelope: rows ? "rows" : "decrypted_no_rows", rows };
   }
 
   /** Read the signed-in account's saved event metadata for a single Guest camera. */

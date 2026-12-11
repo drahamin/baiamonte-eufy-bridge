@@ -604,47 +604,6 @@ it("uses every verified Guest camera of the matching S380 in one date query", as
   }
 });
 
-it("posts the classic video history payload with only the existing Guest session", async () => {
-  const api = Object.create(MegaHTTPApi.prototype) as MegaHTTPApi;
-  const got = jest.fn().mockResolvedValue({ statusCode: 200, body: JSON.stringify({ code: 0, data: "opaque" }) });
-  Object.assign(api, {
-    authToken: "guest-fixture",
-    userId: "guest-user-fixture",
-    ab: "us",
-    openudid: "fixture-openudid",
-    hasValidSession: () => true,
-    clusterHost: () => "app-openapi-us-pr.eufy.com",
-    got,
-  });
-  await expect(api.probeGuestClassicVideoEvents(sharedGuest.device_sn, "guest-home")).resolves.toEqual({
-    status: 200, vendorCode: 0, envelope: "encrypted", rows: undefined,
-  });
-  expect(got).toHaveBeenCalledTimes(1);
-  expect(got).toHaveBeenCalledWith("https://security-app.eufylife.com/v2/event/app/get_all_video_record",
-    expect.objectContaining({
-      method: "POST",
-      headers: expect.objectContaining({ "X-Auth-Token": "guest-fixture", authorization: "guest-fixture",
-        openudid: "fixture-openudid", country: "US", language: "us", ab_code: "us" }),
-      responseType: "text", followRedirect: false, retry: { limit: 0 },
-      json: {
-        device_sn: sharedGuest.device_sn, station_sn: "", house_id: "guest-home",
-        start_time: expect.any(Number), end_time: expect.any(Number), exclude_guest: false,
-        id: 0, id_type: 1, is_favorite: false, num: 40, pullup: true,
-        shared: true, storage: 0, transaction: expect.stringMatching(/^\d{13}$/),
-      },
-    }));
-  const payload = got.mock.calls[0][1].json;
-  expect(payload.end_time - payload.start_time).toBe(7 * 86400);
-  got.mockResolvedValueOnce({ statusCode: 401, body: JSON.stringify({ code: 401, data: "private" }) });
-  await expect(api.probeGuestClassicVideoEvents(sharedGuest.device_sn)).resolves.toEqual({
-    status: 401, vendorCode: 401, envelope: "missing", rows: undefined,
-  });
-  expect(got.mock.calls[1][1].json.house_id).toBe("HOUSEID_ALL_DEVICE");
-  await expect(api.probeGuestClassicVideoEvents("")).rejects.toThrow("existing scoped session");
-  expect(got).toHaveBeenCalledTimes(2);
-});
-
-
 it("runs the classic Guest cloud probe once without publishing the returned evidence", async () => {
   const transition = new MegaTransition(host);
   const local = { device_sn: sharedGuest.device_sn, storage_type: 1,
@@ -668,22 +627,4 @@ it("runs the classic Guest cloud probe once without publishing the returned evid
   expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest classic video history",
     expect.objectContaining({ received: 2, arrayFound: true, exact: 1, local: 1, count: 1, hasStill: true }));
   expect(JSON.stringify(mockLogger.info.mock.calls)).not.toContain("private.jpg");
-});
-
-
-it.each([200, 401])("retains HTTP %i when the classic Guest response is non-JSON", async (statusCode) => {
-  const api = Object.create(MegaHTTPApi.prototype) as MegaHTTPApi;
-  const got = jest.fn().mockResolvedValue({ statusCode, body: "<html>private response</html>" });
-  Object.assign(api, {
-    authToken: "guest-fixture",
-    userId: "guest-user-fixture",
-    ab: "us",
-    hasValidSession: () => true,
-    clusterHost: () => "app-openapi-us-pr.eufy.com",
-    got,
-  });
-  await expect(api.probeGuestClassicVideoEvents(sharedGuest.device_sn)).resolves.toEqual({
-    status: statusCode, envelope: "non_json",
-  });
-  expect(got).toHaveBeenCalledTimes(1);
 });
