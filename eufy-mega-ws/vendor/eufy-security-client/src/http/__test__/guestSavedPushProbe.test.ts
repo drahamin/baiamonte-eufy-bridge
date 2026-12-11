@@ -149,10 +149,12 @@ test("an extended run counts only designated-camera notices and keeps the bounde
       [{ scopeMatched: false, clipPathReported: false, thumbnailReported: false }],
       [{ scopeMatched: true, clipPathReported: false, thumbnailReported: true }],
     ]);
+    push.emit("message", exact);
+    expect(push.close).not.toHaveBeenCalled();
     await jest.advanceTimersByTimeAsync(90 * 60_000);
     await expect(result).resolves.toMatchObject({
-      status: "observation_window_ended", cameraNoticeCount: 2, matchingNoticeCount: 1,
-      clipPathReported: false, thumbnailReported: true,
+      status: "observation_window_ended", cameraNoticeCount: 3, matchingNoticeCount: 2,
+      clipPathReported: true, thumbnailReported: true,
     });
     expect(push.close).toHaveBeenCalled();
   } finally {

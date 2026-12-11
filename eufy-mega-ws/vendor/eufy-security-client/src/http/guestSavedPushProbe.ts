@@ -100,7 +100,7 @@ export async function observeGuestSavedPush(mega: MegaHTTPApi, scope: SavedPushS
       if (!fields) return;
       clipPathReported ||= fields.clipPathReported;
       thumbnailReported ||= fields.thumbnailReported;
-      if (fields.clipPathReported && fields.thumbnailReported) finish("matched_event");
+      if (options.minutes === 10 && fields.clipPathReported && fields.thumbnailReported) finish("matched_event");
     });
     void push.open().then(credentials => {
       if (!credentials) finish("push_client_unavailable");
