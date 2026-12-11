@@ -1,3 +1,7 @@
+## 1.6.175 — Address the Guest S380 catalog query to the station channel
+
+- Send the authenticated, camera-filtered catalog query on S380 channel 255 in both the frame and its envelope. Keep the Guest identity and exact camera scope. Report the matching command result or connection close reason without disclosing catalog rows.
+
 ## 1.6.174 — Resolve the gateway cipher using the Guest station's descriptor
 
 - Use the cipher selector returned by Eufy for the exact Guest station and request that station's cipher under the existing Guest token. Keep the catalog command bound to the Guest identity. Report whether the cipher request was rejected, empty, or returned a matching cipher.

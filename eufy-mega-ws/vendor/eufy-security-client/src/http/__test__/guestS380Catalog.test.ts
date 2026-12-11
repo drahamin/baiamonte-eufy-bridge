@@ -7,6 +7,7 @@ import { MegaHTTPApi } from "../megaApi";
 jest.mock("../../p2p/session", () => ({
   P2PClientProtocol: jest.fn(),
   P2P_CONNECTION_TIMEOUT_MS: 45_000,
+  S380_GUEST_CATALOG_CHANNEL: 255,
 }));
 
 const target = {
@@ -89,16 +90,41 @@ it.each([
   jest.mocked(P2PClientProtocol).mockReturnValue(session as unknown as P2PClientProtocol);
   expect(await probeGuestS380Catalog(mega as unknown as MegaHTTPApi, target)).toEqual({ key: "issued", catalog });
   expect(session.sendCommandWithStringPayload).toHaveBeenCalledTimes(1);
-  const [{ commandType, value }] = session.sendCommandWithStringPayload.mock.calls[0];
+  const [{ commandType, value, channel }] = session.sendCommandWithStringPayload.mock.calls[0];
   expect(commandType).toBe(CommandType.CMD_SET_PAYLOAD);
+  expect(channel).toBe(255);
   expect(JSON.parse(value)).toMatchObject({
     account_id: target.memberUserId,
     cmd: CommandType.CMD_DATABASE,
+    mChannel: 255,
     payload: { cmd: CommandType.CMD_DATABASE_QUERY_LOCAL, table: "history_record_info",
       payload: { device_info: [{ device_sn: target.cameraSerial }], storage_cloud: 1 } },
   });
   expect(session.listenerCount("database query local")).toBe(0);
+  expect(session.listenerCount("command")).toBe(0);
   expect(session.dispose).toHaveBeenCalledTimes(1);
+});
+
+it("preserves the scoped command response and peer close reason", async () => {
+  const mega = client();
+  const session = Object.assign(new EventEmitter(), {
+    connect: jest.fn(async () => undefined),
+    dispose: jest.fn(async () => undefined),
+    isConnected: () => true,
+    getGuestCatalogConnectionProgress: () => ({ cloudRouteCount: 3 }),
+    hasAuthenticatedGuestCatalogSession: () => true,
+    sendCommandWithStringPayload: jest.fn((_packet, customData) => {
+      session.emit("command", { command_type: CommandType.CMD_DATABASE, channel: 255, return_code: -104 });
+      session.emit("command", { command_type: CommandType.CMD_DATABASE, channel: 255, return_code: 0, customData });
+      session.emit("close", "peer-closed");
+    }),
+  });
+  jest.mocked(P2PClientProtocol).mockReturnValue(session as unknown as P2PClientProtocol);
+  expect(await probeGuestS380Catalog(mega as unknown as MegaHTTPApi, target)).toEqual({
+    key: "issued", catalog: "station_closed", closeReason: "peer-closed", catalogCommandCode: 0,
+  });
+  expect(session.sendCommandWithStringPayload).toHaveBeenCalledTimes(1);
+  expect(session.listenerCount("command")).toBe(0);
 });
 
 it("allows late peer discovery and gives gateway authentication its own deadline", async () => {

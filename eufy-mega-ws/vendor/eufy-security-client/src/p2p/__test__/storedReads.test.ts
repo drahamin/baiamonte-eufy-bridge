@@ -46,14 +46,15 @@ it("allows only the exact camera's read on an authenticated Guest catalog sessio
     connected: true,
     gatewayNegotiations: 0,
   });
-  const sendCatalog = (camera = "attached-camera", operation: CommandType = CommandType.CMD_DATABASE_QUERY_LOCAL) =>
+  const sendCatalog = (camera = "attached-camera", operation: CommandType = CommandType.CMD_DATABASE_QUERY_LOCAL, channel = 255) =>
     p.sendCommandWithStringPayload({
-      commandType: CommandType.CMD_SET_PAYLOAD, channel: 0,
-      value: JSON.stringify({ account_id: "account", cmd: CommandType.CMD_DATABASE,
+      commandType: CommandType.CMD_SET_PAYLOAD, channel,
+      value: JSON.stringify({ account_id: "account", mChannel: channel, cmd: CommandType.CMD_DATABASE,
         payload: { cmd: operation, table: "history_record_info", payload: { device_info: [{ device_sn: camera }] } } }),
     });
   expect(() => sendCatalog()).toThrow("authenticated catalog read");
   p.encryption = EncryptionType.LEVEL_2;
+  expect(() => sendCatalog("attached-camera", CommandType.CMD_DATABASE_QUERY_LOCAL, 0)).toThrow("authenticated catalog read");
   expect(() => sendCatalog("another-camera")).toThrow("account and camera scope");
   expect(() => sendCatalog("attached-camera", CommandType.CMD_DATABASE_DELETE)).toThrow("account and camera scope");
   expect(p.sendQueuedMessage).not.toHaveBeenCalled();
