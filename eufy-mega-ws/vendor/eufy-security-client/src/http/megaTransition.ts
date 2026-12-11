@@ -796,8 +796,11 @@ export class MegaTransition {
             }
           }
           const cameras: string[] = [];
-          let scopeUnconfirmed = guestInventoryTruncated || unavailable !== 0 ||
-            Object.values(sources).some(source => source.unexpectedEnvelope !== 0);
+          const partialHomeInventory = sources.homeScoped.unavailable !== 0 ||
+            sources.homeScoped.unexpectedEnvelope !== 0;
+          let scopeUnconfirmed = guestInventoryTruncated ||
+            [sources.homeDefault, sources.sharedRelations].some(source =>
+              source.unavailable !== 0 || source.unexpectedEnvelope !== 0);
           for (const [serial, entry] of guestInventory) {
             if (serial === device.device_sn) {
               cameras.push(serial);
@@ -828,7 +831,8 @@ export class MegaTransition {
               memberUserId: guestMembers[0].member_user_id, cipherSelector: [...selectors][0],
             }, { ...catalogMinute, cameras: cameras.sort() }).then(({ key, catalog, vendorCode, catalogCommandCode }) => {
               rootMainLogger.info("Separate Guest S380 date catalog", {
-                cloudResult: key, outcome: catalog, vendorCode, catalogCommandCode, cameras: cameras.length,
+                cloudResult: key, outcome: catalog, vendorCode, catalogCommandCode,
+                cameras: cameras.length, partialHomeInventory,
               });
             }).catch(() => rootMainLogger.info("Separate Guest S380 date catalog", { outcome: "probe_failed" }));
           }

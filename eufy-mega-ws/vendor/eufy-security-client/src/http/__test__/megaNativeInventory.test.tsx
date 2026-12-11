@@ -579,8 +579,8 @@ it("uses every verified Guest camera of the matching S380 in one date query", as
   const station = { device_sn: parent, device_type: 18, p2p_did: "fixture-did", app_conn: "fixture-route",
     member: { member_type: 0, member_user_id: "fixture-guest", admin_user_id: "fixture-selector" } };
   const client = {
-    getSharedHomeScopesDecrypted: async () => ({ house_infos: [] }),
-    getSharedHomeInventoryDecrypted: async () => ({ devices: [camera, second, elsewhere, station] }),
+    getSharedHomeScopesDecrypted: async () => ({ house_infos: [{ house_id: "fixture-home" }] }),
+    getSharedHomeInventoryDecrypted: async (home?: string) => home ? {} : ({ devices: [camera, second, elsewhere, station] }),
     getDeviceRelationsDecrypted: async () => ({ devices: [] }),
     isAuthenticatedMember: (member: unknown) => member === "fixture-guest",
     getGuestLocalEventHistory: jest.fn(),
@@ -597,6 +597,8 @@ it("uses every verified Guest camera of the matching S380 in one date query", as
       stationSerial: parent, cameraSerial: camera.device_sn, memberType: 0, memberUserId: "fixture-guest",
     }), { ...catalogMinute, cameras: [camera.device_sn, second.device_sn] });
     expect(client.getGuestLocalEventHistory).not.toHaveBeenCalled();
+    expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest S380 date catalog",
+      expect.objectContaining({ cameras: 2, partialHomeInventory: true }));
   } finally {
     probe.mockRestore();
   }
