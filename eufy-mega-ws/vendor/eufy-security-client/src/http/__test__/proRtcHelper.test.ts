@@ -1,6 +1,7 @@
 import { EventEmitter } from "events";
 import { spawn } from "child_process";
 import { runProRtcHelper } from "../proRtcHelper";
+import { rootHTTPLogger } from "../../logging";
 jest.mock("child_process", () => ({ spawn: jest.fn() }));
 function child() {
   const process = Object.assign(new EventEmitter(), {
@@ -18,6 +19,7 @@ describe("bounded Pro worker lifetime", () => {
     jest.clearAllMocks();
   });
   afterEach(() => {
+    jest.restoreAllMocks();
     jest.useRealTimers();
   });
   it("does not finish on output until the worker closes its session", async () => {
@@ -60,6 +62,33 @@ describe("bounded Pro worker lifetime", () => {
     p.emit("close", 1);
     await expect(result).rejects.toThrow("16 MB");
     expect(jest.getTimerCount()).toBe(0);
+  });
+  it("logs only fixed failure and sanitized recording diagnostics before WS error serialization", async () => {
+    const warn = jest.spyOn(rootHTTPLogger, "warn").mockImplementation(() => undefined);
+    const p = child();
+    const result = runProRtcHelper("python", "helper", { mode: "recording" });
+    const failure = expect(result).rejects.toThrow("exited 1");
+    p.stderr.emit("data", Buffer.from(
+      'Pro recording diagnostics: {"phase":"recording","counts":{"ice_connected":1,"secret":"PRIVATE","record_id":123}}\nraw PRIVATE',
+    ));
+    p.emit("close", 1);
+    await failure;
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith("HomeBase Pro recording worker failed", {
+      stage: "worker_exit",
+      summary: '; Pro recording diagnostics: {"phase":"recording","counts":{"ice_connected":1}}',
+    });
+  });
+  it("reports worker launch failure without forwarding a private system error to the log", async () => {
+    const warn = jest.spyOn(rootHTTPLogger, "warn").mockImplementation(() => undefined);
+    const p = child();
+    const result = runProRtcHelper("python", "helper", { mode: "recording" });
+    const failure = expect(result).rejects.toThrow("PRIVATE");
+    p.emit("error", new Error("PRIVATE"));
+    p.emit("close", 1);
+    await failure;
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith("HomeBase Pro recording worker failed", { stage: "worker_start" });
   });
   it("keeps the transport deadline if a recording never reaches validation", async () => {
     const p = child();
