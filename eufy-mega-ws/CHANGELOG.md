@@ -1,3 +1,7 @@
+## 1.6.188 — Test the discovered S380 in the regional Guest probe
+
+- Add the verified S380 parent to `station_sns` for the one-shot regional Guest request. Refuse the probe when discovery cannot verify a unique parent. Keep the other request fields and ordinary polling as before.
+
 ## 1.6.187 — Test an explicit Home selector in the regional Guest probe
 
 - Include `house_id: HOUSEID_ALL_DEVICE` in the one-shot regional request. The camera filter, other payload fields, and ordinary history requests stay the same.

@@ -572,7 +572,10 @@ export class MegaTransition {
     const profile = await this.guestProfile?.getClient();
     if (this.guestPushProbe && this.guestPushProbe.binding !== profile?.savedPushProbe?.binding) this.closeGuestPushProbe();
     if (!profile) return primary;
-    const guests = await this.readSharedGuestCameras(profile.client, profile.camera, profile.savedPushProbe, profile.catalogMinute);
+    const regionalParent: { serial?: string } | undefined = profile.regionalHistoryProbe ? {} : undefined;
+    const guests = await this.readSharedGuestCameras(
+      profile.client, profile.camera, profile.savedPushProbe, profile.catalogMinute, regionalParent,
+    );
     if (guests.length !== 1) {
       this.closeGuestPushProbe();
       rootMainLogger.info("Separate Guest camera discovery", { status: guests.length ? "ambiguous" : "not_returned" });
@@ -600,14 +603,22 @@ export class MegaTransition {
       return [...primary, guest];
     }
     if (this.guestRegionalHistoryProbeAttempted) return [...primary, guest];
-    if (profile.regionalHistoryProbe) this.guestRegionalHistoryProbeAttempted = true;
+    if (profile.regionalHistoryProbe) {
+      this.guestRegionalHistoryProbeAttempted = true;
+      if (!regionalParent?.serial) {
+        rootMainLogger.info("Separate Guest saved-event history", {
+          probe: true, status: "unavailable", route: "app_event_list", outcome: "parent_unverified",
+        });
+        return [...primary, guest];
+      }
+    }
     try {
       const raw = profile.regionalHistoryProbe
-        ? await profile.client.getGuestLocalEventHistory(guest.device_sn, guest.house_id, true)
+        ? await profile.client.getGuestLocalEventHistory(guest.device_sn, guest.house_id, true, regionalParent?.serial)
         : await profile.client.getGuestLocalEventHistory(guest.device_sn, guest.house_id);
       const { cover, clipLocator, ...counts } = latestSharedLocalEvent(raw, guest.device_sn, Math.trunc(Date.now() / 1000));
       rootMainLogger.info("Separate Guest saved-event history", {
-        ...(profile.regionalHistoryProbe ? { probe: true } : {}),
+        ...(profile.regionalHistoryProbe ? { probe: true, stationScoped: true } : {}),
         status: "read", route: "app_event_list", ...counts, homeScoped: !!guest.house_id, hasStill: !!cover, clipLocator: clipLocator ?? "none",
       });
       if (cover && !profile.regionalHistoryProbe) {
@@ -616,7 +627,7 @@ export class MegaTransition {
       }
     } catch {
       rootMainLogger.info("Separate Guest saved-event history", {
-        ...(profile.regionalHistoryProbe ? { probe: true } : {}),
+        ...(profile.regionalHistoryProbe ? { probe: true, stationScoped: true } : {}),
         status: "unavailable", route: "app_event_list", homeScoped: Boolean(guest.house_id),
       });
     }
@@ -629,7 +640,8 @@ export class MegaTransition {
   }
 
   private async readSharedGuestCameras(mega: MegaHTTPApi, camera?: string, savedPushProbe?: GuestPushProbeOptions,
-                                       catalogMinute?: GuestCatalogMinute): Promise<DeviceListResponse[]> {
+                                       catalogMinute?: GuestCatalogMinute,
+                                       regionalParent?: { serial?: string }): Promise<DeviceListResponse[]> {
     const rows = new Map<string, DeviceListResponse>();
     let pushScopeVerified = false;
     const guestInventory = new Map<string, { parents: Set<string>; homes: Set<string> }>();
@@ -795,6 +807,8 @@ export class MegaTransition {
           !inScope.length ? "scope_mismatch" :
           types.size > 1 || stationHomes.size > 1 ? "ambiguous" :
           !types.has(DeviceType.HB3) ? "type_unconfirmed" : "s380";
+        // This value stays local to the Guest cloud probe. It does not grant a station session.
+        if (regionalParent && station === "s380" && !guestInventoryTruncated) regionalParent.serial = parent;
         const routes = inScope.filter(row => row.type === DeviceType.HB3 && row.p2pDid && row.route);
         const selected = routes[0];
         const [channel] = reportedChannels;

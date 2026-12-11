@@ -1386,7 +1386,9 @@ export class MegaHTTPApi {
   }
 
   /** Read the signed-in account's saved event metadata for a single Guest camera. */
-  public async getGuestLocalEventHistory(serial: string, houseId?: string, singleAttempt = false): Promise<unknown> {
+  public async getGuestLocalEventHistory(serial: string, houseId?: string, singleAttempt = false, stationSerial?: string): Promise<unknown> {
+    if (singleAttempt && (!stationSerial || !/^[A-Z0-9]{8,32}$/.test(stationSerial) || stationSerial === serial))
+      throw new Error("Regional Guest probe requires its discovered S380 parent");
     const token = this.authToken;
     if (!token || !this.hasValidSession() || !/^[A-Z0-9]{8,32}$/.test(serial))
       throw new Error("Guest saved events require a scoped authenticated camera");
@@ -1397,7 +1399,8 @@ export class MegaHTTPApi {
     const discoveredHome = houseId && /^[a-zA-Z0-9_-]{1,128}$/.test(houseId) ? houseId : undefined;
     const home = singleAttempt ? "HOUSEID_ALL_DEVICE" : discoveredHome;
     const payload = {
-      device_sns: [serial], station_sns: [], start_time: end - 7 * 86400, end_time: end,
+      device_sns: [serial], station_sns: singleAttempt && stationSerial ? [stationSerial] : [],
+      start_time: end - 7 * 86400, end_time: end,
       ...(home ? { house_id: home } : {}),
       num: 40, id: 0, id_type: 1, is_favorite: false,
       storage: StorageType.NONE, shared: true, pullup: true, exclude_guest: false, transaction: 0,

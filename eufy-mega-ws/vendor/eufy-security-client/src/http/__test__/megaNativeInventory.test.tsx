@@ -667,12 +667,12 @@ it("does not retry the regional catalog after a vendor identity rejection", asyn
     keyExchange: exchange,
     signedPost: post,
   });
-  await expect(api.getGuestLocalEventHistory(sharedGuest.device_sn, "guest-home", true)).rejects.toThrow("rejected");
+  await expect(api.getGuestLocalEventHistory(sharedGuest.device_sn, "guest-home", true, "T8030FIXTURE001")).rejects.toThrow("rejected");
   expect(exchange).toHaveBeenCalledTimes(1);
   expect(exchange).toHaveBeenCalledWith("app-openapi-us-pr.eufy.com", expect.any(AbortSignal), true);
   expect(post).toHaveBeenCalledTimes(1);
   expect(post).toHaveBeenCalledWith("app-event-us-pr.eufy.com", "/app/events/list",
-    expect.objectContaining({ device_sns: [sharedGuest.device_sn], station_sns: [], house_id: "HOUSEID_ALL_DEVICE" }),
+    expect.objectContaining({ device_sns: [sharedGuest.device_sn], station_sns: ["T8030FIXTURE001"], house_id: "HOUSEID_ALL_DEVICE" }),
     identity, undefined, expect.any(AbortSignal), "guest-fixture", { category: "eufy_security" }, true);
 });
 
@@ -682,8 +682,8 @@ it("runs the regional Guest check once and does not publish evidence or resume p
     start_time: Math.trunc(Date.now() / 1000) - 30, thumb_path: "https://images.eufy.com/private.jpg" };
   const client = {
     getSharedHomeScopesDecrypted: async () => ({ house_infos: [] }),
-    getSharedHomeInventoryDecrypted: async () => ({ devices: [sharedGuest] }),
-    getDeviceRelationsDecrypted: async () => ({ devices: [] }),
+    getSharedHomeInventoryDecrypted: async () => ({ devices: [{ ...sharedGuest, station_sn: "T8030FIXTURE001" }] }),
+    getDeviceRelationsDecrypted: async () => ({ devices: [{ device: { device_sn: "T8030FIXTURE001", device_type: 18 } }] }),
     getGuestLocalEventHistory: jest.fn().mockResolvedValue({ event_infos: [local] }),
   };
   let armed = true;
@@ -695,14 +695,14 @@ it("runs the regional Guest check once and does not publish evidence or resume p
   armed = false;
   await transition.getSharedGuestCameras();
   expect(client.getGuestLocalEventHistory).toHaveBeenCalledTimes(1);
-  expect(client.getGuestLocalEventHistory).toHaveBeenCalledWith(sharedGuest.device_sn, undefined, true);
+  expect(client.getGuestLocalEventHistory).toHaveBeenCalledWith(sharedGuest.device_sn, undefined, true, "T8030FIXTURE001");
   expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest saved-event history",
-    expect.objectContaining({ probe: true, exact: 1, local: 1, count: 1, hasStill: true }));
-  expect(JSON.stringify(mockLogger.info.mock.calls)).not.toContain("private.jpg");
+    expect.objectContaining({ probe: true, stationScoped: true, exact: 1, local: 1, count: 1, hasStill: true }));
+  expect(JSON.stringify(mockLogger.info.mock.calls)).not.toMatch(/private\.jpg|T8030FIXTURE001/);
 });
 
 
-it("changes only the Home selector in the one-shot regional request payload", async () => {
+it("changes only station_sns compared with the previous one-shot regional request payload", async () => {
   const now = jest.spyOn(Date, "now").mockReturnValue(1797019200000);
   try {
     const api = Object.create(MegaHTTPApi.prototype) as MegaHTTPApi;
@@ -713,15 +713,56 @@ it("changes only the Home selector in the one-shot regional request payload", as
       clusterHost: (service: string) => `app-${service}-us-pr.eufy.com`,
       callWithIdentity: call,
     });
-    await expect(api.getGuestLocalEventHistory(sharedGuest.device_sn)).rejects.toThrow("rejected");
-    await expect(api.getGuestLocalEventHistory(sharedGuest.device_sn, undefined, true)).rejects.toThrow("rejected");
+    await expect(api.getGuestLocalEventHistory(sharedGuest.device_sn, "HOUSEID_ALL_DEVICE")).rejects.toThrow("rejected");
+    await expect(api.getGuestLocalEventHistory(sharedGuest.device_sn, undefined, true, "T8030FIXTURE001")).rejects.toThrow("rejected");
     expect(call).toHaveBeenCalledTimes(2);
     const [normal, probe] = call.mock.calls;
-    expect(normal[2]).not.toHaveProperty("house_id");
-    expect(probe[2]).toEqual({ ...normal[2], house_id: "HOUSEID_ALL_DEVICE" });
+    expect(normal[2]).toMatchObject({ house_id: "HOUSEID_ALL_DEVICE", station_sns: [], transaction: 0 });
+    expect(probe[2]).toEqual({ ...normal[2], station_sns: ["T8030FIXTURE001"] });
     expect(probe.slice(0, 2)).toEqual(normal.slice(0, 2));
     expect(probe.slice(4)).toEqual([...normal.slice(4), true]);
   } finally {
     now.mockRestore();
   }
+});
+
+
+it.each([
+  ["missing descriptor", "T8030FIXTURE001", undefined, []],
+  ["wrong type", "T8030FIXTURE001", undefined, [{ device_sn: "T8030FIXTURE001", device_type: 19 }]],
+  ["conflicting parent references", "T8030FIXTURE001", "T8030FIXTURE002",
+    [{ device_sn: "T8030FIXTURE001", device_type: 18 }]],
+  ["conflicting parent types", "T8030FIXTURE001", undefined,
+    [{ device_sn: "T8030FIXTURE001", device_type: 18 }, { device_sn: "T8030FIXTURE001", device_type: 19 }]],
+  ["different Home", "T8030FIXTURE001", undefined,
+    [{ device_sn: "T8030FIXTURE001", device_type: 18, house_id: "other-home" }]],
+  ["self-reference", sharedGuest.device_sn, undefined, []],
+])("never sends a regional request with an unverified parent: %s", async (_case, station_sn, parent_sn, descriptors) => {
+  const transition = new MegaTransition(host);
+  const camera = { ...sharedGuest, station_sn, parent_sn, house_id: "fixture-home" };
+  const client = {
+    getSharedHomeScopesDecrypted: async () => ({ house_infos: [] }),
+    getSharedHomeInventoryDecrypted: async () => ({ devices: [camera] }),
+    getDeviceRelationsDecrypted: async () => ({ devices: descriptors.map(device => ({ device })) }),
+    getGuestLocalEventHistory: jest.fn(),
+    getGuestStationConnectionKey: jest.fn(),
+  };
+  Object.assign(transition, {
+    guestProfile: { getClient: async () => ({ client, regionalHistoryProbe: true, camera: camera.device_name.toLowerCase() }) },
+  });
+  const rows = await transition.getSharedGuestCameras();
+  await transition.getSharedGuestCameras();
+  expect(rows[0]).toMatchObject({ station_sn: "", baiamonte_read_only: true });
+  expect(client.getGuestLocalEventHistory).not.toHaveBeenCalled();
+  expect(client.getGuestStationConnectionKey).not.toHaveBeenCalled();
+  expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest saved-event history",
+    expect.objectContaining({ probe: true, status: "unavailable", outcome: "parent_unverified" }));
+});
+
+it.each([undefined, "", "invalid!", sharedGuest.device_sn])("requires a valid non-camera station filter: %s", async station => {
+  const api = Object.create(MegaHTTPApi.prototype) as MegaHTTPApi;
+  const call = jest.fn();
+  Object.assign(api, { callWithIdentity: call });
+  await expect(api.getGuestLocalEventHistory(sharedGuest.device_sn, undefined, true, station)).rejects.toThrow("discovered S380");
+  expect(call).not.toHaveBeenCalled();
 });
