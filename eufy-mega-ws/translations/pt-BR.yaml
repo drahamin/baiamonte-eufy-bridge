@@ -14,6 +14,9 @@ configuration:
   guest_camera_name:
     name: Nome da câmera compartilhada
     description: Nome exato no aplicativo Eufy.
+  guest_saved_push_probe:
+    name: Verificar notificações de gravação como convidado
+    description: Registra um receptor de notificações de convidado por até dez minutos a cada início da ponte. Mantenha desativado fora do diagnóstico.
   guest_verification_code:
     name: Código de verificação de convidado
     description: Apague o código de seis dígitos depois de entrar.

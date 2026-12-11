@@ -29,6 +29,9 @@ configuration:
   guest_verification_code:
     name: Guest email verification code
     description: If requested, enter the six-digit Eufy code. Clear it after sign-in succeeds.
+  guest_saved_push_probe:
+    name: Guest saved-event push check
+    description: Register a separate Guest notification listener once per bridge run for up to ten minutes. Leave off outside the diagnostic window.
   polling_interval:
     name: Cloud polling interval
     description: Cloud polling interval in minutes

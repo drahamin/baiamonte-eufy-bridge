@@ -1,3 +1,8 @@
+## 1.6.176 — Observe saved recording metadata under the isolated Guest account
+
+- Add a default-off, ten-minute Guest push check after authenticated inventory confirms the exact S380 parent, camera and channel. Report only whether a fresh local recording notification includes a matching file path and thumbnail URL.
+- Retire the prior direct S380 catalog diagnostic from startup. The passive check opens no station session and issues no camera or media command.
+
 ## 1.6.175 — Address the Guest S380 catalog query to the station channel
 
 - Send the authenticated, camera-filtered catalog query on S380 channel 255 in both the frame and its envelope. Keep the Guest identity and exact camera scope. Report the matching command result or connection close reason without disclosing catalog rows.

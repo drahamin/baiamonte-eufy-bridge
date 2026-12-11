@@ -40,16 +40,21 @@ export class PushClient extends TypedEmitter<PushClientEvents> {
     securityToken: string;
   };
 
-  private constructor(pushClientParser: PushClientParser, auth: { androidId: string; securityToken: string }) {
+  private constructor(pushClientParser: PushClientParser, auth: { androidId: string; securityToken: string },
+                      private readonly isolated: boolean) {
     super();
     this.pushClientParser = pushClientParser;
     this.auth = auth;
   }
 
-  public static async init(auth: { androidId: string; securityToken: string }): Promise<PushClient> {
+  private get logger() {
+    return this.isolated ? undefined : rootPushLogger;
+  }
+
+  public static async init(auth: { androidId: string; securityToken: string }, isolated = false): Promise<PushClient> {
     this.proto = await load(path.join(__dirname, "./proto/mcs.proto"));
     const pushClientParser = await PushClientParser.init();
-    return new PushClient(pushClientParser, auth);
+    return new PushClient(pushClientParser, auth, isolated);
   }
 
   private initialize(): void {
@@ -90,7 +95,7 @@ export class PushClient extends TypedEmitter<PushClientEvents> {
     this.pushClientParser.on("message", (message) => this.handleParsedMessage(message));
 
     this.client = tls.connect(this.PORT, this.HOST, {
-      rejectUnauthorized: false,
+      rejectUnauthorized: this.isolated,
     });
     this.client.setKeepAlive(true);
     // For debugging purposes
@@ -142,7 +147,7 @@ export class PushClient extends TypedEmitter<PushClientEvents> {
       heartbeatPingRequest.last_stream_id_received = stream_id;
     }
 
-    rootPushLogger.debug(`Push client - heartbeatPingRequest`, {
+    this.logger?.debug(`Push client - heartbeatPingRequest`, {
       streamId: stream_id,
       request: JSON.stringify(heartbeatPingRequest),
     });
@@ -169,7 +174,7 @@ export class PushClient extends TypedEmitter<PushClientEvents> {
       heartbeatAckRequest.last_stream_id_received = stream_id;
       heartbeatAckRequest.status = status;
     }
-    rootPushLogger.debug(`Push client - heartbeatAckRequest`, {
+    this.logger?.debug(`Push client - heartbeatAckRequest`, {
       streamId: stream_id,
       status: status,
       request: JSON.stringify(heartbeatAckRequest),
@@ -206,7 +211,7 @@ export class PushClient extends TypedEmitter<PushClientEvents> {
 
   private onSocketError(err: any): void {
     const error = ensureError(err);
-    rootPushLogger.error(`Push client - Socket Error`, { error: getError(error) });
+    this.logger?.error(`Push client - Socket Error`, { error: getError(error) });
   }
 
   private handleParsedMessage(message: Message): void {
@@ -215,7 +220,7 @@ export class PushClient extends TypedEmitter<PushClientEvents> {
     this.resetCurrentDelay();
     switch (message.tag) {
       case MessageTag.DataMessageStanza:
-        rootPushLogger.debug(`Push client - DataMessageStanza`, { message: JSON.stringify(message) });
+        this.logger?.debug(`Push client - DataMessageStanza`, { message: JSON.stringify(message) });
         if (message.object && message.object.persistentId) this.persistentIds.push(message.object.persistentId);
 
         this.emit("message", this.convertPayloadMessage(message));
@@ -227,10 +232,10 @@ export class PushClient extends TypedEmitter<PushClientEvents> {
         this.handleHeartbeatAck(message);
         break;
       case MessageTag.Close:
-        rootPushLogger.debug(`Push client - Close: Server requested close`, { message: JSON.stringify(message) });
+        this.logger?.debug(`Push client - Close: Server requested close`, { message: JSON.stringify(message) });
         break;
       case MessageTag.LoginResponse:
-        rootPushLogger.debug("Push client - Login response: GCM -> logged in -> waiting for push messages...", {
+        this.logger?.debug("Push client - Login response: GCM -> logged in -> waiting for push messages...", {
           message: JSON.stringify(message),
         });
         this.loggedIn = true;
@@ -243,20 +248,20 @@ export class PushClient extends TypedEmitter<PushClientEvents> {
         }, this.getHeartbeatInterval());
         break;
       case MessageTag.LoginRequest:
-        rootPushLogger.debug(`Push client - Login request`, { message: JSON.stringify(message) });
+        this.logger?.debug(`Push client - Login request`, { message: JSON.stringify(message) });
         break;
       case MessageTag.IqStanza:
-        rootPushLogger.debug(`Push client - IqStanza: Not implemented`, { message: JSON.stringify(message) });
+        this.logger?.debug(`Push client - IqStanza: Not implemented`, { message: JSON.stringify(message) });
         break;
       default:
-        rootPushLogger.debug(`Push client - Unknown message`, { message: JSON.stringify(message) });
+        this.logger?.debug(`Push client - Unknown message`, { message: JSON.stringify(message) });
         return;
     }
     this.streamId++;
   }
 
   private handleHeartbeatPing(message: Message): void {
-    rootPushLogger.debug(`Push client - Heartbeat ping`, { message: JSON.stringify(message) });
+    this.logger?.debug(`Push client - Heartbeat ping`, { message: JSON.stringify(message) });
     let streamId = undefined;
     let status = undefined;
     if (this.newStreamIdAvailable()) {
@@ -269,7 +274,7 @@ export class PushClient extends TypedEmitter<PushClientEvents> {
   }
 
   private handleHeartbeatAck(message: Message): void {
-    rootPushLogger.debug(`Push client - Heartbeat acknowledge`, { message: JSON.stringify(message) });
+    this.logger?.debug(`Push client - Heartbeat acknowledge`, { message: JSON.stringify(message) });
   }
 
   private convertPayloadMessage(message: Message): RawPushMessage {
@@ -277,7 +282,7 @@ export class PushClient extends TypedEmitter<PushClientEvents> {
     const messageData: Record<string, any> = {};
     appData.forEach((kv: { key: string; value: any }) => {
       if (kv.key === "payload") {
-        const payload = parseJSON(getNullTerminatedString(Buffer.from(kv.value, "base64"), "utf8"), rootPushLogger);
+        const payload = parseJSON(getNullTerminatedString(Buffer.from(kv.value, "base64"), "utf8"), this.logger);
         messageData[kv.key] = payload;
       } else {
         messageData[kv.key] = kv.value;
@@ -305,7 +310,7 @@ export class PushClient extends TypedEmitter<PushClientEvents> {
         this.scheduleHeartbeat(client);
       }, client.getHeartbeatInterval());
     } else {
-      rootPushLogger.debug("Push client - Heartbeat disabled!");
+      this.logger?.debug("Push client - Heartbeat disabled!");
     }
   }
 
@@ -320,18 +325,18 @@ export class PushClient extends TypedEmitter<PushClientEvents> {
       if (this.heartbeatAwaitingSince !== undefined &&
           Date.now() - this.heartbeatAwaitingSince >= this.getHeartbeatInterval() &&
           this.lastRxAt <= this.heartbeatAwaitingSince) {
-        rootPushLogger.warn("Push client - Unanswered heartbeat; reconnecting");
+        this.logger?.warn("Push client - Unanswered heartbeat; reconnecting");
         this.loggedIn = false;
         this.client.destroy();
         this.scheduleReconnect();
         return false;
       }
       if (this.heartbeatAwaitingSince === undefined) this.heartbeatAwaitingSince = Date.now();
-      rootPushLogger.debug(`Push client - Sending heartbeat...`, { streamId: streamId });
+      this.logger?.debug(`Push client - Sending heartbeat...`, { streamId: streamId });
       this.client.write(this.buildHeartbeatPingRequest(streamId));
       return true;
     } else {
-      rootPushLogger.debug("Push client - No more connected, reconnect...");
+      this.logger?.debug("Push client - No more connected, reconnect...");
       this.scheduleReconnect();
     }
     return false;
@@ -361,7 +366,7 @@ export class PushClient extends TypedEmitter<PushClientEvents> {
 
   private scheduleReconnect(): void {
     const delay = this.getCurrentDelay();
-    rootPushLogger.debug("Push client - Schedule reconnect...", { delay: delay });
+    this.logger?.debug("Push client - Schedule reconnect...", { delay: delay });
     if (!this.reconnectTimeout)
       this.reconnectTimeout = setTimeout(() => {
         this.connect();

@@ -264,12 +264,12 @@ export const parseValue = function (metadata: PropertyMetadataAny, value: unknow
  * @param data
  * @param log
  */
-export const parseJSON = function (data: string, log: Category): any {
+export const parseJSON = function (data: string, log: Category | undefined): any {
   try {
     return JSON.parse(data.replace(/[\0]+$/g, ""));
   } catch (err) {
     const error = ensureError(err);
-    log.debug("JSON parse error", { error: getError(error), data: data });
+    log?.debug("JSON parse error", { error: getError(error), data: data });
   }
   return undefined;
 };

@@ -17,7 +17,7 @@ import { getError } from "../utils";
 import { formatCapabilitySummary } from "./cloudCapabilities";
 import { summarizeE10OtaRecords } from "./otaDiagnostics";
 import { GuestDiscoveryProfile } from "./guestProfile";
-import { probeGuestS380Catalog } from "./guestS380Catalog";
+import { observeGuestSavedPush } from "./guestSavedPushProbe";
 
 /**
  * Everything specific to the transitional v6 "eufy_mega" backend lives in this single file so it can
@@ -352,7 +352,10 @@ export interface MegaTransitionHost {
  * login succeeded.
  */
 export class MegaTransition {
-  private guestS380ProbeAttempted = false;
+  private guestPushProbeAttempted = false;
+  private guestPushProbe?: {
+    binding: string; camera: string; station: string; channel: number; abort: AbortController;
+  };
   private readonly host: MegaTransitionHost;
   private readonly guestProfile?: GuestDiscoveryProfile;
   private megaApi?: MegaHTTPApi;
@@ -562,9 +565,11 @@ export class MegaTransition {
     const primary = this.megaLoggedIn
       ? await this.getMegaApi().then(mega => this.readSharedGuestCameras(mega)).catch(() => []) : [];
     const profile = await this.guestProfile?.getClient();
+    if (this.guestPushProbe && this.guestPushProbe.binding !== profile?.savedPushProbe) this.closeGuestPushProbe();
     if (!profile) return primary;
-    const guests = await this.readSharedGuestCameras(profile.client, profile.camera);
+    const guests = await this.readSharedGuestCameras(profile.client, profile.camera, profile.savedPushProbe);
     if (guests.length !== 1) {
+      this.closeGuestPushProbe();
       rootMainLogger.info("Separate Guest camera discovery", { status: guests.length ? "ambiguous" : "not_returned" });
       return primary;
     }
@@ -573,6 +578,7 @@ export class MegaTransition {
       cover_path: "", cover_time: 0,
     };
     rootMainLogger.info("Separate Guest camera discovery", { status: "discovered" });
+    if (profile.savedPushProbe) return [...primary, guest];
     try {
       const raw = await profile.client.getGuestLocalEventHistory(guest.device_sn, guest.house_id);
       const { cover, clipLocator, ...counts } = latestSharedLocalEvent(raw, guest.device_sn, Math.trunc(Date.now() / 1000));
@@ -589,8 +595,14 @@ export class MegaTransition {
     return [...primary, guest];
   }
 
-  private async readSharedGuestCameras(mega: MegaHTTPApi, camera?: string): Promise<DeviceListResponse[]> {
+  public closeGuestPushProbe(): void {
+    this.guestPushProbe?.abort.abort();
+    this.guestPushProbe = undefined;
+  }
+
+  private async readSharedGuestCameras(mega: MegaHTTPApi, camera?: string, savedPushProbe?: string): Promise<DeviceListResponse[]> {
     const rows = new Map<string, DeviceListResponse>();
+    let pushScopeVerified = false;
     const reportedParents = new Set<string>();
     const reportedHomes = new Set<string>();
     const reportedChannels = new Set<number>();
@@ -600,11 +612,6 @@ export class MegaTransition {
       type?: number;
       p2pDid: string;
       route: string;
-      category?: string;
-      memberType: unknown;
-      memberUserId: unknown;
-      membershipConflict: boolean;
-      cipherSelector?: string;
     }[] = [];
     const houseLinks: { entries: unknown[]; scope?: string }[] = [];
     const recordParents = (row: Record<string, unknown>): void => {
@@ -653,12 +660,6 @@ export class MegaTransition {
             continue;
           }
           if (camera !== undefined && typeof row.device_sn === "string" && /^[A-Z0-9]{8,32}$/.test(row.device_sn)) {
-            const members = [recordOf(row.member), recordOf(outer.member)];
-            const roles = new Set(members.map(member => member.member_type).filter(role => role !== undefined));
-            const users = new Set(members.map(member => member.member_user_id).filter(user => user !== undefined && user !== ""));
-            const cipherSelectors = new Set(members.map(member => member.admin_user_id).filter(
-              (id): id is string => typeof id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(id)
-            ));
             inventoryDevices.push({
               serial: row.device_sn,
               home: scope ?? statedHome,
@@ -667,12 +668,6 @@ export class MegaTransition {
               route: [row.app_conn, row.p2p_conn].flatMap(value =>
                 typeof value === "string" && value.length <= 4096 && value.trim() ? [value.trim()] : []
               )[0] ?? "",
-              category: typeof row.category === "string" && /^eufy_[a-z_]{1,32}$/.test(row.category)
-                ? row.category : undefined,
-              memberType: roles.size === 1 ? [...roles][0] : undefined,
-              memberUserId: users.size === 1 ? [...users][0] : undefined,
-              membershipConflict: roles.size > 1 || users.size > 1,
-              cipherSelector: cipherSelectors.size === 1 ? [...cipherSelectors][0] : undefined,
             });
           }
           if (!matchesCamera) continue;
@@ -760,37 +755,24 @@ export class MegaTransition {
           routeReported: station === "s380" && Boolean(selected),
           channel: reportedChannels.size > 1 ? "ambiguous" : reportedChannels.size ? "reported" : "missing",
         });
-        if (station === "s380" && selected && reportedChannels.size === 1 && !this.guestS380ProbeAttempted) {
-          this.guestS380ProbeAttempted = true;
-          const sameRoute = routes.every(row => row.p2pDid === selected.p2pDid && row.route === selected.route);
-          const categories = new Set(routes.flatMap(row => row.category ? [row.category] : []));
-          const [category] = categories;
-          if (!sameRoute || categories.size > 1) {
-            rootMainLogger.info("Separate Guest S380 catalog probe", { outcome: "ambiguous_route" });
-          } else {
-            const conflict = routes.some(row => row.membershipConflict ||
-              (row.memberType !== undefined && row.memberType !== 0) ||
-              (row.memberUserId !== undefined && !mega.isAuthenticatedMember(row.memberUserId)));
-            const members = conflict ? [] :
-              routes.filter(row => row.memberType === 0 && mega.isAuthenticatedMember(row.memberUserId));
-            const member = members[0];
-            const selectors = new Set(members.flatMap(row => row.cipherSelector ? [row.cipherSelector] : []));
-            void probeGuestS380Catalog(mega, {
-              stationSerial: parent, cameraSerial: device.device_sn, channel,
-              p2pDid: selected.p2pDid, cloudRoute: selected.route, category,
-              memberType: member?.memberType, memberUserId: member?.memberUserId,
-              cipherSelector: selectors.size === 1 ? [...selectors][0] : undefined,
-            }).then(({ key, catalog, vendorCode, progress, closeReason, catalogCommandCode }) => {
-              rootMainLogger.info("Separate Guest S380 catalog probe", {
-                cloudResult: key, outcome: catalog, vendorCode, ...progress, closeReason, catalogCommandCode,
-              });
-            }).catch(() => {
-              rootMainLogger.info("Separate Guest S380 catalog probe", { outcome: "probe_failed" });
-            });
+        if (savedPushProbe && station === "s380" && reportedChannels.size === 1 && channel >= 0 && channel <= 99) {
+          const active = this.guestPushProbe;
+          if (active && (active.binding !== savedPushProbe || active.camera !== device.device_sn ||
+                         active.station !== parent || active.channel !== channel)) this.closeGuestPushProbe();
+          pushScopeVerified = true;
+          if (!this.guestPushProbeAttempted) {
+            this.guestPushProbeAttempted = true;
+            const abort = new AbortController();
+            this.guestPushProbe = { binding: savedPushProbe, camera: device.device_sn, station: parent, channel, abort };
+            void observeGuestSavedPush(mega, { camera: device.device_sn, station: parent, channel },
+              isSharedCloudCover, abort.signal).then(result => {
+              rootMainLogger.info("Separate Guest saved push probe", result);
+            }).catch(() => rootMainLogger.info("Separate Guest saved push probe", { status: "unavailable" }));
           }
         }
       }
     }
+    if (savedPushProbe && !pushScopeVerified) this.closeGuestPushProbe();
     return [...rows.values()];
   }
 

@@ -14,6 +14,9 @@ configuration:
   guest_camera_name:
     name: Nazwa udostępnionej kamery
     description: Dokładna nazwa w aplikacji Eufy.
+  guest_saved_push_probe:
+    name: Sprawdź powiadomienia gościa o nagraniach
+    description: Rejestruje oddzielnego odbiorcę powiadomień gościa na maksymalnie dziesięć minut przy każdym uruchomieniu mostka. Poza diagnostyką pozostaw wyłączone.
   guest_verification_code:
     name: Kod weryfikacyjny gościa
     description: Usuń sześciocyfrowy kod po zalogowaniu.
