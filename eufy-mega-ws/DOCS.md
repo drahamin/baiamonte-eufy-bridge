@@ -25,8 +25,10 @@ the startup log.
 
 `pro_native_recording_probe` is optional. Its value consists of the camera serial, the full
 bounded locator from the picker's retained archive row, and the expiry as Unix seconds, separated
-by slashes. The locator includes the recording ID, duration and frame count. Set an expiry no
-more than 15 minutes away. The exact match uses native playback on the HomeBase Pro for one
+by slashes. The locator includes the recording ID, duration and frame count. Instead of the locator, use `@START-END` with the exact saved row's UTC start and end in
+Unix milliseconds. The bridge resolves that interval from a fresh authenticated catalog and
+requires one finalized disk recording for the scoped camera. Set an expiry no more than
+15 minutes away. The exact match uses native playback on the HomeBase Pro for one
 admitted request per bridge process. The usual recording setting still applies to other
 requests. Clear the option before another restart. Full recording validation still applies.
 

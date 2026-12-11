@@ -1,10 +1,11 @@
 import { Station } from "../station";
+import { bindProRecordingInterval, parseProRecordingProbe } from "../proRecordingProbe";
 import { StationBusyError } from "../../error";
 import { rootHTTPLogger } from "../../logging";
 function setup() {
   const camera = {getSerial: () => "T8600TESTCAMERA1",getStationSerial: () => "pro",getChannel: () => 7};
   const clip = {recordId:42,cameraChannel:7,codec:"h264",decodedFrames:397,fps:15,width:1920,height:1080,data:Buffer.from([0,0,0,1,0x65,1]).toString("base64")};
-  const station = {getSerial:()=>"pro",isStationHomeBasePro:()=>true,isLiveStreaming:()=>false,mediaStations:new Map(),proOperation:undefined as string | undefined,
+  const station = {getSerial:()=>"pro",isStationHomeBasePro:()=>true,isLiveStreaming:()=>false,mediaStations:new Map(),proOperation:undefined as string | undefined, proNativeRecordingProbeLocator:undefined as string | undefined,
     runProRequest:jest.fn(async()=>({data:{recording:clip}})),onStartDownload:jest.fn(),onFinishDownload:jest.fn()};
   const download = (path="pro-recording:42") => (Station.prototype as any).downloadProRecording.call(station,camera,path);
   return {station,camera,clip,download};
@@ -87,6 +88,27 @@ describe("one saved recording on the native transport", () => {
     const { station, download } = setup();
     await expect(download(locator)).rejects.toThrow("expired or already used");
     expect(station.runProRequest).not.toHaveBeenCalled();
+  });
+  it("requires a fresh unique disk row before attempting an interval-bound recording", async () => {
+    const start = 1796915168028;
+    const end = start + 26391;
+    process.env[env] = `${probeTarget}/@${start}-${end}/${Math.floor(Date.now() / 1000) + 120}`;
+    const { station, download } = setup();
+    await expect(download(locator)).rejects.toThrow("no unique finalized disk recording");
+    expect(station.runProRequest).not.toHaveBeenCalled();
+    const probe = parseProRecordingProbe(process.env[env]);
+    const saved = { device_sn: probeTarget, start_utc: start, end_utc: end,
+      storage_type: 2, write_status: 1, record_id: 42, frame_num: 397 };
+    expect(bindProRecordingInterval(probe, [{ ...saved, storage_type: 1 }])).toBeUndefined();
+    expect(bindProRecordingInterval(probe, [{ ...saved, write_status: 0 }])).toBeUndefined();
+    expect(bindProRecordingInterval(probe, [{ ...saved, end_utc: end + 1 }])).toBeUndefined();
+    expect(bindProRecordingInterval(probe, [saved, { ...saved, record_id: 43 }])).toBeUndefined();
+    station.proNativeRecordingProbeLocator = bindProRecordingInterval(
+      probe, [{ ...saved, device_sn: "T8600OTHERDEVICE" }, saved]);
+    expect(station.proNativeRecordingProbeLocator).toBe(locator);
+    await download(locator);
+    expect(station.runProRequest).toHaveBeenCalledWith("/test/helper.py", expect.any(Date), expect.any(Date), 1,
+      { mode: "recording", cameraChannel: 7, recordId: 42, durationMs: 26391, expectedFrames: 397, nativeRecording: true });
   });
   it("keeps a busy admission available, then consumes the probe even if the transport fails", async () => {
     configure(120);

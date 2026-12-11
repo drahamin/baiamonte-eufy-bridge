@@ -6,6 +6,7 @@ import { TypedEmitter } from "tiny-typed-emitter";
 import { ChildProcessWithoutNullStreams, spawn } from "child_process";
 import { PassThrough, Readable } from "stream";
 import { runProRtcHelper } from "./proRtcHelper";
+import { bindProRecordingInterval, parseProRecordingProbe } from "./proRecordingProbe";
 const { format } = require("date-and-time");
 
 import { HTTPApi } from "./api";
@@ -246,6 +247,7 @@ export class Station extends TypedEmitter<StationEvents> {
   private terminating = false;
   private proOperation?: "recording" | "live" | "stored-image" | "event-index" | "snapshot";
   private proNativeRecordingProbeUsed = false;
+  private proNativeRecordingProbeLocator?: string;
   private proReadCompletion?: Promise<void>;
   private proLiveWaitingForRead = false;
   private proLive?: { channel: number; stop: () => void; move?: (direction: PanTiltDirection) => Promise<void> };
@@ -7687,15 +7689,20 @@ export class Station extends TypedEmitter<StationEvents> {
     // The diagnostic binds to the complete retained locator and the device
     // that owns it. It is distinct from the add-on's normal recording setting.
     const probeConfig = process.env.BAIAMONTE_PRO_NATIVE_RECORDING_PROBE ?? "";
-    const probe = /^([A-Z0-9]{8,32})\/(pro-recording:[1-9][0-9]{0,15}:[1-9][0-9]{0,5}:[1-9][0-9]{0,3})\/(\d{10})$/
-      .exec(probeConfig);
+    const probe = parseProRecordingProbe(probeConfig);
     if (probeConfig && !probe) {
       rootHTTPLogger.warn("HomeBase Pro saved recording rejected", { stage: "invalid_native_probe" });
       throw new Error("Invalid scoped native recording probe");
     }
     const now = new Date();
-    const probeRemainingMs = probe ? Number(probe[3]) * 1000 - now.getTime() : 0;
-    const nativeProbe = !!probe && probe[1] === device.getSerial() && probe[2] === path;
+    const probeRemainingMs = probe ? probe.expiresAt - now.getTime() : 0;
+    const probeCamera = !!probe && probe.camera === device.getSerial();
+    const probeInterval = probeCamera && probe.target.startsWith("@");
+    if (probeInterval && !this.proNativeRecordingProbeLocator) {
+      rootHTTPLogger.warn("HomeBase Pro saved recording rejected", { stage: "native_probe_unbound" });
+      throw new Error("The scoped native probe has no unique finalized disk recording");
+    }
+    const nativeProbe = probeCamera && (probeInterval ? this.proNativeRecordingProbeLocator : probe.target) === path;
     if (nativeProbe && (this.proNativeRecordingProbeUsed || probeRemainingMs <= 0 || probeRemainingMs > 15 * 60_000)) {
       rootHTTPLogger.warn("HomeBase Pro saved recording rejected", { stage: "native_probe_unavailable" });
       throw new Error("The scoped native recording probe is expired or already used");
@@ -16141,6 +16148,7 @@ export class Station extends TypedEmitter<StationEvents> {
         throw new StationBusyError();
       }
       this.proOperation = "event-index";
+      this.proNativeRecordingProbeLocator = undefined;
       this.proReadCompletion = this.databaseQueryAicEventsWebRtc(helper, startDate, endDate, count)
         .catch((err) => {
           rootHTTPLogger.warn("HomeBase Pro WebRTC event query unavailable", {
@@ -16192,6 +16200,11 @@ export class Station extends TypedEmitter<StationEvents> {
     const response = await this.runProRequest(helper, startDate, endDate, count);
     const envelope = response as { data?: unknown; [key: string]: unknown };
     const data = normalizeAicEventData(envelope?.data);
+    const nativeProbe = parseProRecordingProbe(process.env.BAIAMONTE_PRO_NATIVE_RECORDING_PROBE ?? "");
+    this.proNativeRecordingProbeLocator = bindProRecordingInterval(nativeProbe, data.record_list);
+    if (nativeProbe?.target.startsWith("@") && this.proNativeRecordingProbeLocator) {
+      rootHTTPLogger.info("HomeBase Pro scoped native recording bound");
+    }
     if (envelope?.transport === "native" || envelope?.transport === "web") {
       const status = (value: unknown): string => ["success", "rejected", "timed_out", "not_queried"].includes(String(value)) ? String(value) : "unknown";
       data.connector = {
