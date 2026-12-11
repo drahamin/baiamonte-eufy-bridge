@@ -3,12 +3,18 @@ import { P2PClientProtocol } from "../../p2p/session";
 import { CommandType } from "../../p2p/types";
 import { probeGuestS380Catalog } from "../guestS380Catalog";
 import { MegaHTTPApi } from "../megaApi";
+import { observeGuestSavedPush } from "../guestSavedPushProbe";
+import { PushNotificationService } from "../../push/service";
 
 jest.mock("../../p2p/session", () => ({
   P2PClientProtocol: jest.fn(),
   P2P_CONNECTION_TIMEOUT_MS: 45_000,
   S380_GUEST_CATALOG_CHANNEL: 255,
   S380_GUEST_DATE_CHANNEL: 0,
+}));
+
+jest.mock("../../push/service", () => ({
+  PushNotificationService: { initialize: jest.fn() },
 }));
 
 const target = {
@@ -274,3 +280,50 @@ it.each([[], ["T8160UNRELATED01"], [target.cameraSerial, target.cameraSerial]])(
     expect(mega.getGuestStationConnectionKey).not.toHaveBeenCalled();
   }
 );
+
+
+it("keeps the registered push socket open while a separate Guest HomeBase session reads and closes", async () => {
+  const mega = Object.assign(client(), {
+    hasValidSession: () => true, registerPushToken: jest.fn().mockResolvedValue({ code: 0 }),
+  });
+  const push = Object.assign(new EventEmitter(), {
+    open: jest.fn().mockResolvedValue({}),
+    close: jest.fn(),
+  });
+  jest.mocked(PushNotificationService.initialize).mockResolvedValue(push as unknown as PushNotificationService);
+  const onRegistered = jest.fn();
+  const onNotification = jest.fn();
+  const controller = new AbortController();
+  const exact = { camera: target.cameraSerial, station: target.stationSerial, channel: target.channel };
+  const observation = observeGuestSavedPush(mega as unknown as MegaHTTPApi, exact, () => false, controller.signal,
+    { minutes: 60, onRegistered, onNotification });
+  try {
+    await Promise.resolve();
+    push.emit("connect", "fixture-notification-key");
+    await Promise.resolve();
+    expect(onRegistered).toHaveBeenCalledTimes(1);
+    const catalog = Object.assign(new EventEmitter(), {
+      connect: jest.fn(async () => undefined),
+      dispose: jest.fn(async () => undefined),
+      isConnected: () => true,
+      getGuestCatalogConnectionProgress: () => ({ cloudRouteCount: 1 }),
+      hasAuthenticatedGuestCatalogSession: () => true,
+      sendCommandWithStringPayload: jest.fn(({ value }) => {
+        const transaction = JSON.parse(value).payload.transaction;
+        catalog.emit("database query by date", 0, [dateRecording], transaction);
+      }),
+    });
+    jest.mocked(P2PClientProtocol).mockReturnValue(catalog as unknown as P2PClientProtocol);
+    await expect(probeGuestS380Catalog(mega as unknown as MegaHTTPApi, target, dateScope)).resolves.toMatchObject({
+      catalog: "target_clip_and_thumbnail_found",
+    });
+    expect(catalog.dispose).toHaveBeenCalledTimes(1);
+    expect(push.close).not.toHaveBeenCalled();
+    push.emit("message", { device_sn: exact.camera, station_sn: exact.station, channel: exact.channel, event_time: Date.now() });
+    expect(onNotification).toHaveBeenCalledTimes(1);
+    expect(mega.registerPushToken).toHaveBeenCalledTimes(1);
+  } finally {
+    controller.abort();
+    await observation;
+  }
+});
