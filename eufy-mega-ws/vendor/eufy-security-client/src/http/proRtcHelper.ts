@@ -31,6 +31,8 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
     const recordingCounters = new Set([
       "metadata_count_tolerance", "timestamp_max_gap_ms", "recording_peer_ready", "recording_link4", "recording_other_link", "recording_media_notify",
       "recording_frames_forwardable",
+      "oracle_input_packets", "oracle_output_frames", "oracle_framing_errors", "oracle_pending_frames",
+      "oracle_playback_frames", "oracle_playback_rejected", "rtc_non_ptcs_messages",
       "recording_other_type2", "recording_other_type7", "recording_other_type62_63",
       "recording_other_unknown", "recording_other_playback_header", "recording_other_large",
     ]);
@@ -137,7 +139,7 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
       }
     });
     processHandle.on("error", (error) => fail("worker_start", error));
-    processHandle.on("close", (code) => {
+    processHandle.on("close", (code, signal) => {
       if (settled) return;
       if (abort) {
         const summarize = request.mode === "snapshot" || request.mode === "recording";
@@ -148,7 +150,16 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
       }
       if (code !== 0) {
         const summary = diagnosticSummary();
-        fail("worker_exit", new Error(`HomeBase Pro event helper exited ${code}${summary}`), summary);
+        const deadline = webRecording && code === 1 && !signal
+          ? /^\[pro-events\] Pro recording deadline expired: (transport|validation)\r?$/m.exec(stderr)?.[1]
+          : undefined;
+        if (deadline === "transport" || deadline === "validation") {
+          const stage = deadline === "transport" ? "transport_timeout" : "validation_timeout";
+          fail(stage, new Error(`HomeBase Pro recording ${deadline} timed out${summary}`), summary);
+          return;
+        }
+        const exit = signal ? "was terminated" : `exited ${code}`;
+        fail("worker_exit", new Error(`HomeBase Pro event helper ${exit}${summary}`), summary);
         return;
       }
       try {

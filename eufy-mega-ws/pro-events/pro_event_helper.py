@@ -562,16 +562,24 @@ def recording_transport_counts(peer) -> dict[str, int]:
 
 
 class Oracle:
-    def __init__(self) -> None:
+    def __init__(self, *, recording: bool = False) -> None:
+        self.recording = recording
         self.process: asyncio.subprocess.Process | None = None
         self.ready = asyncio.Event()
         self.frames: asyncio.Queue[tuple[int, bytes]] = asyncio.Queue(maxsize=8)
         self.send_packet: Callable[[bytes], None] | None = None
+        self.input_packets = 0
+        self.output_frames = 0
+        self.framing_errors = 0
+        self.playback_frames = 0
+        self.playback_frames_rejected = 0
+        self.non_ptcs_messages = 0
 
     async def start(self) -> None:
         self.process = await asyncio.create_subprocess_exec(
             NODE,
             ORACLE,
+            *(["--recording-diagnostics"] if self.recording else []),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -592,8 +600,14 @@ class Oracle:
                 elif event == "packet" and message.get("source") == "sender" and self.send_packet:
                     self.send_packet(base64.b64decode(message["data"]))
                 elif event == "frame":
-                    await self.frames.put((int(message.get("link", 0)), base64.b64decode(message["data"])))
+                    frame = (int(message.get("link", 0)), base64.b64decode(message["data"]))
+                    self.output_frames += 1
+                    self.playback_frames += int(frame[0] == 4)
+                    await self.frames.put(frame)
+                elif event == "playback_frame_rejected":
+                    self.playback_frames_rejected += 1
                 elif event == "error":
+                    self.framing_errors += 1
                     log("SCTP framing rejected a packet")
             except (ValueError, KeyError):
                 continue
@@ -615,6 +629,7 @@ class Oracle:
 
     def receive(self, packet: bytes) -> None:
         self._write({"operation": "receive", "data": base64.b64encode(packet).decode()})
+        self.input_packets += 1
 
     async def close(self) -> None:
         if self.process and self.process.returncode is None:
@@ -1635,7 +1650,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
     }
     signed = await sign_token(sign_url, headers)
     log("RTC sign accepted")
-    oracle = Oracle()
+    oracle = Oracle(recording=config.get("mode") == "recording")
     # Validate capture mode and codec availability before starting a worker.
     collector = (RecordingCollector(config, oracle) if config.get("mode") == "recording" else
                  LiveCollector(config, oracle) if config.get("mode") == "live" else
@@ -1721,6 +1736,8 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
             packet = bytes(message) if isinstance(message, (bytes, bytearray)) else str(message).encode()
             if packet.startswith(b"PTCS"):
                 oracle.receive(packet)
+            elif oracle.recording:
+                oracle.non_ptcs_messages += 1
 
     @peer.on("datachannel")
     def data_channel(channel) -> None:
@@ -2067,6 +2084,13 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 "start_sent": int(collector.start_sent), "start_accepted": int(collector.start_accepted),
                 "start_refused": int(collector.start_refused), "stop_sent": int(collector.stop_sent),
                 "media_packets": collector.buffer.packets, "complete": int(collector.buffer.complete),
+                "oracle_input_packets": min(1000000, oracle.input_packets),
+                "oracle_output_frames": min(1000000, oracle.output_frames),
+                "oracle_framing_errors": min(1000000, oracle.framing_errors),
+                "oracle_pending_frames": oracle.frames.qsize(),
+                "oracle_playback_frames": min(1000000, oracle.playback_frames),
+                "oracle_playback_rejected": min(1000000, oracle.playback_frames_rejected),
+                "rtc_non_ptcs_messages": min(1000000, oracle.non_ptcs_messages),
                 "session_error": int(collector.error is not None),
                 "first_pts_ms": collector.buffer.first_pts if 0 <= (collector.buffer.first_pts or 0) <= 120000 else 0,
                 "pts_absolute": int((collector.buffer.first_pts or 0) > 120000),
@@ -2222,6 +2246,25 @@ async def run_with_native(config: dict[str, Any]) -> dict[str, Any]:
     return {**result, "transport": "web", "transportMode": mode, "webFallbackUsed": mode == "auto"}
 
 
+async def run_web_recording(config: dict[str, Any]) -> dict[str, Any]:
+    # Both RTC attempts share one deadline; validation reschedules the same
+    # scope only after complete media and release of the owned RTC session.
+    deadline = asyncio.timeout(WEB_RECORDING_TRANSPORT_SECONDS)
+    try:
+        async with deadline as scope:
+            transport_end = scope.when()
+            token = _web_recording_deadline.set(scope)
+            try:
+                return await run_with_native(config)
+            finally:
+                _web_recording_deadline.reset(token)
+    except TimeoutError:
+        if deadline.expired():
+            phase = "transport" if deadline.when() == transport_end else "validation"
+            log(f"Pro recording deadline expired: {phase}")
+        raise
+
+
 async def main(*, control: bool = False) -> None:
     config = json.loads(sys.stdin.buffer.readline(65536)) if control else json.load(sys.stdin)
     if bool(config.get("nativePtz")) != control:
@@ -2236,14 +2279,7 @@ async def main(*, control: bool = False) -> None:
         if config.get("mode") == "live" and config.get("nativePtz") is True:
             budget = 148
         if config.get("mode") == "recording" and config.get("nativeRecording") is not True:
-            # The local deadline follows the same transition as the child's
-            # parent watchdog. Keep both RTC attempts in one transport budget.
-            async with asyncio.timeout(WEB_RECORDING_TRANSPORT_SECONDS) as deadline:
-                deadline_token = _web_recording_deadline.set(deadline)
-                try:
-                    result = await run_with_native(config)
-                finally:
-                    _web_recording_deadline.reset(deadline_token)
+            result = await run_web_recording(config)
         else:
             result = await asyncio.wait_for(run_with_native(config), timeout=budget)
     finally:

@@ -80,7 +80,7 @@ function pushPacket(moduleObject, manager, bytes) {
   if (result) throw new Error(`SCTP receive packet rejected (${result})`);
 }
 
-async function serve() {
+async function serve(recording = false) {
   const moduleObject = await createModule();
   const emit = (message) => {
     if (process.stdout.writableLength > 64 * 1024 * 1024) {
@@ -98,6 +98,7 @@ async function serve() {
     onFrame: (_id, link, bytes) => {
       const frame = decodePortalFrame(bytes);
       if (frame) emit({ event: "frame", link, data: frame.toString("base64") });
+      else if (recording && link === 4) emit({ event: "playback_frame_rejected" });
     },
   });
   setInterval(() => {
@@ -127,7 +128,7 @@ async function serve() {
   emit({ event: "ready" });
 }
 
-serve().catch((error) => {
+serve(process.argv[2] === "--recording-diagnostics").catch((error) => {
   process.stderr.write(`SCTP helper failed: ${error instanceof Error ? error.message : String(error)}\n`);
   process.exit(1);
 });

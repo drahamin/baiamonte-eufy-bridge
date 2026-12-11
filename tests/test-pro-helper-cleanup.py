@@ -42,12 +42,13 @@ def test_web_recording_switches_deadlines_only_after_complete_transport():
         calls = []
         marker = ContextVar("recording_deadline_fixture", default=None)
         node = next(n for n in TREE.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "main")
+        web = next(n for n in TREE.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "run_web_recording")
         run = next(n for n in TREE.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "run")
         validation = next(n for n in run.body if isinstance(n, ast.If)
                           and "Pro recording validation started" in ast.unparse(n))
         fixture = ast.parse("async def finish_recording(collector):\n pass").body[0]
         fixture.body = validation.body
-        deadline = SimpleNamespace(reschedule=lambda seconds: calls.append(("deadline", seconds)))
+        deadline = SimpleNamespace(when=lambda: 150, reschedule=lambda seconds: calls.append(("deadline", seconds)))
 
         class Timeout:
             async def __aenter__(self):
@@ -70,13 +71,13 @@ def test_web_recording_switches_deadlines_only_after_complete_transport():
 
         loop = SimpleNamespace(time=lambda: 140, add_signal_handler=lambda *args: None,
                                remove_signal_handler=lambda *args: None)
-        namespace = dict(json=json, signal=signal, run_with_native=operation,
+        namespace = dict(Any=object, json=json, signal=signal, run_with_native=operation,
                          sys=SimpleNamespace(stdin=io.StringIO('{"mode":"recording"}'), stdout=io.StringIO()),
                          asyncio=SimpleNamespace(current_task=asyncio.current_task, get_running_loop=lambda: loop,
                                                  timeout=timeout, to_thread=asyncio.to_thread),
                          WEB_RECORDING_TRANSPORT_SECONDS=150, WEB_RECORDING_VALIDATION_SECONDS=62,
                          _web_recording_deadline=marker, log=lambda line: calls.append(("log", line)))
-        exec(compile(ast.fix_missing_locations(ast.Module(body=[node, fixture], type_ignores=[])),
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[node, web, fixture], type_ignores=[])),
                      str(PATH), "exec"), namespace)
         if complete:
             await namespace["main"]()
