@@ -31,7 +31,7 @@ configuration:
     description: If requested, enter the six-digit Eufy code. Clear it after sign-in succeeds.
   guest_saved_push_probe:
     name: Guest saved-event push check
-    description: Register a separate Guest notification listener once per bridge run for up to ten minutes. Leave off outside the diagnostic window.
+    description: Register a separate Guest notification listener once per bridge run. Leave off outside the diagnostic window.
   guest_saved_push_probe_minutes:
     name: Guest observation duration
     description: Minutes to listen for the designated camera, from 10 to 960. The default is 10.

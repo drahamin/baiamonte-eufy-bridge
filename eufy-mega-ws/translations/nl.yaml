@@ -16,7 +16,7 @@ configuration:
     description: Exacte naam in de Eufy-app.
   guest_saved_push_probe:
     name: Gastmeldingen voor opnamen controleren
-    description: Registreert bij elke start van de bridge maximaal tien minuten een aparte ontvanger voor gastmeldingen. Buiten de diagnose uitgeschakeld laten.
+    description: Registreert bij elke start van de bridge een aparte ontvanger voor gastmeldingen. Buiten de diagnose uitgeschakeld laten.
   guest_saved_push_probe_minutes:
     name: Duur van de gastobservatie
     description: Aantal luisterminuten voor de geselecteerde camera, van 10 tot 960. De standaard is 10.
