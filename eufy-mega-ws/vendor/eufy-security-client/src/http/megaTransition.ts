@@ -123,27 +123,6 @@ const findMegaArrayOrUndefined = (value: unknown, key: string, depth = 0): unkno
 export const findMegaArray = (value: unknown, key: string): unknown[] =>
   findMegaArrayOrUndefined(value, key) ?? [];
 
-function guestS380DescriptorStatus(response: unknown, cameraSerial: string, parentSerial: string): string {
-  const devices = findMegaArrayOrUndefined(response, "devices");
-  if (!devices || devices.length > 2048) return "unexpected_response";
-  const rows = devices.map(recordOf);
-  const cameras = rows.filter(row => row.device_sn === cameraSerial);
-  const stations = rows.filter(row => row.device_sn === parentSerial);
-  if (cameras.length > 1 || stations.length > 1) return "ambiguous_descriptor";
-  if (!stations.length) return "station_missing";
-  if (stations[0].device_type !== DeviceType.HB3) return "station_type_unconfirmed";
-  if (!cameras.length) return "camera_missing";
-  const camera = cameras[0];
-  const parents = [camera.parent_sn, camera.station_sn].filter(value => value !== undefined && value !== "");
-  if (!parents.length || parents.some(value => value !== parentSerial)) return "camera_parent_unconfirmed";
-  const channel = camera.device_channel;
-  if (typeof channel !== "number" || !Number.isInteger(channel) || channel < 0 || channel >= 255) {
-    return "camera_channel_unconfirmed";
-  }
-  // Descriptors alone do not grant access to the station or its archive.
-  return "matched_station_and_channel";
-}
-
 const romRecords = (value: unknown): Record<string, unknown>[] => {
   const response = recordOf(value);
   const candidates = Array.isArray(response.rom_versions)
@@ -612,6 +591,13 @@ export class MegaTransition {
     const rows = new Map<string, DeviceListResponse>();
     const reportedParents = new Set<string>();
     const reportedHomes = new Set<string>();
+    const reportedChannels = new Set<number>();
+    const inventoryDevices: {
+      serial: string;
+      home?: string;
+      type?: number;
+      hasRoute: boolean;
+    }[] = [];
     const houseLinks: { entries: unknown[]; scope?: string }[] = [];
     const recordParents = (row: Record<string, unknown>): void => {
       for (const parent of [row.parent_sn, row.station_sn]) {
@@ -650,14 +636,25 @@ export class MegaTransition {
         for (const entry of entries.slice(0, 2048)) {
           const outer = recordOf(entry);
           const row = source === "sharedRelations" ? recordOf(outer.device) : outer;
-          if (camera && safeString(row.device_name).trim().toLowerCase() !== camera) continue;
-          if (row !== outer && Object.keys(row).length) stats.nested++;
           const homes = [homeId(row.house_id), homeId(outer.house_id)].filter(id => id !== undefined);
           const statedHome = homes[0];
+          const matchesCamera = !camera || safeString(row.device_name).trim().toLowerCase() === camera;
+          if (matchesCamera && row !== outer && Object.keys(row).length) stats.nested++;
           if (homes.some(id => id !== statedHome) || (scope && statedHome && statedHome !== scope)) {
-            stats.scopeMismatch++;
+            if (matchesCamera) stats.scopeMismatch++;
             continue;
           }
+          if (camera !== undefined && typeof row.device_sn === "string" && /^[A-Z0-9]{8,32}$/.test(row.device_sn)) {
+            inventoryDevices.push({
+              serial: row.device_sn,
+              home: scope ?? statedHome,
+              type: typeof row.device_type === "number" ? row.device_type : undefined,
+              hasRoute: [row.p2p_did, row.app_conn || row.p2p_conn].every(
+                value => typeof value === "string" && value.trim().length > 0
+              ),
+            });
+          }
+          if (!matchesCamera) continue;
           const roles = [recordOf(row.member).member_type];
           if (row !== outer) roles.push(recordOf(outer.member).member_type);
           const explicit = roles.filter(role => role !== undefined);
@@ -671,6 +668,8 @@ export class MegaTransition {
           if (camera !== undefined) {
             // The app's house inventory converts parent_sn to the device model's parentSn.
             recordParents(row);
+            if (typeof row.device_channel === "number" && Number.isInteger(row.device_channel) &&
+                row.device_channel >= 0 && row.device_channel < 255) reportedChannels.add(row.device_channel);
             const reportedHome = scope ?? statedHome;
             if (reportedHome) reportedHomes.add(reportedHome);
           }
@@ -722,14 +721,21 @@ export class MegaTransition {
       rootMainLogger.info("Separate Guest archive parent metadata", { status });
       if (status === "reported" && reportedHomes.size <= 1) {
         const [parent] = reportedParents;
-        let descriptorStatus: string;
-        try {
-          const details = await mega.getDeviceDetailsDecrypted(device.house_id ?? "", 7);
-          descriptorStatus = guestS380DescriptorStatus(details, device.device_sn, parent);
-        } catch {
-          descriptorStatus = "unavailable";
-        }
-        rootMainLogger.info("Separate Guest S380 archive descriptors", { status: descriptorStatus });
+        const [home] = reportedHomes;
+        const candidates = inventoryDevices.filter(row => row.serial === parent);
+        const inScope = candidates.filter(row => !home || !row.home || row.home === home);
+        const types = new Set(inScope.flatMap(row => row.type === undefined ? [] : [row.type]));
+        const stationHomes = new Set(inScope.flatMap(row => row.home ? [row.home] : []));
+        const station = !candidates.length ? "missing" :
+          !inScope.length ? "scope_mismatch" :
+          types.size > 1 || stationHomes.size > 1 ? "ambiguous" :
+          !types.has(DeviceType.HB3) ? "type_unconfirmed" : "s380";
+        // Report metadata presence only. An inventory row grants no archive access.
+        rootMainLogger.info("Separate Guest S380 archive inventory", {
+          station,
+          routeReported: station === "s380" && inScope.some(row => row.type === DeviceType.HB3 && row.hasRoute),
+          channel: reportedChannels.size > 1 ? "ambiguous" : reportedChannels.size ? "reported" : "missing",
+        });
       }
     }
     return [...rows.values()];
