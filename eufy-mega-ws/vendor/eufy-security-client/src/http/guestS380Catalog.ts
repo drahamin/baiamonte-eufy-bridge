@@ -1,5 +1,6 @@
-import { P2PClientProtocol, P2P_CONNECTION_TIMEOUT_MS } from "../p2p/session";
-import type { DatabaseQueryLocal } from "../p2p/interfaces";
+import { P2PClientProtocol, P2P_CONNECTION_TIMEOUT_MS, S380_GUEST_CATALOG_CHANNEL } from "../p2p/session";
+import type { DatabaseQueryLocal, P2PCloseReason } from "../p2p/interfaces";
+import type { CommandResult, CustomData } from "../p2p/models";
 import { homeBase3RecordingPath } from "../p2p/recording";
 import { CommandType, DatabaseReturnCode, FilterStorageType } from "../p2p/types";
 import type { MegaHTTPApi } from "./megaApi";
@@ -17,7 +18,16 @@ export interface GuestS380CatalogTarget {
   cipherSelector?: string;
 }
 
-export async function probeGuestS380Catalog(mega: MegaHTTPApi, target: GuestS380CatalogTarget) {
+interface CatalogProbeResult extends Partial<CatalogResult> {
+  key: string;
+  vendorCode?: number;
+  progress?: ReturnType<P2PClientProtocol["getGuestCatalogConnectionProgress"]> & {
+    cipherLookup?: string;
+    cipherCode?: number;
+  };
+}
+
+export async function probeGuestS380Catalog(mega: MegaHTTPApi, target: GuestS380CatalogTarget): Promise<CatalogProbeResult> {
   if (!/^[A-Z0-9]{8,32}$/.test(target.cameraSerial) || target.cameraSerial === target.stationSerial ||
       !Number.isInteger(target.channel) || target.channel < 0 || target.channel > 99) return { key: "invalid_camera_scope" };
   let key;
@@ -97,24 +107,39 @@ export async function probeGuestS380Catalog(mega: MegaHTTPApi, target: GuestS380
         progress: { ...session.getGuestCatalogConnectionProgress(), cipherLookup, cipherCode },
       };
     }
-    return { key: "issued", catalog: await readGuestS380Catalog(session, target, user) };
+    return { key: "issued", ...(await readGuestS380Catalog(session, target, user)) };
   } finally {
     await session.dispose();
   }
 }
 
-function readGuestS380Catalog(session: P2PClientProtocol, target: GuestS380CatalogTarget, user: string): Promise<string> {
+interface CatalogResult {
+  catalog: string;
+  closeReason?: P2PCloseReason;
+  catalogCommandCode?: number;
+}
+
+function readGuestS380Catalog(session: P2PClientProtocol, target: GuestS380CatalogTarget, user: string): Promise<CatalogResult> {
   const transaction = String(Date.now());
   const now = Date.now();
   const day = (time: number) => new Date(time).toISOString().slice(0, 10).replace(/-/g, "");
+  const request: CustomData = {};
+  let commandCode: number | undefined;
   return new Promise(resolve => {
-    const finish = (status: string) => {
+    const finish = (catalog: string, closeReason?: P2PCloseReason) => {
       clearTimeout(timer);
       session.off("database query local", receive);
       session.off("close", closed);
-      resolve(status);
+      session.off("command", command);
+      resolve({ catalog, closeReason, catalogCommandCode: commandCode });
     };
-    const closed = () => finish("station_closed");
+    const closed = (reason?: P2PCloseReason) => finish("station_closed", reason);
+    const command = (result: CommandResult) => {
+      if (result.customData !== request || result.command_type !== CommandType.CMD_DATABASE ||
+          result.channel !== S380_GUEST_CATALOG_CHANNEL || !Number.isSafeInteger(result.return_code)) return;
+      commandCode = result.return_code;
+      if (commandCode !== 0) finish("command_failed");
+    };
     const receive = (code: DatabaseReturnCode, rows: DatabaseQueryLocal[], echoed?: string) => {
       if (echoed !== transaction) return;
       if (code !== DatabaseReturnCode.SUCCESSFUL) return finish("read_rejected");
@@ -129,14 +154,15 @@ function readGuestS380Catalog(session: P2PClientProtocol, target: GuestS380Catal
     const timer = setTimeout(() => finish("read_timeout"), 18_000);
     session.on("database query local", receive);
     session.once("close", closed);
+    session.on("command", command);
     try {
       // Use the camera-filtered request. The ordinary S380 newest-page request
       // drops the device filter, so it cannot be a fallback here.
       session.sendCommandWithStringPayload({
         commandType: CommandType.CMD_SET_PAYLOAD,
-        channel: 0,
+        channel: S380_GUEST_CATALOG_CHANNEL,
         value: JSON.stringify({
-          account_id: user, cmd: CommandType.CMD_DATABASE, mChannel: 0, mValue3: 0,
+          account_id: user, cmd: CommandType.CMD_DATABASE, mChannel: S380_GUEST_CATALOG_CHANNEL, mValue3: 0,
           payload: {
             cmd: CommandType.CMD_DATABASE_QUERY_LOCAL,
             table: "history_record_info",
@@ -150,7 +176,7 @@ function readGuestS380Catalog(session: P2PClientProtocol, target: GuestS380Catal
             },
           },
         }),
-      });
+      }, request);
     } catch {
       finish("request_failed");
     }

@@ -780,8 +780,10 @@ export class MegaTransition {
               p2pDid: selected.p2pDid, cloudRoute: selected.route, category,
               memberType: member?.memberType, memberUserId: member?.memberUserId,
               cipherSelector: selectors.size === 1 ? [...selectors][0] : undefined,
-            }).then(({ key, catalog, vendorCode, progress }) => {
-              rootMainLogger.info("Separate Guest S380 catalog probe", { cloudResult: key, outcome: catalog, vendorCode, ...progress });
+            }).then(({ key, catalog, vendorCode, progress, closeReason, catalogCommandCode }) => {
+              rootMainLogger.info("Separate Guest S380 catalog probe", {
+                cloudResult: key, outcome: catalog, vendorCode, ...progress, closeReason, catalogCommandCode,
+              });
             }).catch(() => {
               rootMainLogger.info("Separate Guest S380 catalog probe", { outcome: "probe_failed" });
             });

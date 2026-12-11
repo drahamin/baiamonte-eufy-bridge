@@ -393,6 +393,7 @@ import { normalizeAdtsFrames } from "./adts";
 import { VideoUnitAssembler } from "./video";
 
 export const P2P_CONNECTION_TIMEOUT_MS = 45_000;
+export const S380_GUEST_CATALOG_CHANNEL = 255;
 
 export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
   private readonly MAX_RETRIES = 10;
@@ -1227,12 +1228,14 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
     if (this.guestCatalogConnection && p2pcommand.commandType !== CommandType.CMD_GATEWAYINFO &&
         p2pcommand.commandType !== CommandType.CMD_PING) {
       if (p2pcommand.commandType !== CommandType.CMD_SET_PAYLOAD || nestedCommandType !== CommandType.CMD_DATABASE ||
-          p2pcommand.channel !== 0 || !this.hasAuthenticatedGuestCatalogSession() || typeof p2pcommand.value !== "string") {
+          p2pcommand.channel !== S380_GUEST_CATALOG_CHANNEL ||
+          !this.hasAuthenticatedGuestCatalogSession() || typeof p2pcommand.value !== "string") {
         throw new Error("Guest catalog session only allows an authenticated catalog read");
       }
-      const { account_id, payload } = JSON.parse(p2pcommand.value);
+      const { account_id, mChannel, payload } = JSON.parse(p2pcommand.value);
       const cameras = payload?.payload?.device_info;
-      if (account_id !== this.rawStation.member.admin_user_id || payload?.cmd !== CommandType.CMD_DATABASE_QUERY_LOCAL ||
+      if (account_id !== this.rawStation.member.admin_user_id || mChannel !== S380_GUEST_CATALOG_CHANNEL ||
+          payload?.cmd !== CommandType.CMD_DATABASE_QUERY_LOCAL ||
           payload?.table !== "history_record_info" || !Array.isArray(cameras) || cameras.length !== 1 ||
           cameras[0]?.device_sn !== this.guestCatalogConnection.camera) {
         throw new Error("Guest catalog request is outside the confirmed account and camera scope");
