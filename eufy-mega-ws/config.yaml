@@ -54,6 +54,7 @@ schema:
   guest_profile_enabled: bool
   guest_saved_push_probe: bool?
   guest_saved_push_probe_minutes: int(10,960)?
+  guest_s380_date_catalog_minute: str?
   guest_username: email?
   guest_password: password?
   guest_country: str?

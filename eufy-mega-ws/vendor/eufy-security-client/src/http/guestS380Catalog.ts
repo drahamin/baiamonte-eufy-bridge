@@ -23,6 +23,7 @@ export interface GuestS380DateScope {
   startDate: string;
   endDate: string;
   targetMinute: number;
+  stationOffset?: string;
 }
 
 interface CatalogProbeResult extends Partial<CatalogResult> {
@@ -44,6 +45,7 @@ export async function probeGuestS380Catalog(mega: MegaHTTPApi, target: GuestS380
     const until = calendarDate(endDate);
     if (!from || !until || until - from !== 86_400_000 || !Number.isSafeInteger(targetMinute) ||
         targetMinute % 60_000 !== 0 || targetMinute < from - 86_400_000 || targetMinute >= until + 86_400_000 ||
+        (dateScope.stationOffset !== undefined && !/^(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d)$/.test(dateScope.stationOffset)) ||
         !cameras.length || cameras.length > 32 || new Set(cameras).size !== cameras.length ||
         !cameras.includes(target.cameraSerial) ||
         cameras.some(camera => !/^[A-Z0-9]{8,32}$/.test(camera) || camera === target.stationSerial)) {

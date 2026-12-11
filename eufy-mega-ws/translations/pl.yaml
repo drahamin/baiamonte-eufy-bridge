@@ -17,6 +17,9 @@ configuration:
   guest_saved_push_probe:
     name: Sprawdź powiadomienia gościa o nagraniach
     description: Rejestruje oddzielnego odbiorcę powiadomień gościa przy każdym uruchomieniu mostka. Poza diagnostyką pozostaw wyłączone.
+  guest_s380_date_catalog_minute:
+    name: Minuta katalogu gościa S380
+    description: Minuta zapisanego zdarzenia w formacie ISO 8601 ze strefą czasową. Puste pole wyłącza diagnostykę tylko do odczytu.
   guest_saved_push_probe_minutes:
     name: Czas obserwacji powiadomień gościa
     description: Minuty nasłuchiwania dla wybranej kamery, od 10 do 960. Domyślnie 10.

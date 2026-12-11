@@ -17,6 +17,9 @@ configuration:
   guest_saved_push_probe:
     name: Vérifier les notifications d’enregistrement en tant qu’invité
     description: Enregistre un récepteur de notifications invité à chaque démarrage du pont. Laisser désactivé en dehors du diagnostic.
+  guest_s380_date_catalog_minute:
+    name: Minute du catalogue S380 invité
+    description: Minute de l’événement enregistré au format ISO 8601 avec fuseau horaire. Laisser vide pour désactiver ce diagnostic en lecture seule.
   guest_saved_push_probe_minutes:
     name: Durée de l’observation des notifications invité
     description: Minutes d’écoute pour la caméra sélectionnée, de 10 à 960. La valeur par défaut est 10.

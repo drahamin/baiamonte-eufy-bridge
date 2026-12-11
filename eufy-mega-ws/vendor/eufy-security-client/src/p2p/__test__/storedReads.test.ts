@@ -202,3 +202,23 @@ it("delivers S380 saved history when crop timestamps are missing", () => {
     }),
   ], "synthetic", true);
 });
+
+it("converts the Guest date catalog's station-local timestamps using the requested offset", () => {
+  const p = protocol();
+  p.guestCatalogConnection = { dateScope: { stationOffset: "-05:00" } };
+  p.handleDataControl({
+    commandId: CommandType.CMD_DATABASE,
+    dataType: P2PDataType.CONTROL,
+    channel: 0,
+    signCode: 0,
+    data: Buffer.from(JSON.stringify({
+      cmd: CommandType.CMD_DATABASE_QUERY_BY_DATE,
+      mIntRet: 0, transaction: "fixture",
+      data: [{ start_time: "2026-12-11 07:32:15", end_time: "2026-12-11 07:32:23" }],
+    })),
+  });
+  expect(p.emit).toHaveBeenCalledWith("database query by date", 0, [expect.objectContaining({
+    start_time: new Date("2026-12-11T12:32:15Z"),
+    end_time: new Date("2026-12-11T12:32:23Z"),
+  })], "fixture");
+});

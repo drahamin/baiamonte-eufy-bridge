@@ -380,7 +380,7 @@ type GuestCatalogConnection = {
   key: string;
   expires: number;
   camera: string;
-  dateScope?: { cameras: readonly string[]; startDate: string; endDate: string };
+  dateScope?: { cameras: readonly string[]; startDate: string; endDate: string; stationOffset?: string };
 };
 type P2PStationInfo = Pick<StationListResponse, "station_sn" | "device_type" | "devices" | "p2p_did" | "app_conn"> & {
   member: Pick<StationListResponse["member"], "admin_user_id">;
@@ -4538,13 +4538,17 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
                   ? (databaseResponse.data as unknown as Array<P2PDatabaseQueryByDateRecord>)
                   : [];
 
+                const stationOffset = this.guestCatalogConnection?.dateScope?.stationOffset;
+                const recordingTime = (value: string) => stationOffset
+                  ? new Date(value.replace(" ", "T") + stationOffset)
+                  : parse(value, "YYYY-MM-DD HH:mm:ss");
                 const result: Array<DatabaseQueryByDate> = [];
                 for (const record of data) {
                   result.push({
                     device_sn: record.device_sn,
                     device_type: record.device_type,
-                    start_time: parse(record.start_time, "YYYY-MM-DD HH:mm:ss"),
-                    end_time: parse(record.end_time, "YYYY-MM-DD HH:mm:ss"),
+                    start_time: recordingTime(record.start_time),
+                    end_time: recordingTime(record.end_time),
                     storage_path: record.storage_path,
                     thumb_path: record.thumb_path,
                     cipher_id: record.cipher_id,
