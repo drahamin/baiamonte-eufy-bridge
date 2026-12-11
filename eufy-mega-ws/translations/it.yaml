@@ -17,6 +17,9 @@ configuration:
   guest_saved_push_probe:
     name: Verifica notifiche delle registrazioni come ospite
     description: Registra un ricevitore di notifiche ospite a ogni avvio del bridge. Lasciare disattivato al di fuori della diagnosi.
+  guest_classic_video_probe:
+    name: Cronologia video classica per gli ospiti
+    description: Consulta una sola volta la cronologia video classica nel cloud di una videocamera condivisa usando una sessione ospite esistente. Riporta solo i metadati.
   guest_s380_date_catalog_minute:
     name: Minuto del catalogo S380 ospite
     description: Minuto dell’evento salvato in formato ISO 8601 con fuso orario. Lasciare vuoto per disattivare la diagnostica di sola lettura.

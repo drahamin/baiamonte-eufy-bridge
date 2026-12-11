@@ -17,6 +17,9 @@ configuration:
   guest_saved_push_probe:
     name: Sprawdź powiadomienia gościa o nagraniach
     description: Rejestruje oddzielnego odbiorcę powiadomień gościa przy każdym uruchomieniu mostka. Poza diagnostyką pozostaw wyłączone.
+  guest_classic_video_probe:
+    name: Klasyczna historia nagrań dla gości
+    description: Jednorazowo sprawdza klasyczną historię nagrań w chmurze dla jednej udostępnionej kamery przy użyciu istniejącej sesji gościa. Raportuje tylko metadane.
   guest_s380_date_catalog_minute:
     name: Minuta katalogu gościa S380
     description: Minuta zapisanego zdarzenia w formacie ISO 8601 ze strefą czasową. Puste pole wyłącza diagnostykę tylko do odczytu.

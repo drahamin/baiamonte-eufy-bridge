@@ -17,6 +17,9 @@ configuration:
   guest_saved_push_probe:
     name: Comprobar notificaciones de grabaciones como invitado
     description: Registra un receptor de notificaciones de invitado por cada inicio del puente. Déjalo desactivado fuera del diagnóstico.
+  guest_classic_video_probe:
+    name: Historial clásico de vídeo para invitados
+    description: Consulta una vez el historial clásico de vídeo en la nube de una cámara compartida con una sesión de invitado existente. Solo informa metadatos.
   guest_s380_date_catalog_minute:
     name: Minuto del catálogo S380 para invitado
     description: Minuto del evento grabado en ISO 8601 con zona horaria. Déjalo en blanco para desactivar el diagnóstico de solo lectura.
