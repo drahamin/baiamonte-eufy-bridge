@@ -1,3 +1,7 @@
+## 1.6.171 — Check the existing Guest inventory for the S380 parent
+
+- Match the reported parent against the Home and device-relation responses already fetched by the isolated Guest account. Report the station type and whether routing fields and a camera channel are present, without exposing their values or opening a station connection.
+
 ## 1.6.170 — Check S380 archive descriptors with the Guest login
 
 - Check whether the existing Guest account returns the reported S380 parent and the camera's channel in the device details response. Report the result without logging device identifiers or opening a station connection.
