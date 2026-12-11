@@ -1,5 +1,6 @@
 import { Station } from "../station";
 import { StationBusyError } from "../../error";
+import { rootHTTPLogger } from "../../logging";
 function setup() {
   const camera = {getStationSerial: () => "pro",getChannel: () => 7};
   const clip = {recordId:42,cameraChannel:7,codec:"h264",decodedFrames:397,fps:15,width:1920,height:1080,data:Buffer.from([0,0,0,1,0x65,1]).toString("base64")};
@@ -24,6 +25,19 @@ describe("Pro record-ID stored playback",()=>{
  it("leaves an existing Pro operation intact",async()=>{
   const {station,download}=setup();station.proOperation="event-index";
   await expect(download()).rejects.toThrow(StationBusyError);expect(station.proOperation).toBe("event-index");expect(station.runProRequest).not.toHaveBeenCalled();
+ });
+ it("records the validation stage without exposing the response or publishing a clip", async () => {
+   const warn = jest.spyOn(rootHTTPLogger, "warn").mockImplementation(() => undefined);
+   try {
+     const { station, clip, download } = setup();
+     Object.assign(clip, { recordId: 99, privateMarker: "not for logs" });
+     await expect(download()).rejects.toThrow("Invalid Pro recording response");
+     expect(warn).toHaveBeenCalledWith("HomeBase Pro saved recording rejected", { stage: "response_validation" });
+     expect(station.onStartDownload).not.toHaveBeenCalled();
+     expect(station.proOperation).toBeUndefined();
+   } finally {
+     warn.mockRestore();
+   }
  });
  it.each(["recordId","cameraChannel"])("does not publish data for a different %s",async key=>{
   const {station,clip,download}=setup();(clip as any)[key]=99;

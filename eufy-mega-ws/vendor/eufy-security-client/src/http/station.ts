@@ -7663,20 +7663,30 @@ export class Station extends TypedEmitter<StationEvents> {
   private async downloadProRecording(device: Device, path: string): Promise<void> {
     const match = /^pro-recording:([1-9][0-9]{0,15})(?::([1-9][0-9]{0,5}):([1-9][0-9]{0,3}))?$/.exec(path);
     const recordId = match ? Number(match[1]) : NaN;
-    if (!Number.isSafeInteger(recordId)) throw new TypeError("Invalid Pro recording identifier");
+    if (!Number.isSafeInteger(recordId)) {
+      rootHTTPLogger.warn("HomeBase Pro saved recording rejected", { stage: "invalid_locator" });
+      throw new TypeError("Invalid Pro recording identifier");
+    }
     const durationMs = match?.[2] ? Number(match[2]) : undefined;
     const expectedFrames = match?.[3] ? Number(match[3]) : undefined;
-    if (durationMs !== undefined && (durationMs > 120000 || expectedFrames! < 2 || expectedFrames! > 3600))
+    if (durationMs !== undefined && (durationMs > 120000 || expectedFrames! < 2 || expectedFrames! > 3600)) {
+      rootHTTPLogger.warn("HomeBase Pro saved recording rejected", { stage: "invalid_bounds" });
       throw new TypeError("Invalid retained Pro recording bounds");
+    }
     const bounds = durationMs === undefined ? {} : { durationMs, expectedFrames };
     const helper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
-    if (!helper) throw new NotSupportedError("HomeBase Pro recording helper is unavailable");
+    if (!helper) {
+      rootHTTPLogger.warn("HomeBase Pro saved recording rejected", { stage: "helper_unavailable" });
+      throw new NotSupportedError("HomeBase Pro recording helper is unavailable");
+    }
     if (this.proOperation || this.proLiveWaitingForRead || this.mediaStations.size > 0 || this.isLiveStreaming(device)) {
+      rootHTTPLogger.info("HomeBase Pro saved recording deferred", { stage: "station_busy" });
       throw new StationBusyError();
     }
     this.proOperation = "recording";
     try {
       const now = new Date();
+      rootHTTPLogger.info("HomeBase Pro saved recording dispatched");
       const response = await this.runProRequest(helper, now, now, 1,
         { mode: "recording", cameraChannel: device.getChannel(), recordId, ...bounds });
       const clip = (response as { data?: { recording?: Record<string, unknown> } })?.data?.recording;
@@ -7688,10 +7698,14 @@ export class Station extends TypedEmitter<StationEvents> {
           typeof clip.fps !== "number" || clip.fps < 1 || clip.fps > 60 ||
           typeof clip.width !== "number" || typeof clip.height !== "number" ||
           clip.width <= 0 || clip.height <= 0 || clip.width * clip.height > 4096 * 2160) {
+        rootHTTPLogger.warn("HomeBase Pro saved recording rejected", { stage: "response_validation" });
         throw new Error("Invalid Pro recording response");
       }
       const bytes = Buffer.from(clip.data, "base64");
-      if (bytes.length === 0 || bytes.length > 8 * 1024 * 1024) throw new Error("Pro recording exceeds transfer budget");
+      if (bytes.length === 0 || bytes.length > 8 * 1024 * 1024) {
+        rootHTTPLogger.warn("HomeBase Pro saved recording rejected", { stage: "transfer_budget" });
+        throw new Error("Pro recording exceeds transfer budget");
+      }
       // Keep WS messages small; the complete clip must never be one giant JSON-array event.
       const chunks: Buffer[] = [];
       for (let offset = 0; offset < bytes.length; offset += 32 * 1024) chunks.push(bytes.subarray(offset, offset + 32 * 1024));

@@ -1,5 +1,15 @@
 import { spawn } from "child_process";
 import { ensureError } from "../error";
+import { rootHTTPLogger } from "../logging";
+
+type ProWorkerFailure =
+  | "transport_timeout"
+  | "validation_timeout"
+  | "response_limit"
+  | "worker_start"
+  | "worker_exit"
+  | "invalid_json"
+  | "request_write";
 
 /** Bounded RTC worker; callers stay busy until stop/DTLS cleanup has exited. */
 export function runProRtcHelper(python: string, helper: string, request: Record<string, unknown>): Promise<unknown> {
@@ -74,7 +84,7 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
       return result;
     };
     let settled = false;
-    let abortError: Error | undefined;
+    let abort: { error: Error; stage: ProWorkerFailure } | undefined;
     let forceTimeout: ReturnType<typeof setTimeout> | undefined;
     const finish = (callback: (value: unknown) => void, value: unknown): void => {
       if (settled) return;
@@ -83,9 +93,21 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
       if (forceTimeout) clearTimeout(forceTimeout);
       callback(value);
     };
-    const terminate = (error: Error): void => {
-      if (abortError || settled) return;
-      abortError = error;
+    const fail = (stage: ProWorkerFailure, error: Error, summary = ""): void => {
+      if (settled) return;
+      if (request.mode === "recording") {
+        // The summary is reconstructed from allowlisted numeric worker fields.
+        // The process error and arbitrary stderr can contain private values.
+        rootHTTPLogger.warn("HomeBase Pro recording worker failed", {
+          stage,
+          ...(summary && { summary }),
+        });
+      }
+      finish(reject, error);
+    };
+    const terminate = (stage: ProWorkerFailure, error: Error): void => {
+      if (abort || settled) return;
+      abort = { error, stage };
       // Keep the station busy until the child closes, including its stop/DTLS cleanup.
       processHandle.kill("SIGTERM");
       forceTimeout = setTimeout(() => processHandle.kill("SIGKILL"), 2_000);
@@ -93,49 +115,52 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
     const webRecording = request.mode === "recording" && request.nativeRecording !== true;
     let validatingRecording = false;
     let timeout = setTimeout(() => {
-      terminate(new Error("HomeBase Pro helper timed out"));
+      terminate("transport_timeout", new Error("HomeBase Pro helper timed out"));
     }, webRecording ? 158_000 : request.mode === "recording" ? 125_000 : 60_000);
     processHandle.stdout.on("data", (chunk: Buffer) => {
-      if (abortError || settled) return;
+      if (abort || settled) return;
       if (stdout.length + chunk.length > 16 * 1024 * 1024) {
-        terminate(new Error("HomeBase Pro helper response exceeded 16 MB"));
+        terminate("response_limit", new Error("HomeBase Pro helper response exceeded 16 MB"));
         return;
       }
       stdout = Buffer.concat([stdout, chunk]);
     });
     processHandle.stderr.on("data", (chunk: Buffer) => {
       stderr = (stderr + chunk.toString("utf8")).slice(-16384);
-      if (webRecording && !validatingRecording && !abortError && !settled &&
+      if (webRecording && !validatingRecording && !abort && !settled &&
           /(?:^|\n)\[pro-events\] Pro recording validation started\r?\n/.test(stderr)) {
         // The helper emits this after releasing the owned RTC session. Give
         // full decode its own bounded budget after collection and cleanup.
         validatingRecording = true;
         clearTimeout(timeout);
-        timeout = setTimeout(() => terminate(new Error("HomeBase Pro recording validation timed out")), 65_000);
+        timeout = setTimeout(() => terminate("validation_timeout", new Error("HomeBase Pro recording validation timed out")), 65_000);
       }
     });
-    processHandle.on("error", (error) => finish(reject, error));
+    processHandle.on("error", (error) => fail("worker_start", error));
     processHandle.on("close", (code) => {
       if (settled) return;
-      if (abortError) {
-        finish(reject, request.mode === "snapshot" || request.mode === "recording" ?
-          new Error(abortError.message + diagnosticSummary()) : abortError);
+      if (abort) {
+        const summarize = request.mode === "snapshot" || request.mode === "recording";
+        const summary = summarize ? diagnosticSummary() : "";
+        const error = summarize ? new Error(abort.error.message + summary) : abort.error;
+        fail(abort.stage, error, summary);
         return;
       }
       if (code !== 0) {
-        finish(reject, new Error(`HomeBase Pro event helper exited ${code}${diagnosticSummary()}`));
+        const summary = diagnosticSummary();
+        fail("worker_exit", new Error(`HomeBase Pro event helper exited ${code}${summary}`), summary);
         return;
       }
       try {
         finish(resolve, JSON.parse(stdout.toString("utf8")));
       } catch (error) {
-        finish(reject, ensureError(error));
+        fail("invalid_json", ensureError(error));
       }
     });
     try {
       processHandle.stdin.end(JSON.stringify(request));
     } catch (error) {
-      terminate(ensureError(error));
+      terminate("request_write", ensureError(error));
     }
   });
 }

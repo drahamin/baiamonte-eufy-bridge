@@ -1,3 +1,8 @@
+## 1.6.180 — Record HomeBase Pro saved playback failure stages
+
+- Log saved recording dispatch and fixed failure stages across the HomeBase Pro worker and response checks. Include only allowlisted numeric worker diagnostics.
+- Keep recording admission, transport, validation and camera behavior unchanged.
+
 ## 1.6.179 — Check a saved recording minute with an existing Guest login
 
 - Add a one-shot S380 date catalog test using an existing Guest cloud session and an independent HomeBase connection. The request is limited to the verified Guest cameras belonging to the same station.
