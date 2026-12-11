@@ -588,9 +588,9 @@ export class MegaTransition {
         this.guestClassicVideoProbeAttempted = true;
         try {
           const { rows, ...outcome } = await profile.client.probeGuestClassicVideoEvents(guest.device_sn, guest.house_id);
-          const { count, exact, local, cover, clipLocator } = latestSharedLocalEvent({ event_infos: rows }, guest.device_sn, Math.trunc(Date.now() / 1000));
+          const { count, exact, local, received, arrayFound, cover, clipLocator } = latestSharedLocalEvent({ event_infos: rows }, guest.device_sn, Math.trunc(Date.now() / 1000));
           rootMainLogger.info("Separate Guest classic video history", {
-            ...outcome, count, exact, local, hasStill: Boolean(cover), clipLocator: clipLocator ?? "none",
+            ...outcome, received, arrayFound, count, exact, local, hasStill: Boolean(cover), clipLocator: clipLocator ?? "none",
           });
         } catch {
           rootMainLogger.info("Separate Guest classic video history", { outcome: "unavailable" });

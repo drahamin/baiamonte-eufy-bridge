@@ -1283,7 +1283,7 @@ export class MegaHTTPApi {
 
   /** One classic event request with the existing isolated Guest token. */
   public async probeGuestClassicVideoEvents(serial: string, houseId?: string): Promise<{
-    status: number; vendorCode?: number; envelope: "rows" | "encrypted" | "missing"; rows?: unknown[];
+    status: number; vendorCode?: number; envelope: "rows" | "encrypted" | "missing" | "non_json"; rows?: unknown[];
   }> {
     const token = this.authToken;
     if (!token || !this.hasValidSession() || !/^[A-Z0-9]{8,32}$/.test(serial)) {
@@ -1297,20 +1297,31 @@ export class MegaHTTPApi {
     const home = houseId && /^[a-zA-Z0-9_-]{1,128}$/.test(houseId) ? houseId : "HOUSEID_ALL_DEVICE";
     const response = await this.got(`https://${host}/v2/event/app/get_all_video_record`, {
       method: "POST",
-      headers: { "X-Auth-Token": token, gtoken: this.gtoken },
+      headers: {
+        "X-Auth-Token": token, authorization: token, gtoken: this.gtoken,
+        openudid: this.openudid, country: this.ab.toUpperCase(), language: this.ab, ab_code: this.ab,
+        "user-agent": "ktor-client",
+      },
       json: {
         device_sn: serial, station_sn: "", house_id: home, start_time: end - 7 * 86400, end_time: end,
         exclude_guest: false, id: 0, id_type: 1, is_favorite: false, num: 40, pullup: true,
         shared: true, storage: StorageType.NONE, transaction: String(now),
       },
-      responseType: "json",
+      responseType: "text",
       throwHttpErrors: false,
       followRedirect: false,
       retry: { limit: 0 },
       signal: AbortSignal.timeout(12_000),
     });
     if (token !== this.authToken) throw new Error("Classic Guest session changed");
-    const result = response.body as Partial<MegaResult> | null;
+    let result: Partial<MegaResult> | null = null;
+    if (response.body) {
+      try {
+        result = JSON.parse(response.body) as Partial<MegaResult> | null;
+      } catch {
+        return { status: response.statusCode, envelope: "non_json" };
+      }
+    }
     const vendorCode = Number.isSafeInteger(result?.code) ? result?.code : undefined;
     const data: unknown = response.statusCode === 200 && vendorCode === 0 ? result?.data : undefined;
     // Classic encrypted responses need the matching classic login key. The

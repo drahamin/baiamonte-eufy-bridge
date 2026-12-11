@@ -1,3 +1,8 @@
+## 1.6.184 — Improve classic Guest cloud check diagnostics
+
+- Add selected Mega app headers to the classic request and retain the HTTP status when the response is non-JSON.
+- Log the bounded event count and whether a decoded array was present to distinguish empty and other-camera results.
+
 ## 1.6.183 — Check classic Guest cloud video history
 
 - Add an opt-in, one-shot cloud metadata query for the one discovered Guest camera using a restored Guest session.
