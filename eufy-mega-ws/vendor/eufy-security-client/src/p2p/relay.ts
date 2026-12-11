@@ -56,6 +56,13 @@ export class PpcsRelay {
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
   }
+
+  getProgress(): "lookup_pending" | "lookup_acknowledged" | "relay_listed" | "relay_port_pending" | "relay_request_sent" {
+    if (this.step === "request") return "relay_request_sent";
+    if (this.step === "port") return "relay_port_pending";
+    if (this.step === "hello") return "relay_listed";
+    return this.accepted ? "lookup_acknowledged" : "lookup_pending";
+  }
   private tick = (): void => {
     if (!this.active) return;
     if (this.step === "list")

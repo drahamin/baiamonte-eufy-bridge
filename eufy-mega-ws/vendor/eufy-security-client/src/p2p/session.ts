@@ -392,13 +392,15 @@ import { rootP2PLogger } from "../logging";
 import { normalizeAdtsFrames } from "./adts";
 import { VideoUnitAssembler } from "./video";
 
+export const P2P_CONNECTION_TIMEOUT_MS = 45_000;
+
 export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
   private readonly MAX_RETRIES = 10;
   private readonly MAX_COMMAND_RESULT_WAIT = 30 * 1000;
   private readonly MAX_GATEWAY_COMMAND_RESULT_WAIT = 5 * 1000;
-  private readonly MAX_CONNECTION_TIMEOUT = 45 * 1000;
+  private readonly MAX_CONNECTION_TIMEOUT = P2P_CONNECTION_TIMEOUT_MS;
   private readonly MAX_AKNOWLEDGE_TIMEOUT = 5 * 1000;
-  private readonly MAX_LOOKUP_TIMEOUT = 45 * 1000;
+  private readonly MAX_LOOKUP_TIMEOUT = P2P_CONNECTION_TIMEOUT_MS;
   private readonly LOCAL_LOOKUP_RETRY_TIMEOUT = 1 * 1000;
   private readonly LOOKUP_RETRY_TIMEOUT = 1 * 1000;
   private readonly LOOKUP2_TIMEOUT = 3 * 1000;
@@ -517,6 +519,7 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
   private sessionGcmSequence = 0;
   private keyGeneration = 0;
   private gatewayNegotiations = 0;
+  private guestCatalogRelayProgress?: ReturnType<PpcsRelay["getProgress"]>;
   private rsaGatewayGeneration = 0;
   private appRsaMediaKey?: { connection: number; lookup: number };
   /** Cipher announced by this connection's gateway-info response. Cipher 0 uses plaintext own-session commands. */
@@ -918,8 +921,20 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
   }
 
   public hasAuthenticatedGuestCatalogSession(): boolean {
-    return Boolean(this.guestCatalogConnection && this.connected && this.gatewayNegotiations === 0 &&
+    return Boolean(this.guestCatalogConnection && this.guestCatalogConnection.expires > Date.now() &&
+      this.connected && this.gatewayNegotiations === 0 &&
       (this.sessionGcmKey || this.encryption === EncryptionType.LEVEL_2));
+  }
+
+  public getGuestCatalogConnectionProgress() {
+    return {
+      cloudRouteCount: this.cloudAddresses.length,
+      relay: this.guestCatalogRelayProgress,
+      gateway: this.gatewayRefusedLevel2 ? "level2_refused" :
+        this.gatewayCipherId === undefined ? "no_reply" :
+        this.gatewayNegotiations > 0 ? "pending" :
+        this.hasAuthenticatedGuestCatalogSession() ? "authenticated" : "session_key_missing",
+    };
   }
 
   private _startConnectTimeout(): void {
@@ -1653,6 +1668,9 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
     if (hasHeader(msg, ResponseMessageType.DATA) && msg.length < 8) return;
     if (hasHeader(msg, ResponseMessageType.ACK) && (msg.length < 8 || msg.length < 8 + msg.readUInt16BE(6) * 2)) return;
     const relayResult = this.relay?.handle(msg, {host: rinfo.address, port: rinfo.port});
+    if (this.guestCatalogConnection && this.relay && relayResult) {
+      this.guestCatalogRelayProgress = this.relay.getProgress();
+    }
     if (relayResult === "handled") return;
     // Obsolete TURN handlers must never consume unsolicited/late relay messages.
     if ([0x69,0x71,0x73,0x81,0x82,0x83,0x84].includes(msg[1]) && relayResult !== "ready") return;

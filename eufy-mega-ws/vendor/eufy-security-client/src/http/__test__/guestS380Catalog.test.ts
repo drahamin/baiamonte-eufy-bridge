@@ -4,7 +4,10 @@ import { CommandType } from "../../p2p/types";
 import { probeGuestS380Catalog } from "../guestS380Catalog";
 import { MegaHTTPApi } from "../megaApi";
 
-jest.mock("../../p2p/session");
+jest.mock("../../p2p/session", () => ({
+  P2PClientProtocol: jest.fn(),
+  P2P_CONNECTION_TIMEOUT_MS: 45_000,
+}));
 
 const target = {
   stationSerial: "T8030FIXTURE001", cameraSerial: "T8160FIXTURE001", channel: 2,
@@ -69,6 +72,8 @@ it.each([
   const session = Object.assign(new EventEmitter(), {
     connect: jest.fn(async () => undefined),
     dispose: jest.fn(async () => undefined),
+    isConnected: () => true,
+    getGuestCatalogConnectionProgress: () => ({ cloudRouteCount: 3 }),
     hasAuthenticatedGuestCatalogSession: () => true,
     sendCommandWithStringPayload: jest.fn(({ value }) => {
       const transaction = JSON.parse(value).payload.transaction;
@@ -89,4 +94,62 @@ it.each([
   });
   expect(session.listenerCount("database query local")).toBe(0);
   expect(session.dispose).toHaveBeenCalledTimes(1);
+});
+
+it("allows late peer discovery and gives gateway authentication its own deadline", async () => {
+  jest.useFakeTimers();
+  try {
+    const mega = client();
+    const started = Date.now();
+    const session = Object.assign(new EventEmitter(), {
+      connect: jest.fn(async () => undefined),
+      dispose: jest.fn(async () => undefined),
+      isConnected: () => Date.now() - started >= 42_000,
+      isConnecting: () => Date.now() - started < 42_000,
+      hasAuthenticatedGuestCatalogSession: () => Date.now() - started >= 49_000,
+      getGuestCatalogConnectionProgress: () => ({ cloudRouteCount: 3 }),
+      sendCommandWithStringPayload: jest.fn(({ value }) => {
+        session.emit("database query local", 0, [record], JSON.parse(value).payload.transaction);
+      }),
+    });
+    jest.mocked(P2PClientProtocol).mockReturnValue(session as unknown as P2PClientProtocol);
+    const result = probeGuestS380Catalog(mega as unknown as MegaHTTPApi, target);
+    await jest.advanceTimersByTimeAsync(45_000);
+    expect(session.sendCommandWithStringPayload).not.toHaveBeenCalled();
+    expect(session.dispose).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(4_000);
+    expect(await result).toEqual({ key: "issued", catalog: "finalized_record_found" });
+    expect(session.sendCommandWithStringPayload).toHaveBeenCalledTimes(1);
+    expect(session.dispose).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it.each([
+  [false, 45_000, "peer_connection_failed", "no_reply"],
+  [true, 15_000, "station_authentication_unverified", "session_key_missing"],
+])("reports the stopping stage and disposes a failed connection", async (connected, duration, catalog, gateway) => {
+  jest.useFakeTimers();
+  try {
+    const mega = client();
+    const progress = { cloudRouteCount: 3, relay: "lookup_acknowledged", gateway };
+    const session = {
+      connect: jest.fn(async () => undefined),
+      dispose: jest.fn(async () => undefined),
+      isConnected: () => connected,
+      isConnecting: () => !connected,
+      hasAuthenticatedGuestCatalogSession: () => false,
+      getGuestCatalogConnectionProgress: () => progress,
+      sendCommandWithStringPayload: jest.fn(),
+    };
+    jest.mocked(P2PClientProtocol).mockReturnValue(session as unknown as P2PClientProtocol);
+    const result = probeGuestS380Catalog(mega as unknown as MegaHTTPApi, target);
+    await jest.advanceTimersByTimeAsync(duration);
+    expect(await result).toEqual({ key: "issued", catalog, progress });
+    expect(session.sendCommandWithStringPayload).not.toHaveBeenCalled();
+    expect(session.dispose).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.useRealTimers();
+  }
 });

@@ -40,7 +40,7 @@ const send = (p: any, command: number, channel = 0) =>
 it("allows only the exact camera's read on an authenticated Guest catalog session", () => {
   const p = protocol();
   Object.assign(p, {
-    guestCatalogConnection: { camera: "attached-camera" },
+    guestCatalogConnection: { camera: "attached-camera", expires: Date.now() + 60_000 },
     sendQueue: [],
     sendQueuedMessage: jest.fn(),
     connected: true,

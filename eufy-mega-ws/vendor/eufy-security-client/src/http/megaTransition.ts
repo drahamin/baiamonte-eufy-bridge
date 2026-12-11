@@ -772,8 +772,8 @@ export class MegaTransition {
               stationSerial: parent, cameraSerial: device.device_sn, channel,
               p2pDid: selected.p2pDid, cloudRoute: selected.route, category,
               memberType: member?.memberType, memberUserId: member?.memberUserId,
-            }).then(({ key, catalog, vendorCode }) => {
-              rootMainLogger.info("Separate Guest S380 catalog probe", { cloudResult: key, outcome: catalog, vendorCode });
+            }).then(({ key, catalog, vendorCode, progress }) => {
+              rootMainLogger.info("Separate Guest S380 catalog probe", { cloudResult: key, outcome: catalog, vendorCode, ...progress });
             }).catch(() => {
               rootMainLogger.info("Separate Guest S380 catalog probe", { outcome: "probe_failed" });
             });
