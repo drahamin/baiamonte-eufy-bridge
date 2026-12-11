@@ -1,3 +1,8 @@
+## 1.6.179 — Check a saved recording minute with an existing Guest login
+
+- Add a one-shot S380 date catalog test using an existing Guest cloud session and an independent HomeBase connection. The request is limited to the verified Guest cameras belonging to the same station.
+- Require the exact station, camera scope and transaction in the reply. Report only whether the requested minute has a matching stored clip and thumbnail. The diagnostic does not start live media or wake a camera.
+
 ## 1.6.178 — Bound an extended Guest notification observation
 
 - Allow one passive Guest notification observation of 10–960 minutes, with the existing ten-minute default and registration deadline.
