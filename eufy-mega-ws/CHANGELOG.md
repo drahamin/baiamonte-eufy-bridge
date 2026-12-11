@@ -1,3 +1,8 @@
+## 1.6.181 — Trace HomeBase Pro saved playback frame loss
+
+- Count packets entering the recording receiver, playback frames emitted or rejected by its parser, and frames pending at completion.
+- Distinguish the worker's transport and validation deadlines while keeping playback admission and complete-clip validation unchanged.
+
 ## 1.6.180 — Record HomeBase Pro saved playback failure stages
 
 - Log saved recording dispatch and fixed failure stages across the HomeBase Pro worker and response checks. Include only allowlisted numeric worker diagnostics.
