@@ -37,6 +37,30 @@ const send = (p: any, command: number, channel = 0) =>
     nestedCommandType: command,
   });
 
+it("allows only the exact camera's read on an authenticated Guest catalog session", () => {
+  const p = protocol();
+  Object.assign(p, {
+    guestCatalogConnection: { camera: "attached-camera" },
+    sendQueue: [],
+    sendQueuedMessage: jest.fn(),
+    connected: true,
+    gatewayNegotiations: 0,
+  });
+  const sendCatalog = (camera = "attached-camera", operation: CommandType = CommandType.CMD_DATABASE_QUERY_LOCAL) =>
+    p.sendCommandWithStringPayload({
+      commandType: CommandType.CMD_SET_PAYLOAD, channel: 0,
+      value: JSON.stringify({ account_id: "account", cmd: CommandType.CMD_DATABASE,
+        payload: { cmd: operation, table: "history_record_info", payload: { device_info: [{ device_sn: camera }] } } }),
+    });
+  expect(() => sendCatalog()).toThrow("authenticated catalog read");
+  p.encryption = EncryptionType.LEVEL_2;
+  expect(() => sendCatalog("another-camera")).toThrow("account and camera scope");
+  expect(() => sendCatalog("attached-camera", CommandType.CMD_DATABASE_DELETE)).toThrow("account and camera scope");
+  expect(p.sendQueuedMessage).not.toHaveBeenCalled();
+  sendCatalog();
+  expect(p.sendQueuedMessage).toHaveBeenCalledTimes(1);
+});
+
 describe("negotiated cipher-0 stored-image reads", () => {
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => {

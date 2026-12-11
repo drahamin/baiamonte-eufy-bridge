@@ -1210,6 +1210,32 @@ export class MegaHTTPApi {
     return JSON.parse(this.decryptForCluster(identity, result.data));
   }
 
+  /** Verify that inventory membership is bound to this session's user. */
+  public isAuthenticatedMember(userId: unknown): userId is string {
+    return this.hasValidSession() && typeof userId === "string" && userId === this.userId;
+  }
+
+  /** Read one station key from the current signed-in account. Never persist the response. */
+  public async getGuestStationConnectionKey(serial: string, category = "eufy_security"): Promise<{ key: string; expires: number } | undefined> {
+    if (!this.hasValidSession() || !/^[A-Z0-9]{8,32}$/.test(serial) || !/^eufy_[a-z_]{1,32}$/.test(category)) {
+      return undefined;
+    }
+    const token = this.authToken;
+    const response = await this.callDecrypted("devicerelation", "/app/devicerelation/get_dsk_keys", {
+      device_dsks: [{ device_sn: serial, category, invalid_dsk: "" }],
+      invalid_dsks: { [serial]: "" },
+      station_sns: [serial],
+    }) as { device_dsks?: unknown[] } | undefined;
+    if (token !== this.authToken || !this.hasValidSession() ||
+        !Array.isArray(response?.device_dsks) || response.device_dsks.length !== 1) return undefined;
+    const row = response.device_dsks[0] as Record<string, unknown> | null;
+    if (row?.device_sn !== serial || row.enabled === false || row.enabled === 0 ||
+        typeof row.dsk_key !== "string" || !/^\S{1,256}$/.test(row.dsk_key) ||
+        typeof row.expiration !== "number" || !Number.isSafeInteger(row.expiration) ||
+        row.expiration <= Date.now() / 1000 + 60) return undefined;
+    return { key: row.dsk_key, expires: row.expiration * 1000 };
+  }
+
   /** Station-scoped native cipher read, using the security gateway's own ECDH identity. */
   public async getSecurityCiphers(cipherIDs: number[], userID: string, stationSN: string, requiredKey?: "ecc" | "rsa"): Promise<Ciphers> {
     if (!this.authToken || !this.userId) throw new Error("Native security cipher read requires authentication");
