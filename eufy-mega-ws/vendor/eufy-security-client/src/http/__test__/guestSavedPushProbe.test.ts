@@ -54,12 +54,14 @@ test("registers once on the isolated Guest client and returns only field presenc
   const { push, mega, registerPushToken } = fixture();
   const result = observeGuestSavedPush(mega, scope, acceptsCover, new AbortController().signal);
   await Promise.resolve();
+  push.emit("credential", {});
   push.emit("connect", "fixture-push-token");
   push.emit("connect", "other-token");
   await Promise.resolve();
   push.emit("message", message(Date.now()));
   await expect(result).resolves.toEqual({
     status: "matched_event", clipPathReported: true, thumbnailReported: true,
+    pushSetupReady: true, pushSocketReady: true, registrationRequested: true,
   });
   expect(PushNotificationService.initialize).toHaveBeenLastCalledWith(true);
   expect(registerPushToken.mock.calls).toEqual([["fixture-push-token"]]);
@@ -87,6 +89,7 @@ test("distinguishes metadata split across notifications from a complete event", 
     const { push, mega } = fixture();
     const result = observeGuestSavedPush(mega, scope, acceptsCover, new AbortController().signal);
     await Promise.resolve();
+    push.emit("credential", {});
     push.emit("connect", "fixture-push-token");
     await Promise.resolve();
     const exact = message(Date.now());
@@ -95,6 +98,27 @@ test("distinguishes metadata split across notifications from a complete event", 
     await jest.advanceTimersByTimeAsync(10 * 60_000);
     await expect(result).resolves.toEqual({
       status: "observation_window_ended", clipPathReported: true, thumbnailReported: true,
+      pushSetupReady: true, pushSocketReady: true, registrationRequested: true,
+    });
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+
+test.each([false, true])("registration timeout reports whether the push socket opened (%s)", async socketOpened => {
+  jest.useFakeTimers();
+  try {
+    const { push, mega, registerPushToken } = fixture();
+    registerPushToken.mockReturnValueOnce(new Promise(() => undefined));
+    const result = observeGuestSavedPush(mega, scope, acceptsCover, new AbortController().signal);
+    await Promise.resolve();
+    push.emit("credential", {});
+    if (socketOpened) push.emit("connect", "fixture-push-token");
+    await jest.advanceTimersByTimeAsync(10 * 60_000);
+    await expect(result).resolves.toMatchObject({
+      status: "registration_timeout", pushSetupReady: true,
+      pushSocketReady: socketOpened, registrationRequested: socketOpened,
     });
   } finally {
     jest.useRealTimers();

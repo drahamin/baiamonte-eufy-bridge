@@ -29,8 +29,12 @@ export async function observeGuestSavedPush(mega: MegaHTTPApi, scope: SavedPushS
   if (signal.aborted) return { status: "cancelled" };
   return new Promise<{
     status: string; clipPathReported?: boolean; thumbnailReported?: boolean; vendorCode?: number;
+    pushSetupReady: boolean; pushSocketReady: boolean; registrationRequested: boolean;
   }>(resolve => {
     let closed = false;
+    let pushSetupReady = false;
+    let pushSocketReady = false;
+    let registrationRequested = false;
     let registered = false;
     let clipPathReported = false;
     let thumbnailReported = false;
@@ -39,16 +43,23 @@ export async function observeGuestSavedPush(mega: MegaHTTPApi, scope: SavedPushS
       closed = true;
       clearTimeout(timer);
       signal.removeEventListener("abort", cancel);
+      push.removeAllListeners("credential");
       push.removeAllListeners("connect");
       push.removeAllListeners("message");
       push.close();
-      resolve({ status, clipPathReported, thumbnailReported, vendorCode });
+      resolve({
+        status, clipPathReported, thumbnailReported, vendorCode,
+        pushSetupReady, pushSocketReady, registrationRequested,
+      });
     };
     const cancel = () => finish("cancelled");
     const timer = setTimeout(() => finish(registered ? "observation_window_ended" : "registration_timeout"), 10 * 60_000);
     signal.addEventListener("abort", cancel, { once: true });
+    push.once("credential", () => { pushSetupReady = true; });
     push.once("connect", (token: string) => {
+      pushSocketReady = true;
       if (closed || signal.aborted || !mega.hasValidSession()) return finish("guest_session_unavailable");
+      registrationRequested = true;
       void mega.registerPushToken(token).then(result => {
         if (closed) return;
         if (result.code !== 0) return finish("registration_rejected", result.code);
