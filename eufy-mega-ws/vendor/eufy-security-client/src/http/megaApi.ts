@@ -1237,7 +1237,10 @@ export class MegaHTTPApi {
   }
 
   /** Station-scoped native cipher read, using the security gateway's own ECDH identity. */
-  public async getSecurityCiphers(cipherIDs: number[], userID: string, stationSN: string, requiredKey?: "ecc" | "rsa"): Promise<Ciphers> {
+  public async getSecurityCiphers(
+    cipherIDs: number[], userID: string, stationSN: string, requiredKey?: "ecc" | "rsa",
+    serialField: "station_sn" | "sn" = requiredKey === "rsa" ? "sn" : "station_sn",
+  ): Promise<Ciphers> {
     if (!this.authToken || !this.userId) throw new Error("Native security cipher read requires authentication");
     if (!cipherIDs.length || cipherIDs.length > 32 || cipherIDs.some(id => !Number.isInteger(id) || id < 0 || id > 65535))
       throw new Error("Invalid native cipher request");
@@ -1245,7 +1248,6 @@ export class MegaHTTPApi {
     if (!region) throw new Error("Unsupported security service region");
     const host = region === "us" ? "security-app.eufylife.com" : `security-app-${region}.eufylife.com`;
     const requestToken = this.authToken;
-    const serialField = requiredKey === "rsa" ? "sn" : "station_sn";
     const cacheKey = JSON.stringify([requestToken, userID, stationSN, serialField, [...cipherIDs].sort((a,b)=>a-b)]);
     const cached = this.nativeCipherCache.get(cacheKey);
     if (cached && cached.expires > Date.now()) return cached.ciphers;

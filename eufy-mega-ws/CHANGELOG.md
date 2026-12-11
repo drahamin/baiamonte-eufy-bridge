@@ -1,3 +1,7 @@
+## 1.6.174 — Resolve the gateway cipher using the Guest station's descriptor
+
+- Use the cipher selector returned by Eufy for the exact Guest station and request that station's cipher under the existing Guest token. Keep the catalog command bound to the Guest identity. Report whether the cipher request was rejected, empty, or returned a matching cipher.
+
 ## 1.6.173 — Give Guest peer discovery and authentication separate deadlines
 
 - Let the Guest S380 probe use the transport's full 45-second peer lookup before starting the gateway authentication deadline. Report the cloud route count, relay progress and gateway result without exposing connection details.

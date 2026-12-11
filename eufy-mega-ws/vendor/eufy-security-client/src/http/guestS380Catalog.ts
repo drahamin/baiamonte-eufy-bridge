@@ -14,6 +14,7 @@ export interface GuestS380CatalogTarget {
   category?: string;
   memberType: unknown;
   memberUserId: unknown;
+  cipherSelector?: string;
 }
 
 export async function probeGuestS380Catalog(mega: MegaHTTPApi, target: GuestS380CatalogTarget) {
@@ -33,6 +34,12 @@ export async function probeGuestS380Catalog(mega: MegaHTTPApi, target: GuestS380
   if (target.memberType !== 0 || !mega.isAuthenticatedMember(user)) {
     return { key: "issued", catalog: "station_membership_unverified" };
   }
+  const selector = target.cipherSelector;
+  if (!selector || !/^[A-Za-z0-9_-]{1,128}$/.test(selector)) {
+    return { key: "issued", catalog: "cipher_selector_missing" };
+  }
+  let cipherLookup: "not_requested" | "received" | "missing" | "rejected" = "not_requested";
+  let cipherCode: number | undefined;
 
   const session = new P2PClientProtocol({
     station_sn: target.stationSerial,
@@ -49,8 +56,21 @@ export async function probeGuestS380Catalog(mega: MegaHTTPApi, target: GuestS380
       if (account !== user || station !== target.stationSerial || !mega.isAuthenticatedMember(user)) {
         return { cipher_id: id, user_id: "", private_key: "" };
       }
-      return (await mega.getSecurityCiphers([id], user, station, kind))[id] ??
-        { cipher_id: id, user_id: user, private_key: "" };
+      // The station's inventory supplies the lookup selector. The cloud
+      // session and catalog command both remain bound to the signed-in Guest.
+      try {
+        const cipher = (await mega.getSecurityCiphers([id], selector, station, kind, "station_sn"))[id];
+        if (cipher && (kind === "ecc" ? cipher.ecc_private_key : cipher.private_key)) {
+          cipherLookup = "received";
+          return cipher;
+        }
+        cipherLookup = "missing";
+      } catch (error) {
+        cipherLookup = "rejected";
+        const match = error instanceof Error ? /^Native security cipher request failed: (-?\d{1,6})$/.exec(error.message) : null;
+        cipherCode = match ? Number(match[1]) : undefined;
+      }
+      return { cipher_id: id, user_id: user, private_key: "" };
     },
   }, undefined, 0, "", false, { ...key, camera: target.cameraSerial });
 
@@ -74,7 +94,7 @@ export async function probeGuestS380Catalog(mega: MegaHTTPApi, target: GuestS380
     if (!session.hasAuthenticatedGuestCatalogSession() || !mega.isAuthenticatedMember(user)) {
       return {
         key: "issued", catalog: session.isConnected() ? "station_authentication_unverified" : "peer_closed",
-        progress: session.getGuestCatalogConnectionProgress(),
+        progress: { ...session.getGuestCatalogConnectionProgress(), cipherLookup, cipherCode },
       };
     }
     return { key: "issued", catalog: await readGuestS380Catalog(session, target, user) };
