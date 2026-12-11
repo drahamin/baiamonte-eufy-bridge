@@ -65,7 +65,7 @@ export interface P2PClientProtocolEvents {
   "tfcard status": (channel: number, status: TFCardStatus) => void;
   "database query latest": (returnCode: DatabaseReturnCode, data: Array<DatabaseQueryLatestInfo>) => void;
   "database query local": (returnCode: DatabaseReturnCode, data: Array<DatabaseQueryLocal>, transaction?: string, combined?: boolean) => void;
-  "database query by date": (returnCode: DatabaseReturnCode, data: Array<DatabaseQueryByDate>) => void;
+  "database query by date": (returnCode: DatabaseReturnCode, data: Array<DatabaseQueryByDate>, transaction?: string) => void;
   "database query aic events": (returnCode: DatabaseReturnCode, data: AicEventData) => void;
   "database count by date": (returnCode: DatabaseReturnCode, data: Array<DatabaseCountByDate>) => void;
   "database delete": (returnCode: DatabaseReturnCode, failedIds: Array<unknown>) => void;

@@ -1,6 +1,6 @@
 import { buildCommandHeader } from "../utils";
 import { P2PClientProtocol } from "../session";
-import { CommandType, EncryptionType, InternalP2PCommandType, P2PDataType } from "../types";
+import { CommandType, EncryptionType, FilterStorageType, InternalP2PCommandType, P2PDataType } from "../types";
 
 const protocol = (): any => {
   const p = Object.create(P2PClientProtocol.prototype) as any;
@@ -59,6 +59,31 @@ it("allows only the exact camera's read on an authenticated Guest catalog sessio
   expect(() => sendCatalog("attached-camera", CommandType.CMD_DATABASE_DELETE)).toThrow("account and camera scope");
   expect(p.sendQueuedMessage).not.toHaveBeenCalled();
   sendCatalog();
+  expect(p.sendQueuedMessage).toHaveBeenCalledTimes(1);
+});
+
+it("enforces the verified list and exact dates on a Guest date query", () => {
+  const p = protocol();
+  const dateScope = { cameras: ["attached-camera", "another-shared-camera"], startDate: "20261211", endDate: "20261212" };
+  Object.assign(p, {
+    guestCatalogConnection: { camera: "attached-camera", expires: Date.now() + 60_000, dateScope },
+    sendQueue: [], sendQueuedMessage: jest.fn(), connected: true, gatewayNegotiations: 0,
+    encryption: EncryptionType.LEVEL_2,
+  });
+  const sendQuery = (cameras: string[], overrides = {}) => p.sendCommandWithStringPayload({
+    commandType: CommandType.CMD_SET_PAYLOAD, channel: 0,
+    value: JSON.stringify({ account_id: "account", mChannel: 0, cmd: CommandType.CMD_DATABASE,
+      payload: { cmd: CommandType.CMD_DATABASE_QUERY_BY_DATE, table: "history_record_info", payload: {
+        device_info: cameras.map(device_sn => ({ device_sn })), start_date: dateScope.startDate,
+        end_date: dateScope.endDate, start_time: "20261211000000",
+        count: 100, storage_cloud: FilterStorageType.LOCAL, ...overrides,
+      } } }),
+  });
+  expect(() => sendQuery([])).toThrow("account and camera scope");
+  expect(() => sendQuery(["attached-camera", "unshared-camera"])).toThrow("account and camera scope");
+  expect(() => sendQuery(dateScope.cameras, { end_date: "20261213" })).toThrow("account and camera scope");
+  expect(p.sendQueuedMessage).not.toHaveBeenCalled();
+  sendQuery(dateScope.cameras);
   expect(p.sendQueuedMessage).toHaveBeenCalledTimes(1);
 });
 

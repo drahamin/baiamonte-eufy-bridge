@@ -1,5 +1,5 @@
-import { P2PClientProtocol, P2P_CONNECTION_TIMEOUT_MS, S380_GUEST_CATALOG_CHANNEL } from "../p2p/session";
-import type { DatabaseQueryLocal, P2PCloseReason } from "../p2p/interfaces";
+import { P2PClientProtocol, P2P_CONNECTION_TIMEOUT_MS, S380_GUEST_CATALOG_CHANNEL, S380_GUEST_DATE_CHANNEL } from "../p2p/session";
+import type { DatabaseQueryByDate, DatabaseQueryLocal, P2PCloseReason } from "../p2p/interfaces";
 import type { CommandResult, CustomData } from "../p2p/models";
 import { homeBase3RecordingPath } from "../p2p/recording";
 import { CommandType, DatabaseReturnCode, FilterStorageType } from "../p2p/types";
@@ -18,6 +18,13 @@ export interface GuestS380CatalogTarget {
   cipherSelector?: string;
 }
 
+export interface GuestS380DateScope {
+  cameras: readonly string[];
+  startDate: string;
+  endDate: string;
+  targetMinute: number;
+}
+
 interface CatalogProbeResult extends Partial<CatalogResult> {
   key: string;
   vendorCode?: number;
@@ -27,9 +34,23 @@ interface CatalogProbeResult extends Partial<CatalogResult> {
   };
 }
 
-export async function probeGuestS380Catalog(mega: MegaHTTPApi, target: GuestS380CatalogTarget): Promise<CatalogProbeResult> {
+export async function probeGuestS380Catalog(mega: MegaHTTPApi, target: GuestS380CatalogTarget,
+                                            dateScope?: GuestS380DateScope): Promise<CatalogProbeResult> {
   if (!/^[A-Z0-9]{8,32}$/.test(target.cameraSerial) || target.cameraSerial === target.stationSerial ||
       !Number.isInteger(target.channel) || target.channel < 0 || target.channel > 99) return { key: "invalid_camera_scope" };
+  if (dateScope) {
+    const { cameras, startDate, endDate, targetMinute } = dateScope;
+    const from = calendarDate(startDate);
+    const until = calendarDate(endDate);
+    if (!from || !until || until - from !== 86_400_000 || !Number.isSafeInteger(targetMinute) ||
+        targetMinute % 60_000 !== 0 || targetMinute < from - 86_400_000 || targetMinute >= until + 86_400_000 ||
+        !cameras.length || cameras.length > 32 || new Set(cameras).size !== cameras.length ||
+        !cameras.includes(target.cameraSerial) ||
+        cameras.some(camera => !/^[A-Z0-9]{8,32}$/.test(camera) || camera === target.stationSerial)) {
+      return { key: "invalid_camera_scope" };
+    }
+    dateScope = { ...dateScope, cameras: [...cameras] };
+  }
   let key;
   try {
     key = await mega.getGuestStationConnectionKey(target.stationSerial, target.category);
@@ -82,7 +103,7 @@ export async function probeGuestS380Catalog(mega: MegaHTTPApi, target: GuestS380
       }
       return { cipher_id: id, user_id: user, private_key: "" };
     },
-  }, undefined, 0, "", false, { ...key, camera: target.cameraSerial });
+  }, undefined, 0, "", false, { ...key, camera: target.cameraSerial, dateScope });
 
   try {
     if (!session.getGuestCatalogConnectionProgress().cloudRouteCount) {
@@ -107,7 +128,10 @@ export async function probeGuestS380Catalog(mega: MegaHTTPApi, target: GuestS380
         progress: { ...session.getGuestCatalogConnectionProgress(), cipherLookup, cipherCode },
       };
     }
-    return { key: "issued", ...(await readGuestS380Catalog(session, target, user)) };
+    const result = dateScope
+      ? await readGuestS380DateCatalog(session, target, user, dateScope)
+      : await readGuestS380Catalog(session, target, user);
+    return { key: "issued", ...result };
   } finally {
     await session.dispose();
   }
@@ -171,6 +195,77 @@ function readGuestS380Catalog(session: P2PClientProtocol, target: GuestS380Catal
               count: 20, device_info: [{ device_sn: target.cameraSerial }],
               start_date: day(now - 86_400_000), end_date: day(now + 86_400_000),
               start_time: `${day(now - 86_400_000)}000000`,
+              storage_cloud: FilterStorageType.LOCAL, event_type: 0, detection_type: 0,
+              ai_type: 0, flag: 0, res_unzip: 1,
+            },
+          },
+        }),
+      }, request);
+    } catch {
+      finish("request_failed");
+    }
+  });
+}
+
+function calendarDate(day: string): number {
+  if (!/^\d{8}$/.test(day)) return NaN;
+  const time = Date.parse(`${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6)}T00:00:00Z`);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10).replace(/-/g, "") === day
+    ? time : NaN;
+}
+
+function readGuestS380DateCatalog(session: P2PClientProtocol, target: GuestS380CatalogTarget, user: string,
+                                  scope: GuestS380DateScope): Promise<CatalogResult> {
+  const transaction = String(Date.now());
+  const request: CustomData = {};
+  const channel = S380_GUEST_DATE_CHANNEL;
+  let catalogCommandCode: number | undefined;
+  return new Promise(resolve => {
+    const finish = (catalog: string, closeReason?: P2PCloseReason) => {
+      clearTimeout(timer);
+      session.off("database query by date", receive);
+      session.off("close", closed);
+      session.off("command", command);
+      resolve({ catalog, closeReason, catalogCommandCode });
+    };
+    const closed = (reason?: P2PCloseReason) => finish("station_closed", reason);
+    const command = (result: CommandResult) => {
+      if (result.customData !== request || result.command_type !== CommandType.CMD_DATABASE ||
+          result.channel !== channel || !Number.isSafeInteger(result.return_code)) return;
+      catalogCommandCode = result.return_code;
+      if (catalogCommandCode !== 0) finish("command_failed");
+    };
+    const receive = (code: DatabaseReturnCode, rows: DatabaseQueryByDate[], echoed?: string) => {
+      if (echoed !== transaction) return;
+      if (code !== DatabaseReturnCode.SUCCESSFUL) return finish("read_rejected");
+      if (rows.length > 100 || rows.some(row => !scope.cameras.includes(row.device_sn) ||
+          row.station_sn !== target.stationSerial)) return finish("response_scope_mismatch");
+      const events = rows.filter(row => row.device_sn === target.cameraSerial &&
+        row.start_time.getTime() < scope.targetMinute + 60_000 &&
+        row.end_time.getTime() > scope.targetMinute && row.end_time > row.start_time &&
+        Number.isSafeInteger(row.frame_num) && row.frame_num > 0 &&
+        Number.isSafeInteger(row.folder_size) && row.folder_size > 0 &&
+        typeof row.storage_path === "string" && row.storage_path.startsWith("/") && homeBase3RecordingPath(target.channel, row.storage_path));
+      if (events.length > 1) return finish("ambiguous_target");
+      if (!events.length) return finish(rows.length === 100 ? "page_limit" : "target_not_found");
+      const { storage_path, thumb_path } = events[0];
+      finish(thumb_path === storage_path.slice(0, storage_path.lastIndexOf("/") + 1) + "snapshort.jpg"
+        ? "target_clip_and_thumbnail_found" : "target_clip_found");
+    };
+    const timer = setTimeout(() => finish("read_timeout"), 18_000);
+    session.on("database query by date", receive);
+    session.once("close", closed);
+    session.on("command", command);
+    try {
+      session.sendCommandWithStringPayload({
+        commandType: CommandType.CMD_SET_PAYLOAD, channel,
+        value: JSON.stringify({
+          account_id: user, cmd: CommandType.CMD_DATABASE, mChannel: channel, mValue3: 0,
+          payload: {
+            cmd: CommandType.CMD_DATABASE_QUERY_BY_DATE, table: "history_record_info", transaction,
+            payload: {
+              count: 100, device_info: scope.cameras.map(device_sn => ({ device_sn })),
+              start_date: scope.startDate, end_date: scope.endDate, start_time: scope.startDate + "000000",
               storage_cloud: FilterStorageType.LOCAL, event_type: 0, detection_type: 0,
               ai_type: 0, flag: 0, res_unzip: 1,
             },
