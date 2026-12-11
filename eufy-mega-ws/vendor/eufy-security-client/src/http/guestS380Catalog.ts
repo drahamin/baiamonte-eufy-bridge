@@ -1,5 +1,4 @@
-import { setTimeout as delay } from "node:timers/promises";
-import { P2PClientProtocol } from "../p2p/session";
+import { P2PClientProtocol, P2P_CONNECTION_TIMEOUT_MS } from "../p2p/session";
 import type { DatabaseQueryLocal } from "../p2p/interfaces";
 import { homeBase3RecordingPath } from "../p2p/recording";
 import { CommandType, DatabaseReturnCode, FilterStorageType } from "../p2p/types";
@@ -56,14 +55,27 @@ export async function probeGuestS380Catalog(mega: MegaHTTPApi, target: GuestS380
   }, undefined, 0, "", false, { ...key, camera: target.cameraSerial });
 
   try {
+    if (!session.getGuestCatalogConnectionProgress().cloudRouteCount) {
+      return { key: "issued", catalog: "no_cloud_route" };
+    }
     await session.connect();
-    const deadline = Date.now() + 15_000;
-    while (!session.hasAuthenticatedGuestCatalogSession() && Date.now() < deadline) {
-      if (!session.isConnecting() && !session.isConnected()) break;
-      await delay(200);
+    const poll = () => new Promise<void>(resolve => setTimeout(resolve, 200));
+    const peerDeadline = Date.now() + P2P_CONNECTION_TIMEOUT_MS;
+    while (!session.isConnected() && session.isConnecting() && Date.now() < peerDeadline) {
+      await poll();
+    }
+    if (!session.isConnected()) {
+      return { key: "issued", catalog: "peer_connection_failed", progress: session.getGuestCatalogConnectionProgress() };
+    }
+    const gatewayDeadline = Date.now() + 15_000;
+    while (!session.hasAuthenticatedGuestCatalogSession() && session.isConnected() && Date.now() < gatewayDeadline) {
+      await poll();
     }
     if (!session.hasAuthenticatedGuestCatalogSession() || !mega.isAuthenticatedMember(user)) {
-      return { key: "issued", catalog: "station_authentication_unverified" };
+      return {
+        key: "issued", catalog: session.isConnected() ? "station_authentication_unverified" : "peer_closed",
+        progress: session.getGuestCatalogConnectionProgress(),
+      };
     }
     return { key: "issued", catalog: await readGuestS380Catalog(session, target, user) };
   } finally {

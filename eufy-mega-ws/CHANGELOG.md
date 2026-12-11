@@ -1,3 +1,7 @@
+## 1.6.173 — Give Guest peer discovery and authentication separate deadlines
+
+- Let the Guest S380 probe use the transport's full 45-second peer lookup before starting the gateway authentication deadline. Report the cloud route count, relay progress and gateway result without exposing connection details.
+
 ## 1.6.172 — Check Guest S380 catalog access
 
 - Check one matching Guest parent per bridge process. Request the station connection key with the isolated Guest session, then run a camera-filtered catalog read only on an authenticated session with verified station membership.
