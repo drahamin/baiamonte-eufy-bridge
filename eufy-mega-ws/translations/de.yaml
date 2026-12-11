@@ -16,7 +16,10 @@ configuration:
     description: Exakter Anzeigename in der Eufy-App.
   guest_saved_push_probe:
     name: Gast-Benachrichtigungen zu Aufzeichnungen prüfen
-    description: Registriert pro Bridge-Start einen separaten Gast-Empfänger für bis zu zehn Minuten. Außerhalb der Diagnose ausgeschaltet lassen.
+    description: Registriert pro Bridge-Start einen separaten Gast-Empfänger. Außerhalb der Diagnose ausgeschaltet lassen.
+  guest_saved_push_probe_minutes:
+    name: Dauer der Gastbeobachtung
+    description: Minuten für den Empfang von Meldungen der ausgewählten Kamera, von 10 bis 960. Standard ist 10.
   guest_verification_code:
     name: Bestätigungscode des Gastkontos
     description: Den sechsstelligen Eufy-Code nach erfolgreicher Anmeldung entfernen.

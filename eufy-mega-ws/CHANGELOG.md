@@ -1,3 +1,8 @@
+## 1.6.178 — Bound an extended Guest notification observation
+
+- Allow one passive Guest notification observation of 10–960 minutes, with the existing ten-minute default and registration deadline.
+- Log successful registration and counts for the designated camera and exact saved scope. Report only presence of matching recording metadata, with no camera, hub or media request.
+
 ## 1.6.177 — Authenticate the Guest notification connection
 
 - Send the Google push server name during TLS negotiation and send the isolated Guest login only after successful certificate verification.

@@ -40,10 +40,15 @@ export function guestOptions(value: unknown, primaryUsername: string): GuestOpti
   return { username, password, country, camera, ...(typeof code === "string" && code ? { code } : {}) };
 }
 
+export interface GuestPushProbeOptions {
+  binding: string;
+  minutes: number;
+}
+
 interface GuestProfileSession {
   client: MegaHTTPApi;
   camera: string;
-  savedPushProbe?: string;
+  savedPushProbe?: GuestPushProbeOptions;
 }
 
 /** The optional Guest account has its own session and login challenge. */
@@ -93,7 +98,12 @@ export class GuestDiscoveryProfile {
       const mega = new MegaHTTPApi({ ab: options.country });
       await mega.init();
       const ready: GuestProfileSession = { client: mega, camera: options.camera };
-      if (raw.guest_saved_push_probe === true) ready.savedPushProbe = binding;
+      if (raw.guest_saved_push_probe === true) {
+        const minutes = raw.guest_saved_push_probe_minutes ?? 10;
+        if (typeof minutes === "number" && Number.isSafeInteger(minutes) && minutes >= 10 && minutes <= 960) {
+          ready.savedPushProbe = { binding, minutes };
+        }
+      }
       if (state?.session) mega.restoreSession(state.session);
       if (state?.status === "ready" && mega.hasValidSession()) return ready;
       if (state?.status !== "verification_required") {

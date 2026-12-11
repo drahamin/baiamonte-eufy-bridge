@@ -16,7 +16,10 @@ configuration:
     description: Nome esatto nell’app Eufy.
   guest_saved_push_probe:
     name: Verifica notifiche delle registrazioni come ospite
-    description: Registra un ricevitore di notifiche ospite per al massimo dieci minuti a ogni avvio del bridge. Lasciare disattivato al di fuori della diagnosi.
+    description: Registra un ricevitore di notifiche ospite a ogni avvio del bridge. Lasciare disattivato al di fuori della diagnosi.
+  guest_saved_push_probe_minutes:
+    name: Durata dell’osservazione ospite
+    description: Minuti di ascolto per la telecamera selezionata, da 10 a 960. Il valore predefinito è 10.
   guest_verification_code:
     name: Codice di verifica ospite
     description: Cancella il codice a sei cifre dopo l’accesso.
