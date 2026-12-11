@@ -1,3 +1,8 @@
+## 1.6.183 — Check classic Guest cloud video history
+
+- Add an opt-in, one-shot cloud metadata query for the one discovered Guest camera using a restored Guest session.
+- Report the HTTP and vendor result and bounded exact-camera counts without exposing event rows or contacting a camera or HomeBase.
+
 ## 1.6.182 — Scope native playback to one saved HomeBase Pro recording
 
 - Allow a short-lived probe bound to one camera and a finalized disk recording's exact archived interval or locator.

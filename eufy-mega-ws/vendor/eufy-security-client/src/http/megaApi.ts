@@ -1281,6 +1281,45 @@ export class MegaHTTPApi {
     } finally { if (timer) clearTimeout(timer); }
   }
 
+  /** One classic event request with the existing isolated Guest token. */
+  public async probeGuestClassicVideoEvents(serial: string, houseId?: string): Promise<{
+    status: number; vendorCode?: number; envelope: "rows" | "encrypted" | "missing"; rows?: unknown[];
+  }> {
+    const token = this.authToken;
+    if (!token || !this.hasValidSession() || !/^[A-Z0-9]{8,32}$/.test(serial)) {
+      throw new Error("Classic Guest history requires an existing scoped session");
+    }
+    const region = /-(us|eu|ie)-pr\.eufy\.com$/.exec(this.clusterHost("openapi"))?.[1];
+    if (!region) throw new Error("Unsupported classic event service region");
+    const host = region === "us" ? "security-app.eufylife.com" : `security-app-${region}.eufylife.com`;
+    const now = Date.now();
+    const end = Math.trunc(now / 1000);
+    const home = houseId && /^[a-zA-Z0-9_-]{1,128}$/.test(houseId) ? houseId : "HOUSEID_ALL_DEVICE";
+    const response = await this.got(`https://${host}/v2/event/app/get_all_video_record`, {
+      method: "POST",
+      headers: { "X-Auth-Token": token, gtoken: this.gtoken },
+      json: {
+        device_sn: serial, station_sn: "", house_id: home, start_time: end - 7 * 86400, end_time: end,
+        exclude_guest: false, id: 0, id_type: 1, is_favorite: false, num: 40, pullup: true,
+        shared: true, storage: StorageType.NONE, transaction: String(now),
+      },
+      responseType: "json",
+      throwHttpErrors: false,
+      followRedirect: false,
+      retry: { limit: 0 },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (token !== this.authToken) throw new Error("Classic Guest session changed");
+    const result = response.body as Partial<MegaResult> | null;
+    const vendorCode = Number.isSafeInteger(result?.code) ? result?.code : undefined;
+    const data: unknown = response.statusCode === 200 && vendorCode === 0 ? result?.data : undefined;
+    // Classic encrypted responses need the matching classic login key. The
+    // isolated Mega session's regional key is a different protocol context.
+    const rows = Array.isArray(data) ? data.slice(0, 40) : undefined;
+    return { status: response.statusCode, vendorCode,
+      envelope: rows ? "rows" : typeof data === "string" ? "encrypted" : "missing", rows };
+  }
+
   /** Read the signed-in account's saved event metadata for a single Guest camera. */
   public async getGuestLocalEventHistory(serial: string, houseId?: string): Promise<unknown> {
     const token = this.authToken;

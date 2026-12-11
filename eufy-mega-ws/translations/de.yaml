@@ -17,6 +17,9 @@ configuration:
   guest_saved_push_probe:
     name: Gast-Benachrichtigungen zu Aufzeichnungen prüfen
     description: Registriert pro Bridge-Start einen separaten Gast-Empfänger. Außerhalb der Diagnose ausgeschaltet lassen.
+  guest_classic_video_probe:
+    name: Klassischer Videoverlauf für Gäste
+    description: Fragt den klassischen Cloud-Videoverlauf einer freigegebenen Kamera einmalig mit einer bestehenden Gastsitzung ab. Meldet nur Metadaten.
   guest_s380_date_catalog_minute:
     name: Minute des Gastkatalogs für S380
     description: Minute des gespeicherten Ereignisses als ISO 8601 mit Zeitzone. Leer deaktiviert die Nur-Lese-Diagnose.

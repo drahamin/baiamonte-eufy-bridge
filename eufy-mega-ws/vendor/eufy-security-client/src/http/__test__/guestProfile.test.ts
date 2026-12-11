@@ -55,6 +55,9 @@ describe("separate read-only Guest profile", () => {
         startDate: "20261211", endDate: "20261212", targetMinute: Date.parse("2026-12-11T12:32:00Z"), stationOffset: "-05:00",
       });
       expect(login).toHaveBeenCalledTimes(2);
+      await fs.writeFile(file, JSON.stringify({ ...settings, guest_classic_video_probe: true }));
+      expect((await profile.getClient())?.classicVideoProbe).toBe(true);
+      expect(login).toHaveBeenCalledTimes(2);
       const saved = await fs.readFile(path.join(dir, "guest-discovery-session.json"), "utf8");
       expect(saved).not.toContain("synthetic");
       expect(saved).not.toContain("654321");
