@@ -14,6 +14,9 @@ configuration:
   guest_camera_name:
     name: Nome della telecamera condivisa
     description: Nome esatto nell’app Eufy.
+  guest_saved_push_probe:
+    name: Verifica notifiche delle registrazioni come ospite
+    description: Registra un ricevitore di notifiche ospite per al massimo dieci minuti a ogni avvio del bridge. Lasciare disattivato al di fuori della diagnosi.
   guest_verification_code:
     name: Codice di verifica ospite
     description: Cancella il codice a sei cifre dopo l’accesso.
