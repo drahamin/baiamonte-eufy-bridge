@@ -1374,6 +1374,7 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
 
     this.savePushPersistentIds();
 
+    this.megaTransition.closeGuestPushProbe();
     this.pushService.close();
     this.mqttService.close();
 

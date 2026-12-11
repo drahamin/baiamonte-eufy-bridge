@@ -40,9 +40,15 @@ export function guestOptions(value: unknown, primaryUsername: string): GuestOpti
   return { username, password, country, camera, ...(typeof code === "string" && code ? { code } : {}) };
 }
 
-/** The optional account is a read-only inventory client with its own session and login challenge. */
+interface GuestProfileSession {
+  client: MegaHTTPApi;
+  camera: string;
+  savedPushProbe?: string;
+}
+
+/** The optional Guest account has its own session and login challenge. */
 export class GuestDiscoveryProfile {
-  private pending?: Promise<{ client: MegaHTTPApi; camera: string } | undefined>;
+  private pending?: Promise<GuestProfileSession | undefined>;
 
   constructor(
     private readonly optionsPath: string,
@@ -50,12 +56,12 @@ export class GuestDiscoveryProfile {
     private readonly primaryUsername: string,
   ) {}
 
-  public getClient(): Promise<{ client: MegaHTTPApi; camera: string } | undefined> {
+  public getClient(): Promise<GuestProfileSession | undefined> {
     this.pending ??= this.connect().finally(() => { this.pending = undefined; });
     return this.pending;
   }
 
-  private async connect(): Promise<{ client: MegaHTTPApi; camera: string } | undefined> {
+  private async connect(): Promise<GuestProfileSession | undefined> {
     const stateFile = path.join(this.persistentDir, "guest-discovery-session.json");
     const status = (value: string): void => rootMainLogger.info("Separate Guest discovery profile", { status: value });
     const save = async (state: GuestState): Promise<void> => {
@@ -86,8 +92,10 @@ export class GuestDiscoveryProfile {
 
       const mega = new MegaHTTPApi({ ab: options.country });
       await mega.init();
+      const ready: GuestProfileSession = { client: mega, camera: options.camera };
+      if (raw.guest_saved_push_probe === true) ready.savedPushProbe = binding;
       if (state?.session) mega.restoreSession(state.session);
-      if (state?.status === "ready" && mega.hasValidSession()) return { client: mega, camera: options.camera };
+      if (state?.status === "ready" && mega.hasValidSession()) return ready;
       if (state?.status !== "verification_required") {
         await mega.estimateDomain();
         await mega.keyExchange(mega.clusterHost("openapi"));
@@ -107,7 +115,7 @@ export class GuestDiscoveryProfile {
       }
       await save({ binding, status: "ready", session: mega.exportSession() });
       status("ready");
-      return { client: mega, camera: options.camera };
+      return ready;
     } catch {
       status("unavailable");
       return undefined;

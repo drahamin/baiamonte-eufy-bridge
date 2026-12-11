@@ -63,8 +63,12 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
 
   private got!: Got;
 
-  private constructor() {
+  private constructor(private readonly isolated: boolean) {
     super();
+  }
+
+  private get logger() {
+    return this.isolated ? undefined : rootPushLogger;
   }
 
   private async loadLibraries(): Promise<void> {
@@ -72,8 +76,8 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
     this.got = got;
   }
 
-  static async initialize(): Promise<PushNotificationService> {
-    const service = new PushNotificationService();
+  static async initialize(isolated = false): Promise<PushNotificationService> {
+    const service = new PushNotificationService(isolated);
     await service.loadLibraries();
     return service;
   }
@@ -142,7 +146,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
           },
         };
       } else {
-        rootPushLogger.error("Register FID - Status return code not 200", {
+        this.logger?.error("Register FID - Status return code not 200", {
           status: response.statusCode,
           statusText: response.statusMessage,
           data: response.body,
@@ -153,7 +157,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
       }
     } catch (err) {
       const error = ensureError(err);
-      rootPushLogger.error("Register FID - Generic Error", { error: getError(error) });
+      this.logger?.error("Register FID - Generic Error", { error: getError(error) });
       throw new FidRegistrationFailedError("FID registration failed", { cause: error, context: { fid: fid } });
     }
   }
@@ -211,7 +215,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
           expiresAt: this.buildExpiresAt(result.expiresIn),
         };
       } else {
-        rootPushLogger.error("Renew FID Token - Status return code not 200", {
+        this.logger?.error("Renew FID Token - Status return code not 200", {
           status: response.statusCode,
           statusText: response.statusMessage,
           data: response.body,
@@ -222,7 +226,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
       }
     } catch (err) {
       const error = ensureError(err);
-      rootPushLogger.error("Renew FID Token - Generic Error", { error: getError(error) });
+      this.logger?.error("Renew FID Token - Generic Error", { error: getError(error) });
       throw new RenewFidTokenFailedError("FID Token renewal failed", {
         cause: error,
         context: { fid: fid, refreshToken: refreshToken },
@@ -274,7 +278,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
   }
 
   private async loginPushCredentials(credentials: Credentials): Promise<Credentials> {
-    rootPushLogger.info("fidresponse", credentials.fidResponse);
+    this.logger?.info("fidresponse", credentials.fidResponse);
     return await this.executeCheckin()
       .then(async (response) => {
         const registerGcmResponse = await this.registerGcm(credentials.fidResponse, response);
@@ -331,7 +335,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
       if (response.statusCode == 200) {
         return await parseCheckinResponse(response.body);
       } else {
-        rootPushLogger.error("Check in - Status return code not 200", {
+        this.logger?.error("Check in - Status return code not 200", {
           status: response.statusCode,
           statusText: response.statusMessage,
           data: response.body,
@@ -342,7 +346,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
       }
     } catch (err) {
       const error = ensureError(err);
-      rootPushLogger.error("Check in - Generic Error", { error: getError(error) });
+      this.logger?.error("Check in - Generic Error", { error: getError(error) });
       throw new ExecuteCheckInError("Google checkin failed", { cause: error });
     }
   }
@@ -361,7 +365,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
 
     try {
       for (let retry_count = 1; retry_count <= retry; retry_count++) {
-        rootPushLogger.debug(`Register GCM - Attempt ${retry_count} of ${retry}`, {
+        this.logger?.debug(`Register GCM - Attempt ${retry_count} of ${retry}`, {
           androidId: androidId,
           fid: fid,
           securityToken: securityToken,
@@ -431,7 +435,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
         if (response.statusCode == 200) {
           const result = response.body.split("=");
           if (result[0] == "Error") {
-            rootPushLogger.debug("GCM register error, retry...", {
+            this.logger?.debug("GCM register error, retry...", {
               retry: retry,
               retryCount: retry_count,
               response: response.body,
@@ -446,7 +450,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
             };
           }
         } else {
-          rootPushLogger.error("Register GCM - Status return code not 200", {
+          this.logger?.error("Register GCM - Status return code not 200", {
             status: response.statusCode,
             statusText: response.statusMessage,
             data: response.body,
@@ -460,7 +464,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
       throw new RegisterGcmError("Max GCM registration retries reached");
     } catch (err) {
       const error = ensureError(err);
-      rootPushLogger.error("Register GCM - Generic Error", { error: getError(error) });
+      this.logger?.error("Register GCM - Generic Error", { error: getError(error) });
       throw new RegisterGcmError("Google register to GCM failed", {
         cause: error,
         context: { fidInstallationResponse: fidInstallationResponse, checkinResponse: checkinResponse },
@@ -483,7 +487,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
         normalizedMessage.type = Number.parseInt(payload.type);
       } catch (err) {
         const error = ensureError(err);
-        rootPushLogger.error(`Normalize push message - type - Error`, { error: getError(error), message: message });
+        this.logger?.error(`Normalize push message - type - Error`, { error: getError(error), message: message });
       }
 
       if (normalizedMessage.type in ServerPushEvent) {
@@ -505,7 +509,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
               normalizedMessage.alarm_type = Number.parseInt(alarmPushData.alarm_id);
             } catch (err) {
               const error = ensureError(err);
-              rootPushLogger.error(`Normalize push message - alarm_type - Error`, {
+              this.logger?.error(`Normalize push message - alarm_type - Error`, {
                 error: getError(error),
                 message: message,
               });
@@ -517,7 +521,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
                   : Number.parseInt(alarmPushData.alert_time);
             } catch (err) {
               const error = ensureError(err);
-              rootPushLogger.error(`Normalize push message - event_time - Error`, {
+              this.logger?.error(`Normalize push message - event_time - Error`, {
                 error: getError(error),
                 message: message,
               });
@@ -532,7 +536,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
               : Number.parseInt(payload.event_time);
         } catch (err) {
           const error = ensureError(err);
-          rootPushLogger.error(
+          this.logger?.error(
             `Normalize push message - Type ${DeviceType[normalizedMessage.type]} CusPush - event_time - Error`,
             { error: getError(error), message: message }
           );
@@ -544,7 +548,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
               : Number.parseInt(payload.push_time);
         } catch (err) {
           const error = ensureError(err);
-          rootPushLogger.error(
+          this.logger?.error(
             `Normalize push message - Type ${DeviceType[normalizedMessage.type]} CusPush - push_time - Error`,
             { error: getError(error), message: message }
           );
@@ -740,7 +744,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
             normalizedMessage.fetch_id = cusPushData.i !== undefined ? Number.parseInt(cusPushData.i) : undefined;
           } catch (err) {
             const error = ensureError(err);
-            rootPushLogger.error(
+            this.logger?.error(
               `Normalize push message - Type ${DeviceType[normalizedMessage.type]} CusPushData - fetch_id - Error`,
               { error: getError(error), message: message }
             );
@@ -753,7 +757,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
               cusPushData.bat_low !== undefined ? Number.parseInt(cusPushData.bat_low) : undefined;
           } catch (err) {
             const error = ensureError(err);
-            rootPushLogger.error(
+            this.logger?.error(
               `Normalize push message - Type ${DeviceType[normalizedMessage.type]} CusPushData - battery_low - Error`,
               { error: getError(error), message: message }
             );
@@ -784,7 +788,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
               normalizedMessage.open = cusPushData.e !== undefined ? Number.parseInt(cusPushData.e) : 0;
             } catch (err) {
               const error = ensureError(err);
-              rootPushLogger.error(
+              this.logger?.error(
                 `Normalize push message - Type ${DeviceType[normalizedMessage.type]} CusPushData - open - Error`,
                 { error: getError(error), message: message }
               );
@@ -793,7 +797,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
               normalizedMessage.openType = cusPushData.r !== undefined ? Number.parseInt(cusPushData.r) : 0;
             } catch (err) {
               const error = ensureError(err);
-              rootPushLogger.error(
+              this.logger?.error(
                 `Normalize push message - Type ${DeviceType[normalizedMessage.type]} CusPushData - openType - Error`,
                 { error: getError(error), message: message }
               );
@@ -808,7 +812,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
         }
       }
     } else if (message.payload.doorbell !== undefined) {
-      const doorbellPushData = parseJSON(message.payload.doorbell, rootPushLogger) as DoorbellPushData;
+      const doorbellPushData = parseJSON(message.payload.doorbell, this.logger) as DoorbellPushData;
       if (doorbellPushData !== undefined) {
         normalizedMessage.name = "Doorbell";
         normalizedMessage.type = 5;
@@ -840,11 +844,11 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
   }
 
   private onMessage(message: RawPushMessage): void {
-    rootPushLogger.debug("Raw push message received", { message: message });
+    this.logger?.debug("Raw push message received", { message: message });
     this.emit("raw message", message);
 
     const normalizedMessage = this._normalizePushMessage(message);
-    rootPushLogger.debug("Normalized push message received", { message: normalizedMessage });
+    this.logger?.debug("Normalized push message received", { message: normalizedMessage });
     this.emit("message", normalizedMessage);
   }
 
@@ -883,10 +887,10 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
         this.credentials.fidResponse &&
         new Date().getTime() >= this.credentials.fidResponse.authToken.expiresAt)
     ) {
-      rootPushLogger.debug(`Create new push credentials...`, { credentials: this.credentials, renew: renew });
+      this.logger?.debug(`Create new push credentials...`, { credentials: this.credentials, renew: renew });
       this.credentials = await this.createPushCredentials().catch((err) => {
         const error = ensureError(err);
-        rootPushLogger.error("Create push credentials Error", {
+        this.logger?.error("Create push credentials Error", {
           error: getError(error),
           credentials: this.credentials,
           renew: renew,
@@ -894,10 +898,10 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
         return undefined;
       });
     } else if (this.credentials && renew) {
-      rootPushLogger.debug(`Renew push credentials...`, { credentials: this.credentials, renew: renew });
+      this.logger?.debug(`Renew push credentials...`, { credentials: this.credentials, renew: renew });
       this.credentials = await this.renewPushCredentials(this.credentials).catch((err) => {
         const error = ensureError(err);
-        rootPushLogger.error("Push credentials renew Error", {
+        this.logger?.error("Push credentials renew Error", {
           error: getError(error),
           credentials: this.credentials,
           renew: renew,
@@ -905,10 +909,10 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
         return undefined;
       });
     } else {
-      rootPushLogger.debug(`Login with previous push credentials...`, { credentials: this.credentials });
+      this.logger?.debug(`Login with previous push credentials...`, { credentials: this.credentials });
       this.credentials = await this.loginPushCredentials(this.credentials).catch((err) => {
         const error = ensureError(err);
-        rootPushLogger.error("Push credentials login Error", {
+        this.logger?.error("Push credentials login Error", {
           error: getError(error),
           credentials: this.credentials,
           renew: renew,
@@ -919,7 +923,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
 
     if (this.credentials) {
       this.emit("credential", this.credentials);
-      rootPushLogger.debug("Push notification token received", {
+      this.logger?.debug("Push notification token received", {
         token: this.credentials.gcmResponse.token,
         credentials: this.credentials,
       });
@@ -927,7 +931,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
 
       this.credentialsTimeout = setTimeout(
         async () => {
-          rootPushLogger.info("Push notification token is expiring, renew it.");
+          this.logger?.info("Push notification token is expiring, renew it.");
           await this._open(true);
         },
         this.credentials.fidResponse.authToken.expiresAt - new Date().getTime() - 60000
@@ -936,12 +940,12 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
       if (this.pushClient) {
         this.pushClient.removeAllListeners();
       }
-      rootPushLogger.debug("Init PushClient with credentials", { credentials: this.credentials });
+      this.logger?.debug("Init PushClient with credentials", { credentials: this.credentials });
 
       this.pushClient = await PushClient.init({
         androidId: this.credentials.checkinResponse.androidId,
         securityToken: this.credentials.checkinResponse.securityToken,
-      });
+      }, this.isolated);
 
       if (this.persistentIds) this.pushClient.setPersistentIds(this.persistentIds);
 
@@ -962,7 +966,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
       this.emit("close");
       this.connected = false;
       this.connecting = false;
-      rootPushLogger.error("Push notifications are disabled, because the registration failed!", {
+      this.logger?.error("Push notifications are disabled, because the registration failed!", {
         credentials: this.credentials,
         renew: renew,
       });
@@ -974,7 +978,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
       this.connecting = true;
       await this._open(false, true).catch((err) => {
         const error = ensureError(err);
-        rootPushLogger.error(`Got exception trying to initialize push notifications`, {
+        this.logger?.error(`Got exception trying to initialize push notifications`, {
           error: getError(error),
           credentials: this.credentials,
         });
@@ -984,9 +988,9 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
         this.clearRetryTimeout();
 
         const delay = this.getCurrentPushRetryDelay();
-        rootPushLogger.info(`Retry to register/login for push notification in ${delay / 1000} seconds...`);
+        this.logger?.info(`Retry to register/login for push notification in ${delay / 1000} seconds...`);
         this.retryTimeout = setTimeout(async () => {
-          rootPushLogger.info(`Retry to register/login for push notification`);
+          this.logger?.info(`Retry to register/login for push notification`);
           await this.open();
         }, delay);
       } else {
