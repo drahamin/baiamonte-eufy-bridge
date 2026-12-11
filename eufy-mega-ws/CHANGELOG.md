@@ -1,3 +1,8 @@
+## 1.6.172 — Check Guest S380 catalog access
+
+- Check one matching Guest parent per bridge process. Request the station connection key with the isolated Guest session, then run a camera-filtered catalog read only on an authenticated session with verified station membership.
+- Report the first blocked stage or a finalized matching recording. The probe does not request footage or open live video.
+
 ## 1.6.171 — Check the existing Guest inventory for the S380 parent
 
 - Match the reported parent against the Home and device-relation responses already fetched by the isolated Guest account. Report the station type and whether routing fields and a camera channel are present, without exposing their values or opening a station connection.

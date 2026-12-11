@@ -1,0 +1,126 @@
+import { setTimeout as delay } from "node:timers/promises";
+import { P2PClientProtocol } from "../p2p/session";
+import type { DatabaseQueryLocal } from "../p2p/interfaces";
+import { homeBase3RecordingPath } from "../p2p/recording";
+import { CommandType, DatabaseReturnCode, FilterStorageType } from "../p2p/types";
+import type { MegaHTTPApi } from "./megaApi";
+import { DeviceType } from "./types";
+
+export interface GuestS380CatalogTarget {
+  stationSerial: string;
+  cameraSerial: string;
+  channel: number;
+  p2pDid: string;
+  cloudRoute: string;
+  category?: string;
+  memberType: unknown;
+  memberUserId: unknown;
+}
+
+export async function probeGuestS380Catalog(mega: MegaHTTPApi, target: GuestS380CatalogTarget) {
+  if (!/^[A-Z0-9]{8,32}$/.test(target.cameraSerial) || target.cameraSerial === target.stationSerial ||
+      !Number.isInteger(target.channel) || target.channel < 0 || target.channel > 99) return { key: "invalid_camera_scope" };
+  let key;
+  try {
+    key = await mega.getGuestStationConnectionKey(target.stationSerial, target.category);
+  } catch (error) {
+    const response = error instanceof Error ? /^\/app\/devicerelation\/get_dsk_keys failed: (-?\d{1,6})(?:\s|$)/.exec(error.message) : null;
+    return { key: "request_failed", vendorCode: response ? Number(response[1]) : undefined };
+  }
+  if (!key) return { key: "not_issued" };
+  // The connection key is an invitation to connect, not permission to read the archive.
+  // Require an explicit membership for this account on the independently returned station.
+  const user = target.memberUserId;
+  if (target.memberType !== 0 || !mega.isAuthenticatedMember(user)) {
+    return { key: "issued", catalog: "station_membership_unverified" };
+  }
+
+  const session = new P2PClientProtocol({
+    station_sn: target.stationSerial,
+    device_type: DeviceType.HB3,
+    p2p_did: target.p2pDid,
+    app_conn: target.cloudRoute,
+    devices: [],
+    member: { admin_user_id: user },
+  }, {
+    isConnected: () => false,
+    request: async () => { throw new Error("Cloud requests must use the isolated Guest client"); },
+    updateUserPassword: async () => false,
+    getCipher: async (id, account, station, kind) => {
+      if (account !== user || station !== target.stationSerial || !mega.isAuthenticatedMember(user)) {
+        return { cipher_id: id, user_id: "", private_key: "" };
+      }
+      return (await mega.getSecurityCiphers([id], user, station, kind))[id] ??
+        { cipher_id: id, user_id: user, private_key: "" };
+    },
+  }, undefined, 0, "", false, { ...key, camera: target.cameraSerial });
+
+  try {
+    await session.connect();
+    const deadline = Date.now() + 15_000;
+    while (!session.hasAuthenticatedGuestCatalogSession() && Date.now() < deadline) {
+      if (!session.isConnecting() && !session.isConnected()) break;
+      await delay(200);
+    }
+    if (!session.hasAuthenticatedGuestCatalogSession() || !mega.isAuthenticatedMember(user)) {
+      return { key: "issued", catalog: "station_authentication_unverified" };
+    }
+    return { key: "issued", catalog: await readGuestS380Catalog(session, target, user) };
+  } finally {
+    await session.dispose();
+  }
+}
+
+function readGuestS380Catalog(session: P2PClientProtocol, target: GuestS380CatalogTarget, user: string): Promise<string> {
+  const transaction = String(Date.now());
+  const now = Date.now();
+  const day = (time: number) => new Date(time).toISOString().slice(0, 10).replace(/-/g, "");
+  return new Promise(resolve => {
+    const finish = (status: string) => {
+      clearTimeout(timer);
+      session.off("database query local", receive);
+      session.off("close", closed);
+      resolve(status);
+    };
+    const closed = () => finish("station_closed");
+    const receive = (code: DatabaseReturnCode, rows: DatabaseQueryLocal[], echoed?: string) => {
+      if (echoed !== transaction) return;
+      if (code !== DatabaseReturnCode.SUCCESSFUL) return finish("read_rejected");
+      if (rows.length > 20 || rows.some(row => row.device_sn !== target.cameraSerial || row.station_sn !== target.stationSerial)) {
+        return finish("response_scope_mismatch");
+      }
+      const finalized = rows.some(({ history }) => history?.write_status === 1 && history.frame_num > 0 &&
+        typeof history.storage_path === "string" && history.storage_path.startsWith("/") &&
+        homeBase3RecordingPath(target.channel, history.storage_path) !== undefined);
+      finish(finalized ? "finalized_record_found" : rows.length ? "no_finalized_record" : "empty");
+    };
+    const timer = setTimeout(() => finish("read_timeout"), 18_000);
+    session.on("database query local", receive);
+    session.once("close", closed);
+    try {
+      // Use the camera-filtered request. The ordinary S380 newest-page request
+      // drops the device filter, so it cannot be a fallback here.
+      session.sendCommandWithStringPayload({
+        commandType: CommandType.CMD_SET_PAYLOAD,
+        channel: 0,
+        value: JSON.stringify({
+          account_id: user, cmd: CommandType.CMD_DATABASE, mChannel: 0, mValue3: 0,
+          payload: {
+            cmd: CommandType.CMD_DATABASE_QUERY_LOCAL,
+            table: "history_record_info",
+            transaction,
+            payload: {
+              count: 20, device_info: [{ device_sn: target.cameraSerial }],
+              start_date: day(now - 86_400_000), end_date: day(now + 86_400_000),
+              start_time: `${day(now - 86_400_000)}000000`,
+              storage_cloud: FilterStorageType.LOCAL, event_type: 0, detection_type: 0,
+              ai_type: 0, flag: 0, res_unzip: 1,
+            },
+          },
+        }),
+      });
+    } catch {
+      finish("request_failed");
+    }
+  });
+}

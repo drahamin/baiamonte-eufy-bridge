@@ -17,6 +17,7 @@ import { getError } from "../utils";
 import { formatCapabilitySummary } from "./cloudCapabilities";
 import { summarizeE10OtaRecords } from "./otaDiagnostics";
 import { GuestDiscoveryProfile } from "./guestProfile";
+import { probeGuestS380Catalog } from "./guestS380Catalog";
 
 /**
  * Everything specific to the transitional v6 "eufy_mega" backend lives in this single file so it can
@@ -351,6 +352,7 @@ export interface MegaTransitionHost {
  * login succeeded.
  */
 export class MegaTransition {
+  private guestS380ProbeAttempted = false;
   private readonly host: MegaTransitionHost;
   private readonly guestProfile?: GuestDiscoveryProfile;
   private megaApi?: MegaHTTPApi;
@@ -596,7 +598,12 @@ export class MegaTransition {
       serial: string;
       home?: string;
       type?: number;
-      hasRoute: boolean;
+      p2pDid: string;
+      route: string;
+      category?: string;
+      memberType: unknown;
+      memberUserId: unknown;
+      membershipConflict: boolean;
     }[] = [];
     const houseLinks: { entries: unknown[]; scope?: string }[] = [];
     const recordParents = (row: Record<string, unknown>): void => {
@@ -645,13 +652,22 @@ export class MegaTransition {
             continue;
           }
           if (camera !== undefined && typeof row.device_sn === "string" && /^[A-Z0-9]{8,32}$/.test(row.device_sn)) {
+            const members = [recordOf(row.member), recordOf(outer.member)];
+            const roles = new Set(members.map(member => member.member_type).filter(role => role !== undefined));
+            const users = new Set(members.map(member => member.member_user_id).filter(user => user !== undefined && user !== ""));
             inventoryDevices.push({
               serial: row.device_sn,
               home: scope ?? statedHome,
               type: typeof row.device_type === "number" ? row.device_type : undefined,
-              hasRoute: [row.p2p_did, row.app_conn || row.p2p_conn].every(
-                value => typeof value === "string" && value.trim().length > 0
-              ),
+              p2pDid: safeString(row.p2p_did).trim(),
+              route: [row.app_conn, row.p2p_conn].flatMap(value =>
+                typeof value === "string" && value.length <= 4096 && value.trim() ? [value.trim()] : []
+              )[0] ?? "",
+              category: typeof row.category === "string" && /^eufy_[a-z_]{1,32}$/.test(row.category)
+                ? row.category : undefined,
+              memberType: roles.size === 1 ? [...roles][0] : undefined,
+              memberUserId: users.size === 1 ? [...users][0] : undefined,
+              membershipConflict: roles.size > 1 || users.size > 1,
             });
           }
           if (!matchesCamera) continue;
@@ -730,12 +746,39 @@ export class MegaTransition {
           !inScope.length ? "scope_mismatch" :
           types.size > 1 || stationHomes.size > 1 ? "ambiguous" :
           !types.has(DeviceType.HB3) ? "type_unconfirmed" : "s380";
+        const routes = inScope.filter(row => row.type === DeviceType.HB3 && row.p2pDid && row.route);
+        const selected = routes[0];
+        const [channel] = reportedChannels;
         // Report metadata presence only. An inventory row grants no archive access.
         rootMainLogger.info("Separate Guest S380 archive inventory", {
-          station,
-          routeReported: station === "s380" && inScope.some(row => row.type === DeviceType.HB3 && row.hasRoute),
+          parentType: station,
+          routeReported: station === "s380" && Boolean(selected),
           channel: reportedChannels.size > 1 ? "ambiguous" : reportedChannels.size ? "reported" : "missing",
         });
+        if (station === "s380" && selected && reportedChannels.size === 1 && !this.guestS380ProbeAttempted) {
+          this.guestS380ProbeAttempted = true;
+          const sameRoute = routes.every(row => row.p2pDid === selected.p2pDid && row.route === selected.route);
+          const categories = new Set(routes.flatMap(row => row.category ? [row.category] : []));
+          const [category] = categories;
+          if (!sameRoute || categories.size > 1) {
+            rootMainLogger.info("Separate Guest S380 catalog probe", { outcome: "ambiguous_route" });
+          } else {
+            const conflict = routes.some(row => row.membershipConflict ||
+              (row.memberType !== undefined && row.memberType !== 0) ||
+              (row.memberUserId !== undefined && !mega.isAuthenticatedMember(row.memberUserId)));
+            const member = conflict ? undefined :
+              routes.find(row => row.memberType === 0 && mega.isAuthenticatedMember(row.memberUserId));
+            void probeGuestS380Catalog(mega, {
+              stationSerial: parent, cameraSerial: device.device_sn, channel,
+              p2pDid: selected.p2pDid, cloudRoute: selected.route, category,
+              memberType: member?.memberType, memberUserId: member?.memberUserId,
+            }).then(({ key, catalog, vendorCode }) => {
+              rootMainLogger.info("Separate Guest S380 catalog probe", { cloudResult: key, outcome: catalog, vendorCode });
+            }).catch(() => {
+              rootMainLogger.info("Separate Guest S380 catalog probe", { outcome: "probe_failed" });
+            });
+          }
+        }
       }
     }
     return [...rows.values()];

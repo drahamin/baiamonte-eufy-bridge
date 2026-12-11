@@ -374,6 +374,11 @@ export const normalizeAicEventData = (value: unknown): AicEventData => {
 };
 import { DskKeyResponse, ResultResponse, StationListResponse } from "../http/models";
 import { HTTPApi } from "../http/api";
+
+type GuestCatalogConnection = { key: string; expires: number; camera: string };
+type P2PStationInfo = Pick<StationListResponse, "station_sn" | "device_type" | "devices" | "p2p_did" | "app_conn"> & {
+  member: Pick<StationListResponse["member"], "admin_user_id">;
+};
 import { Device } from "../http/device";
 import { ParsePayload, decodeImage } from "../http/utils";
 import { TalkbackStream } from "./talkback";
@@ -500,8 +505,8 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
   private dskKey = "";
   private dskExpiration: Date | null = null;
   private deviceSNs: DeviceSerial = {};
-  private api: HTTPApi;
-  private rawStation!: StationListResponse;
+  private api: Pick<HTTPApi, "isConnected" | "request" | "getCipher" | "updateUserPassword">;
+  private rawStation!: P2PStationInfo;
   private customDataStaging: CustomDataType = {};
   private lockPublicKey: string;
   private lockAESKeys: Map<number, string> = new Map<number, string>();
@@ -527,12 +532,13 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
   private mediaStartKeys: Map<number, { kind: "ecc" | "rsa"; answered: boolean }> = new Map();
 
   constructor(
-    rawStation: StationListResponse,
-    api: HTTPApi,
+    rawStation: P2PStationInfo,
+    api: Pick<HTTPApi, "isConnected" | "request" | "getCipher" | "updateUserPassword">,
     ipAddress?: string,
     listeningPort = 0,
     publicKey = "",
-    enableEmbeddedPKCS1Support = false
+    enableEmbeddedPKCS1Support = false,
+    private readonly guestCatalogConnection?: GuestCatalogConnection
   ) {
     super();
     // High-resolution T8423 keyframes can exceed the old 640 KiB/100 ms
@@ -911,6 +917,11 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
     return this.connected;
   }
 
+  public hasAuthenticatedGuestCatalogSession(): boolean {
+    return Boolean(this.guestCatalogConnection && this.connected && this.gatewayNegotiations === 0 &&
+      (this.sessionGcmKey || this.encryption === EncryptionType.LEVEL_2));
+  }
+
   private _startConnectTimeout(): void {
     if (this.connectTimeout === undefined)
       this.connectTimeout = setTimeout(() => {
@@ -956,7 +967,7 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
         host = localIP.substring(0, localIP.lastIndexOf(".") + 1).concat("255");
       }
     }
-    this.localLookup(host);
+    if (!this.guestCatalogConnection) this.localLookup(host);
     this.cloudLookup();
 
     this._clearLookup2Timeout();
@@ -978,7 +989,16 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
     if (!this.connected && !this.connecting && this.rawStation.p2p_did !== undefined) {
       this.connecting = true;
       this.terminating = false;
-      await this.renewDSKKey();
+      if (this.guestCatalogConnection) {
+        if (this.guestCatalogConnection.expires <= Date.now()) {
+          this._disconnected();
+          return;
+        }
+        this.dskKey = this.guestCatalogConnection.key;
+        this.dskExpiration = new Date(this.guestCatalogConnection.expires);
+      } else {
+        await this.renewDSKKey();
+      }
       if (this.disposed) return;
       if (!this.binded)
         this.socket.bind(this.listeningPort, () => {
@@ -1189,6 +1209,20 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
     customData?: CustomData,
     nested_commandType2?: number
   ): void {
+    if (this.guestCatalogConnection && p2pcommand.commandType !== CommandType.CMD_GATEWAYINFO &&
+        p2pcommand.commandType !== CommandType.CMD_PING) {
+      if (p2pcommand.commandType !== CommandType.CMD_SET_PAYLOAD || nestedCommandType !== CommandType.CMD_DATABASE ||
+          p2pcommand.channel !== 0 || !this.hasAuthenticatedGuestCatalogSession() || typeof p2pcommand.value !== "string") {
+        throw new Error("Guest catalog session only allows an authenticated catalog read");
+      }
+      const { account_id, payload } = JSON.parse(p2pcommand.value);
+      const cameras = payload?.payload?.device_info;
+      if (account_id !== this.rawStation.member.admin_user_id || payload?.cmd !== CommandType.CMD_DATABASE_QUERY_LOCAL ||
+          payload?.table !== "history_record_info" || !Array.isArray(cameras) || cameras.length !== 1 ||
+          cameras[0]?.device_sn !== this.guestCatalogConnection.camera) {
+        throw new Error("Guest catalog request is outside the confirmed account and camera scope");
+      }
+    }
     const message: P2PQueueMessage = {
       p2pCommand: p2pcommand,
       nestedCommandType: nestedCommandType,
@@ -1614,7 +1648,7 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
     // Every handler below reads the declared payload. Reject truncated datagrams
     // before their command-specific reads can throw from the UDP callback.
     if (msg.length < 4 + msg.readUInt16BE(2)) return;
-    if (hasHeader(msg, ResponseMessageType.LOCAL_LOOKUP_RESP) && msg.length < 24) return;
+    if (hasHeader(msg, ResponseMessageType.LOCAL_LOOKUP_RESP) && (this.guestCatalogConnection || msg.length < 24)) return;
     if (hasHeader(msg, ResponseMessageType.LOOKUP_ADDR) && msg.length < 12) return;
     if (hasHeader(msg, ResponseMessageType.DATA) && msg.length < 8) return;
     if (hasHeader(msg, ResponseMessageType.ACK) && (msg.length < 8 || msg.length < 8 + msg.readUInt16BE(6) * 2)) return;
@@ -5056,7 +5090,7 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
     }
   }
 
-  public updateRawStation(value: StationListResponse): void {
+  public updateRawStation(value: P2PStationInfo): void {
     this.rawStation = value;
 
     this.channel = Station.getChannel(value.device_type);

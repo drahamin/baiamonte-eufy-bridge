@@ -459,7 +459,7 @@ it("finds the exact S380 in existing Guest inventory without looking up descript
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({ station_sn: "", device_channel: 0, permission: {}, baiamonte_read_only: true });
   expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest S380 archive inventory", {
-    station: "s380", routeReported: true, channel: "reported",
+    parentType: "s380", routeReported: true, channel: "reported",
   });
   expect(JSON.stringify([rows, mockLogger.info.mock.calls])).not.toMatch(/T8030FIXTURE001|Private station name|private-routing/);
 
@@ -473,7 +473,7 @@ it("finds the exact S380 in existing Guest inventory without looking up descript
     relations.mockResolvedValueOnce({ devices: descriptors.map(device => ({ device })) });
     expect(await transition.getSharedGuestCameras()).toHaveLength(1);
     expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest S380 archive inventory", {
-      station: status, routeReported: false, channel: "reported",
+      parentType: status, routeReported: false, channel: "reported",
     });
   }
 
@@ -483,7 +483,7 @@ it("finds the exact S380 in existing Guest inventory without looking up descript
     { ...station, app_conn: "" }] });
   expect(await transition.getSharedGuestCameras()).toHaveLength(1);
   expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest S380 archive inventory", {
-    station: "s380", routeReported: false, channel: "ambiguous",
+    parentType: "s380", routeReported: false, channel: "ambiguous",
   });
 
   mockLogger.info.mockClear();
