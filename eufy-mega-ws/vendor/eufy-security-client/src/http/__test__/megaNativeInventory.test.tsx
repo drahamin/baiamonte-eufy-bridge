@@ -1,6 +1,7 @@
 const mockLogger = { error: jest.fn(), debug: jest.fn(), info: jest.fn(), warn: jest.fn(), trace: jest.fn() };
 jest.mock("../../logging", () => ({ rootMainLogger: mockLogger, rootHTTPLogger: mockLogger }));
 
+import * as guestCatalog from "../guestS380Catalog";
 import { findMegaArray, latestSharedLocalEvent, MegaTransition, MegaTransitionHost, translateNativeMegaDevice, translateSharedGuestCamera } from "../megaTransition";
 import { summarizeE10OtaRecords } from "../otaDiagnostics";
 import { DeviceType, PropertyName } from "../types";
@@ -565,4 +566,40 @@ it("gives shared-only cameras no writable properties or camera commands", async 
   expect(device.getCommands()).toEqual([]);
   expect(device.getPropertiesMetadata()[PropertyName.DeviceEnabled]?.writeable).toBe(false);
   expect(Object.values(device.getPropertiesMetadata()).some((property) => property.writeable)).toBe(false);
+});
+
+
+it("uses every verified Guest camera of the matching S380 in one date query", async () => {
+  const transition = new MegaTransition(host);
+  const probe = jest.spyOn(guestCatalog, "probeGuestS380Catalog").mockResolvedValue({ key: "issued", catalog: "target_not_found" });
+  const parent = "T8030FIXTURE001";
+  const camera = { ...sharedGuest, device_sn: "T8160FIXTURE001", station_sn: parent, device_channel: 4 };
+  const second = { ...camera, device_sn: "T8160FIXTURE002", device_name: "second fixture" };
+  const elsewhere = { ...second, device_sn: "T8160FIXTURE003", station_sn: "T8030FIXTURE002" };
+  const station = { device_sn: parent, device_type: 18, p2p_did: "fixture-did", app_conn: "fixture-route",
+    member: { member_type: 0, member_user_id: "fixture-guest", admin_user_id: "fixture-selector" } };
+  const client = {
+    getSharedHomeScopesDecrypted: async () => ({ house_infos: [{ house_id: "fixture-home" }] }),
+    getSharedHomeInventoryDecrypted: async (home?: string) => home ? {} : ({ devices: [camera, second, elsewhere, station] }),
+    getDeviceRelationsDecrypted: async () => ({ devices: [] }),
+    isAuthenticatedMember: (member: unknown) => member === "fixture-guest",
+    getGuestLocalEventHistory: jest.fn(),
+  };
+  const catalogMinute = { startDate: "20261211", endDate: "20261212", targetMinute: Date.parse("2026-12-11T12:32:00Z") };
+  Object.assign(transition, {
+    guestProfile: { getClient: async () => ({ client, catalogMinute, camera: camera.device_name.toLowerCase() }) },
+  });
+  try {
+    expect(await transition.getSharedGuestCameras()).toHaveLength(1);
+    expect(await transition.getSharedGuestCameras()).toHaveLength(1);
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(probe).toHaveBeenCalledWith(client, expect.objectContaining({
+      stationSerial: parent, cameraSerial: camera.device_sn, memberType: 0, memberUserId: "fixture-guest",
+    }), { ...catalogMinute, cameras: [camera.device_sn, second.device_sn] });
+    expect(client.getGuestLocalEventHistory).not.toHaveBeenCalled();
+    expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest S380 date catalog",
+      expect.objectContaining({ cameras: 2, partialHomeInventory: true }));
+  } finally {
+    probe.mockRestore();
+  }
 });

@@ -17,6 +17,9 @@ configuration:
   guest_saved_push_probe:
     name: Verificar notificações de gravação como convidado
     description: Registra um receptor de notificações de convidado a cada início da ponte. Mantenha desativado fora do diagnóstico.
+  guest_s380_date_catalog_minute:
+    name: Minuto do catálogo S380 para convidado
+    description: Minuto do evento salvo em ISO 8601 com fuso horário. Deixe em branco para desativar o diagnóstico somente leitura.
   guest_saved_push_probe_minutes:
     name: Duração da observação de convidado
     description: Minutos de escuta para a câmera selecionada, de 10 a 960. O padrão é 10.

@@ -76,6 +76,7 @@ import {
   ResponseMessageType,
   CommandType,
   DatabaseReturnCode,
+  FilterStorageType,
   ErrorCode,
   P2PDataType,
   P2PDataTypeHeader,
@@ -375,7 +376,12 @@ export const normalizeAicEventData = (value: unknown): AicEventData => {
 import { DskKeyResponse, ResultResponse, StationListResponse } from "../http/models";
 import { HTTPApi } from "../http/api";
 
-type GuestCatalogConnection = { key: string; expires: number; camera: string };
+type GuestCatalogConnection = {
+  key: string;
+  expires: number;
+  camera: string;
+  dateScope?: { cameras: readonly string[]; startDate: string; endDate: string; stationOffset?: string };
+};
 type P2PStationInfo = Pick<StationListResponse, "station_sn" | "device_type" | "devices" | "p2p_did" | "app_conn"> & {
   member: Pick<StationListResponse["member"], "admin_user_id">;
 };
@@ -394,6 +400,7 @@ import { VideoUnitAssembler } from "./video";
 
 export const P2P_CONNECTION_TIMEOUT_MS = 45_000;
 export const S380_GUEST_CATALOG_CHANNEL = 255;
+export const S380_GUEST_DATE_CHANNEL = 0;
 
 export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
   private readonly MAX_RETRIES = 10;
@@ -1227,17 +1234,26 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
   ): void {
     if (this.guestCatalogConnection && p2pcommand.commandType !== CommandType.CMD_GATEWAYINFO &&
         p2pcommand.commandType !== CommandType.CMD_PING) {
+      const scope = this.guestCatalogConnection;
+      const channel = scope.dateScope ? S380_GUEST_DATE_CHANNEL : S380_GUEST_CATALOG_CHANNEL;
       if (p2pcommand.commandType !== CommandType.CMD_SET_PAYLOAD || nestedCommandType !== CommandType.CMD_DATABASE ||
-          p2pcommand.channel !== S380_GUEST_CATALOG_CHANNEL ||
+          p2pcommand.channel !== channel ||
           !this.hasAuthenticatedGuestCatalogSession() || typeof p2pcommand.value !== "string") {
         throw new Error("Guest catalog session only allows an authenticated catalog read");
       }
       const { account_id, mChannel, payload } = JSON.parse(p2pcommand.value);
-      const cameras = payload?.payload?.device_info;
-      if (account_id !== this.rawStation.member.admin_user_id || mChannel !== S380_GUEST_CATALOG_CHANNEL ||
-          payload?.cmd !== CommandType.CMD_DATABASE_QUERY_LOCAL ||
-          payload?.table !== "history_record_info" || !Array.isArray(cameras) || cameras.length !== 1 ||
-          cameras[0]?.device_sn !== this.guestCatalogConnection.camera) {
+      const query = payload?.payload;
+      const cameras = query?.device_info;
+      const allowed = scope.dateScope?.cameras ?? [scope.camera];
+      const command = scope.dateScope ? CommandType.CMD_DATABASE_QUERY_BY_DATE : CommandType.CMD_DATABASE_QUERY_LOCAL;
+      if (account_id !== this.rawStation.member.admin_user_id || mChannel !== channel ||
+          payload?.cmd !== command || payload?.table !== "history_record_info" ||
+          !allowed.length || !Array.isArray(cameras) || cameras.length !== allowed.length ||
+          !allowed.every((camera, index) => cameras[index]?.device_sn === camera) ||
+          (scope.dateScope && (query.start_date !== scope.dateScope.startDate ||
+            query.end_date !== scope.dateScope.endDate || query.start_time !== scope.dateScope.startDate + "000000" ||
+            query.count !== 100 ||
+            query.storage_cloud !== FilterStorageType.LOCAL))) {
         throw new Error("Guest catalog request is outside the confirmed account and camera scope");
       }
     }
@@ -4522,13 +4538,17 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
                   ? (databaseResponse.data as unknown as Array<P2PDatabaseQueryByDateRecord>)
                   : [];
 
+                const stationOffset = this.guestCatalogConnection?.dateScope?.stationOffset;
+                const recordingTime = (value: string) => stationOffset
+                  ? new Date(value.replace(" ", "T") + stationOffset)
+                  : parse(value, "YYYY-MM-DD HH:mm:ss");
                 const result: Array<DatabaseQueryByDate> = [];
                 for (const record of data) {
                   result.push({
                     device_sn: record.device_sn,
                     device_type: record.device_type,
-                    start_time: parse(record.start_time, "YYYY-MM-DD HH:mm:ss"),
-                    end_time: parse(record.end_time, "YYYY-MM-DD HH:mm:ss"),
+                    start_time: recordingTime(record.start_time),
+                    end_time: recordingTime(record.end_time),
                     storage_path: record.storage_path,
                     thumb_path: record.thumb_path,
                     cipher_id: record.cipher_id,
@@ -4542,7 +4562,11 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
                     storage_cloud: record.storage_cloud,
                   });
                 }
-                this.emit("database query by date", databaseResponse.mIntRet, result);
+                if (databaseResponse.transaction != null) {
+                  this.emit("database query by date", databaseResponse.mIntRet, result, databaseResponse.transaction);
+                } else {
+                  this.emit("database query by date", databaseResponse.mIntRet, result);
+                }
                 break;
               }
               case CommandType.CMD_DATABASE_DELETE: {

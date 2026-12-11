@@ -18,7 +18,8 @@ import { formatCapabilitySummary } from "./cloudCapabilities";
 import { summarizeE10OtaRecords } from "./otaDiagnostics";
 import { GuestDiscoveryProfile } from "./guestProfile";
 import { observeGuestSavedPush } from "./guestSavedPushProbe";
-import type { GuestPushProbeOptions } from "./guestProfile";
+import type { GuestCatalogMinute, GuestPushProbeOptions } from "./guestProfile";
+import { probeGuestS380Catalog } from "./guestS380Catalog";
 
 /**
  * Everything specific to the transitional v6 "eufy_mega" backend lives in this single file so it can
@@ -354,6 +355,7 @@ export interface MegaTransitionHost {
  */
 export class MegaTransition {
   private guestPushProbeAttempted = false;
+  private guestDateProbeAttempted = false;
   private guestPushProbe?: {
     binding: string; camera: string; station: string; channel: number; abort: AbortController;
   };
@@ -568,7 +570,7 @@ export class MegaTransition {
     const profile = await this.guestProfile?.getClient();
     if (this.guestPushProbe && this.guestPushProbe.binding !== profile?.savedPushProbe?.binding) this.closeGuestPushProbe();
     if (!profile) return primary;
-    const guests = await this.readSharedGuestCameras(profile.client, profile.camera, profile.savedPushProbe);
+    const guests = await this.readSharedGuestCameras(profile.client, profile.camera, profile.savedPushProbe, profile.catalogMinute);
     if (guests.length !== 1) {
       this.closeGuestPushProbe();
       rootMainLogger.info("Separate Guest camera discovery", { status: guests.length ? "ambiguous" : "not_returned" });
@@ -579,7 +581,7 @@ export class MegaTransition {
       cover_path: "", cover_time: 0,
     };
     rootMainLogger.info("Separate Guest camera discovery", { status: "discovered" });
-    if (profile.savedPushProbe) return [...primary, guest];
+    if (profile.savedPushProbe || profile.catalogMinute) return [...primary, guest];
     try {
       const raw = await profile.client.getGuestLocalEventHistory(guest.device_sn, guest.house_id);
       const { cover, clipLocator, ...counts } = latestSharedLocalEvent(raw, guest.device_sn, Math.trunc(Date.now() / 1000));
@@ -601,9 +603,13 @@ export class MegaTransition {
     this.guestPushProbe = undefined;
   }
 
-  private async readSharedGuestCameras(mega: MegaHTTPApi, camera?: string, savedPushProbe?: GuestPushProbeOptions): Promise<DeviceListResponse[]> {
+  private async readSharedGuestCameras(mega: MegaHTTPApi, camera?: string, savedPushProbe?: GuestPushProbeOptions,
+                                       catalogMinute?: GuestCatalogMinute): Promise<DeviceListResponse[]> {
     const rows = new Map<string, DeviceListResponse>();
     let pushScopeVerified = false;
+    const guestInventory = new Map<string, { parents: Set<string>; homes: Set<string> }>();
+    const conflictingCameraRoles = new Set<string>();
+    let guestInventoryTruncated = false;
     const reportedParents = new Set<string>();
     const reportedHomes = new Set<string>();
     const reportedChannels = new Set<number>();
@@ -613,11 +619,13 @@ export class MegaTransition {
       type?: number;
       p2pDid: string;
       route: string;
+      category?: string;
+      stationMembers?: Record<string, unknown>[];
     }[] = [];
     const houseLinks: { entries: unknown[]; scope?: string }[] = [];
-    const recordParents = (row: Record<string, unknown>): void => {
+    const recordParents = (row: Record<string, unknown>, parents = reportedParents): void => {
       for (const parent of [row.parent_sn, row.station_sn]) {
-        if (typeof parent === "string" && /^[A-Z0-9]{8,32}$/.test(parent)) reportedParents.add(parent);
+        if (typeof parent === "string" && /^[A-Z0-9]{8,32}$/.test(parent)) parents.add(parent);
       }
     };
     let unavailable = 0;
@@ -649,6 +657,7 @@ export class MegaTransition {
           ? raw : findMegaArrayOrUndefined(raw, "devices");
         if (!entries) { stats.unexpectedEnvelope++; return; }
         stats.rows += entries.length;
+        if (entries.length > 2048) guestInventoryTruncated = true;
         for (const entry of entries.slice(0, 2048)) {
           const outer = recordOf(entry);
           const row = source === "sharedRelations" ? recordOf(outer.device) : outer;
@@ -669,12 +678,18 @@ export class MegaTransition {
               route: [row.app_conn, row.p2p_conn].flatMap(value =>
                 typeof value === "string" && value.length <= 4096 && value.trim() ? [value.trim()] : []
               )[0] ?? "",
+              ...(catalogMinute ? {
+                category: typeof row.category === "string" && /^eufy_[a-z_]{1,32}$/.test(row.category)
+                  ? row.category : undefined,
+                stationMembers: [recordOf(row.member), recordOf(outer.member)],
+              } : {}),
             });
           }
-          if (!matchesCamera) continue;
+          if (!matchesCamera && !catalogMinute) continue;
           const roles = [recordOf(row.member).member_type];
           if (row !== outer) roles.push(recordOf(outer.member).member_type);
           const explicit = roles.filter(role => role !== undefined);
+          if (catalogMinute && explicit.some(role => role !== 0)) conflictingCameraRoles.add(safeString(row.device_sn));
           if (!explicit.length) { stats.missingRole++; continue; }
           if (explicit.some(role => role !== explicit[0])) { stats.conflictingRole++; continue; }
           if (explicit[0] !== 0) { stats.otherRole++; continue; }
@@ -682,6 +697,14 @@ export class MegaTransition {
           const device = translateSharedGuestCamera({ ...row, member: { member_type: 0 } },
             scope ?? (statedHome && scopes.has(statedHome) ? statedHome : ""));
           if (!device) { stats.invalidCamera++; continue; }
+          if (catalogMinute) {
+            const entry = guestInventory.get(device.device_sn) ?? { parents: new Set<string>(), homes: new Set<string>() };
+            recordParents(row, entry.parents);
+            const reportedHome = scope ?? statedHome;
+            if (reportedHome) entry.homes.add(reportedHome);
+            guestInventory.set(device.device_sn, entry);
+          }
+          if (!matchesCamera) continue;
           if (camera !== undefined) {
             // The app's house inventory converts parent_sn to the device model's parentSn.
             recordParents(row);
@@ -756,6 +779,64 @@ export class MegaTransition {
           routeReported: station === "s380" && Boolean(selected),
           channel: reportedChannels.size > 1 ? "ambiguous" : reportedChannels.size ? "reported" : "missing",
         });
+        if (catalogMinute && !this.guestDateProbeAttempted && station === "s380" && selected &&
+            reportedChannels.size === 1 && channel >= 0 && channel <= 99) {
+          this.guestDateProbeAttempted = true;
+          // Associate only explicit Guest camera rows from this session, including exact ecology joins.
+          for (const { entries, scope } of houseLinks) {
+            for (const value of entries) {
+              const row = recordOf(value);
+              const entry = guestInventory.get(safeString(row.device_sn));
+              const rowHome = homeId(row.house_id);
+              const role = recordOf(row.member).member_type;
+              if (!entry || entry.homes.size > 1 || (role !== undefined && role !== 0) ||
+                  (rowHome && scope && rowHome !== scope) ||
+                  (entry.homes.size && ((scope && !entry.homes.has(scope)) || (rowHome && !entry.homes.has(rowHome))))) continue;
+              recordParents(row, entry.parents);
+            }
+          }
+          const cameras: string[] = [];
+          const partialHomeInventory = sources.homeScoped.unavailable !== 0 ||
+            sources.homeScoped.unexpectedEnvelope !== 0;
+          let scopeUnconfirmed = guestInventoryTruncated ||
+            [sources.homeDefault, sources.sharedRelations].some(source =>
+              source.unavailable !== 0 || source.unexpectedEnvelope !== 0);
+          for (const [serial, entry] of guestInventory) {
+            if (serial === device.device_sn) {
+              cameras.push(serial);
+            } else if (entry.parents.size === 1 && entry.parents.has(parent) && entry.homes.size <= 1 &&
+                       (!home || !entry.homes.size || entry.homes.has(home))) {
+              cameras.push(serial);
+            } else if (entry.parents.has(parent) || (!entry.parents.size && (!home || !entry.homes.size || entry.homes.has(home)))) {
+              scopeUnconfirmed = true;
+            }
+          }
+          if (cameras.some(serial => conflictingCameraRoles.has(serial))) scopeUnconfirmed = true;
+          const attributes = inScope.flatMap(row => row.stationMembers ?? []);
+          const guestMembers = attributes.filter(member => member.member_type === 0 &&
+            mega.isAuthenticatedMember(member.member_user_id));
+          const conflict = attributes.some(member => (member.member_type !== undefined && member.member_type !== 0) ||
+            (member.member_user_id !== undefined && member.member_user_id !== "" &&
+              !mega.isAuthenticatedMember(member.member_user_id)));
+          const selectors = new Set(guestMembers.flatMap(member => typeof member.admin_user_id === "string" &&
+            /^[A-Za-z0-9_-]{1,128}$/.test(member.admin_user_id) ? [member.admin_user_id] : []));
+          const categories = new Set(routes.flatMap(row => row.category ? [row.category] : []));
+          if (scopeUnconfirmed || conflict || !guestMembers.length || selectors.size !== 1 || categories.size > 1 ||
+              routes.some(row => row.p2pDid !== selected.p2pDid || row.route !== selected.route)) {
+            rootMainLogger.info("Separate Guest S380 date catalog", { outcome: "scope_unconfirmed", cameras: cameras.length });
+          } else {
+            void probeGuestS380Catalog(mega, {
+              stationSerial: parent, cameraSerial: device.device_sn, channel, p2pDid: selected.p2pDid,
+              cloudRoute: selected.route, category: [...categories][0], memberType: 0,
+              memberUserId: guestMembers[0].member_user_id, cipherSelector: [...selectors][0],
+            }, { ...catalogMinute, cameras: cameras.sort() }).then(({ key, catalog, vendorCode, catalogCommandCode }) => {
+              rootMainLogger.info("Separate Guest S380 date catalog", {
+                cloudResult: key, outcome: catalog, vendorCode, catalogCommandCode,
+                cameras: cameras.length, partialHomeInventory,
+              });
+            }).catch(() => rootMainLogger.info("Separate Guest S380 date catalog", { outcome: "probe_failed" }));
+          }
+        }
         if (savedPushProbe && station === "s380" && reportedChannels.size === 1 && channel >= 0 && channel <= 99) {
           const active = this.guestPushProbe;
           if (active && (active.binding !== savedPushProbe.binding || active.camera !== device.device_sn ||

@@ -1,6 +1,6 @@
 import { buildCommandHeader } from "../utils";
 import { P2PClientProtocol } from "../session";
-import { CommandType, EncryptionType, InternalP2PCommandType, P2PDataType } from "../types";
+import { CommandType, EncryptionType, FilterStorageType, InternalP2PCommandType, P2PDataType } from "../types";
 
 const protocol = (): any => {
   const p = Object.create(P2PClientProtocol.prototype) as any;
@@ -59,6 +59,31 @@ it("allows only the exact camera's read on an authenticated Guest catalog sessio
   expect(() => sendCatalog("attached-camera", CommandType.CMD_DATABASE_DELETE)).toThrow("account and camera scope");
   expect(p.sendQueuedMessage).not.toHaveBeenCalled();
   sendCatalog();
+  expect(p.sendQueuedMessage).toHaveBeenCalledTimes(1);
+});
+
+it("enforces the verified list and exact dates on a Guest date query", () => {
+  const p = protocol();
+  const dateScope = { cameras: ["attached-camera", "another-shared-camera"], startDate: "20261211", endDate: "20261212" };
+  Object.assign(p, {
+    guestCatalogConnection: { camera: "attached-camera", expires: Date.now() + 60_000, dateScope },
+    sendQueue: [], sendQueuedMessage: jest.fn(), connected: true, gatewayNegotiations: 0,
+    encryption: EncryptionType.LEVEL_2,
+  });
+  const sendQuery = (cameras: string[], overrides = {}) => p.sendCommandWithStringPayload({
+    commandType: CommandType.CMD_SET_PAYLOAD, channel: 0,
+    value: JSON.stringify({ account_id: "account", mChannel: 0, cmd: CommandType.CMD_DATABASE,
+      payload: { cmd: CommandType.CMD_DATABASE_QUERY_BY_DATE, table: "history_record_info", payload: {
+        device_info: cameras.map(device_sn => ({ device_sn })), start_date: dateScope.startDate,
+        end_date: dateScope.endDate, start_time: "20261211000000",
+        count: 100, storage_cloud: FilterStorageType.LOCAL, ...overrides,
+      } } }),
+  });
+  expect(() => sendQuery([])).toThrow("account and camera scope");
+  expect(() => sendQuery(["attached-camera", "unshared-camera"])).toThrow("account and camera scope");
+  expect(() => sendQuery(dateScope.cameras, { end_date: "20261213" })).toThrow("account and camera scope");
+  expect(p.sendQueuedMessage).not.toHaveBeenCalled();
+  sendQuery(dateScope.cameras);
   expect(p.sendQueuedMessage).toHaveBeenCalledTimes(1);
 });
 
@@ -176,4 +201,24 @@ it("delivers S380 saved history when crop timestamps are missing", () => {
       picture: [expect.objectContaining({ picture_id: 7, event_time: null, start_time: null })],
     }),
   ], "synthetic", true);
+});
+
+it("converts the Guest date catalog's station-local timestamps using the requested offset", () => {
+  const p = protocol();
+  p.guestCatalogConnection = { dateScope: { stationOffset: "-05:00" } };
+  p.handleDataControl({
+    commandId: CommandType.CMD_DATABASE,
+    dataType: P2PDataType.CONTROL,
+    channel: 0,
+    signCode: 0,
+    data: Buffer.from(JSON.stringify({
+      cmd: CommandType.CMD_DATABASE_QUERY_BY_DATE,
+      mIntRet: 0, transaction: "fixture",
+      data: [{ start_time: "2026-12-11 07:32:15", end_time: "2026-12-11 07:32:23" }],
+    })),
+  });
+  expect(p.emit).toHaveBeenCalledWith("database query by date", 0, [expect.objectContaining({
+    start_time: new Date("2026-12-11T12:32:15Z"),
+    end_time: new Date("2026-12-11T12:32:23Z"),
+  })], "fixture");
 });

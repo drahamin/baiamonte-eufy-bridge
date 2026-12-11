@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { GuestDiscoveryProfile, guestOptions } from "../guestProfile";
+import { GuestDiscoveryProfile, guestOptions, parseGuestCatalogMinute } from "../guestProfile";
 import { MegaHTTPApi } from "../megaApi";
 import { ResponseErrorCode } from "../types";
 
@@ -50,11 +50,26 @@ describe("separate read-only Guest profile", () => {
       expect(login).toHaveBeenLastCalledWith("reader@example.test", "synthetic", "654321");
       expect(await profile.getClient()).toBeDefined();
       expect(login).toHaveBeenCalledTimes(2);
+      await fs.writeFile(file, JSON.stringify({ ...settings, guest_s380_date_catalog_minute: "2026-12-11T07:32-05:00" }));
+      expect((await profile.getClient())?.catalogMinute).toEqual({
+        startDate: "20261211", endDate: "20261212", targetMinute: Date.parse("2026-12-11T12:32:00Z"), stationOffset: "-05:00",
+      });
+      expect(login).toHaveBeenCalledTimes(2);
       const saved = await fs.readFile(path.join(dir, "guest-discovery-session.json"), "utf8");
       expect(saved).not.toContain("synthetic");
       expect(saved).not.toContain("654321");
+      await fs.rm(path.join(dir, "guest-discovery-session.json"));
+      await expect(profile.getClient()).resolves.toBeUndefined();
+      expect(login).toHaveBeenCalledTimes(2);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
   });
 });
+
+
+it.each(["2026-02-30T07:32-05:00", "2026-12-11T24:00Z", "2026-12-11T07:32", "2026-12-11T07:32:18Z"])(
+  "rejects an invalid or zone-free catalog minute (%s)", minute => {
+    expect(parseGuestCatalogMinute(minute)).toBeUndefined();
+  }
+);

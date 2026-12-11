@@ -3,11 +3,18 @@ import { P2PClientProtocol } from "../../p2p/session";
 import { CommandType } from "../../p2p/types";
 import { probeGuestS380Catalog } from "../guestS380Catalog";
 import { MegaHTTPApi } from "../megaApi";
+import { observeGuestSavedPush } from "../guestSavedPushProbe";
+import { PushNotificationService } from "../../push/service";
 
 jest.mock("../../p2p/session", () => ({
   P2PClientProtocol: jest.fn(),
   P2P_CONNECTION_TIMEOUT_MS: 45_000,
   S380_GUEST_CATALOG_CHANNEL: 255,
+  S380_GUEST_DATE_CHANNEL: 0,
+}));
+
+jest.mock("../../push/service", () => ({
+  PushNotificationService: { initialize: jest.fn() },
 }));
 
 const target = {
@@ -212,4 +219,111 @@ it("looks up the exact gateway cipher in the station's namespace using only the 
   expect(mega.getSecurityCiphers).toHaveBeenCalledTimes(1);
   expect(mega.getSecurityCiphers).toHaveBeenCalledWith([7], target.cipherSelector, target.stationSerial, "rsa", "station_sn");
   expect(session.sendCommandWithStringPayload).not.toHaveBeenCalled();
+});
+
+
+const dateScope = {
+  startDate: "20261211", endDate: "20261212", targetMinute: Date.parse("2026-12-11T12:32:00Z"),
+  cameras: [target.cameraSerial, "T8160FIXTURE002"],
+};
+const dateFolder = "/zx/hdd_data0/Camera02/202612/20261211073215/";
+const dateRecording = {
+  device_sn: target.cameraSerial, station_sn: target.stationSerial,
+  start_time: new Date("2026-12-11T12:32:15Z"), end_time: new Date("2026-12-11T12:32:30Z"),
+  frame_num: 100, folder_size: 100_000, storage_path: dateFolder + "20261211073215.zxvideo",
+  thumb_path: dateFolder + "snapshort.jpg",
+};
+it.each([
+  [[dateRecording], "target_clip_and_thumbnail_found"],
+  [[{ ...dateRecording, thumb_path: "/other/snapshort.jpg" }], "target_clip_found"],
+  [[{ ...dateRecording, device_sn: "T8160UNRELATED01" }], "response_scope_mismatch"],
+  [[{ ...dateRecording, station_sn: "T8030UNRELATED01" }], "response_scope_mismatch"],
+  [[dateRecording, dateRecording], "ambiguous_target"],
+  [[{ ...dateRecording, storage_path: undefined }], "target_not_found"],
+  [[{ ...dateRecording, device_sn: dateScope.cameras[1] }], "target_not_found"],
+])("checks a correlated date page against the Guest list and target minute", async (rows, catalog) => {
+  const mega = client();
+  const session = Object.assign(new EventEmitter(), {
+    connect: jest.fn(async () => undefined),
+    dispose: jest.fn(async () => undefined),
+    isConnected: () => true,
+    getGuestCatalogConnectionProgress: () => ({ cloudRouteCount: 1 }),
+    hasAuthenticatedGuestCatalogSession: () => true,
+    sendCommandWithStringPayload: jest.fn(({ value }) => {
+      const transaction = JSON.parse(value).payload.transaction;
+      session.emit("database query by date", 0, [], "different");
+      session.emit("database query by date", 0, rows, transaction);
+    }),
+  });
+  jest.mocked(P2PClientProtocol).mockReturnValue(session as unknown as P2PClientProtocol);
+  expect(await probeGuestS380Catalog(mega as unknown as MegaHTTPApi, target, dateScope)).toMatchObject({
+    key: "issued", catalog,
+  });
+  expect(session.sendCommandWithStringPayload).toHaveBeenCalledTimes(1);
+  const [{ commandType, value, channel }] = session.sendCommandWithStringPayload.mock.calls[0];
+  expect(commandType).toBe(CommandType.CMD_SET_PAYLOAD);
+  expect(channel).toBe(0);
+  expect(JSON.parse(value)).toMatchObject({
+    account_id: target.memberUserId, cmd: CommandType.CMD_DATABASE, mChannel: 0,
+    payload: { cmd: CommandType.CMD_DATABASE_QUERY_BY_DATE, table: "history_record_info",
+      payload: { device_info: dateScope.cameras.map(device_sn => ({ device_sn })),
+        start_date: dateScope.startDate, end_date: dateScope.endDate } },
+  });
+  expect(session.dispose).toHaveBeenCalledTimes(1);
+});
+it.each([[], ["T8160UNRELATED01"], [target.cameraSerial, target.cameraSerial]])(
+  "fails closed on missing, mismatched or duplicate date scope (%j)", async (...cameras) => {
+    const mega = client();
+    expect(await probeGuestS380Catalog(mega as unknown as MegaHTTPApi, target, {
+      ...dateScope, cameras: cameras as string[],
+    })).toEqual({ key: "invalid_camera_scope" });
+    expect(mega.getGuestStationConnectionKey).not.toHaveBeenCalled();
+  }
+);
+
+
+it("keeps the registered push socket open while a separate Guest HomeBase session reads and closes", async () => {
+  const mega = Object.assign(client(), {
+    hasValidSession: () => true, registerPushToken: jest.fn().mockResolvedValue({ code: 0 }),
+  });
+  const push = Object.assign(new EventEmitter(), {
+    open: jest.fn().mockResolvedValue({}),
+    close: jest.fn(),
+  });
+  jest.mocked(PushNotificationService.initialize).mockResolvedValue(push as unknown as PushNotificationService);
+  const onRegistered = jest.fn();
+  const onNotification = jest.fn();
+  const controller = new AbortController();
+  const exact = { camera: target.cameraSerial, station: target.stationSerial, channel: target.channel };
+  const observation = observeGuestSavedPush(mega as unknown as MegaHTTPApi, exact, () => false, controller.signal,
+    { minutes: 60, onRegistered, onNotification });
+  try {
+    await Promise.resolve();
+    push.emit("connect", "fixture-notification-key");
+    await Promise.resolve();
+    expect(onRegistered).toHaveBeenCalledTimes(1);
+    const catalog = Object.assign(new EventEmitter(), {
+      connect: jest.fn(async () => undefined),
+      dispose: jest.fn(async () => undefined),
+      isConnected: () => true,
+      getGuestCatalogConnectionProgress: () => ({ cloudRouteCount: 1 }),
+      hasAuthenticatedGuestCatalogSession: () => true,
+      sendCommandWithStringPayload: jest.fn(({ value }) => {
+        const transaction = JSON.parse(value).payload.transaction;
+        catalog.emit("database query by date", 0, [dateRecording], transaction);
+      }),
+    });
+    jest.mocked(P2PClientProtocol).mockReturnValue(catalog as unknown as P2PClientProtocol);
+    await expect(probeGuestS380Catalog(mega as unknown as MegaHTTPApi, target, dateScope)).resolves.toMatchObject({
+      catalog: "target_clip_and_thumbnail_found",
+    });
+    expect(catalog.dispose).toHaveBeenCalledTimes(1);
+    expect(push.close).not.toHaveBeenCalled();
+    push.emit("message", { device_sn: exact.camera, station_sn: exact.station, channel: exact.channel, event_time: Date.now() });
+    expect(onNotification).toHaveBeenCalledTimes(1);
+    expect(mega.registerPushToken).toHaveBeenCalledTimes(1);
+  } finally {
+    controller.abort();
+    await observation;
+  }
 });

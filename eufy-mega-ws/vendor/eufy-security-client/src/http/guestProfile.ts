@@ -45,10 +45,29 @@ export interface GuestPushProbeOptions {
   minutes: number;
 }
 
+export interface GuestCatalogMinute {
+  startDate: string;
+  endDate: string;
+  targetMinute: number;
+  stationOffset?: string;
+}
+
+export function parseGuestCatalogMinute(value: unknown): GuestCatalogMinute | undefined {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return undefined;
+  const day = value.slice(0, 10);
+  const midnight = Date.parse(day + "T00:00:00Z");
+  const targetMinute = Date.parse(value);
+  if (!Number.isFinite(midnight) || !Number.isFinite(targetMinute) ||
+      new Date(midnight).toISOString().slice(0, 10) !== day || value.slice(11, 13) > "23") return undefined;
+  const end = new Date(midnight + 86_400_000).toISOString().slice(0, 10);
+  return { startDate: day.replace(/-/g, ""), endDate: end.replace(/-/g, ""), targetMinute, stationOffset: value.slice(16) };
+}
+
 interface GuestProfileSession {
   client: MegaHTTPApi;
   camera: string;
   savedPushProbe?: GuestPushProbeOptions;
+  catalogMinute?: GuestCatalogMinute;
 }
 
 /** The optional Guest account has its own session and login challenge. */
@@ -105,7 +124,15 @@ export class GuestDiscoveryProfile {
         }
       }
       if (state?.session) mega.restoreSession(state.session);
-      if (state?.status === "ready" && mega.hasValidSession()) return ready;
+      const catalogConfigured = typeof raw.guest_s380_date_catalog_minute === "string" &&
+        raw.guest_s380_date_catalog_minute !== "";
+      const restored = state?.status === "ready" && mega.hasValidSession();
+      if (catalogConfigured) {
+        if (!restored) { status("catalog_requires_existing_session"); return undefined; }
+        ready.catalogMinute = parseGuestCatalogMinute(raw.guest_s380_date_catalog_minute);
+        if (!ready.catalogMinute) status("catalog_minute_invalid");
+      }
+      if (restored) return ready;
       if (state?.status !== "verification_required") {
         await mega.estimateDomain();
         await mega.keyExchange(mega.clusterHost("openapi"));
