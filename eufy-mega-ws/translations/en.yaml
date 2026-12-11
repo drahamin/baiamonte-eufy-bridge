@@ -32,6 +32,9 @@ configuration:
   guest_saved_push_probe:
     name: Guest saved-event push check
     description: Register a separate Guest notification listener once per bridge run. Leave off outside the diagnostic window.
+  guest_classic_video_probe:
+    name: Guest classic video history check
+    description: Query one shared camera's classic cloud video history once using an existing Guest session. Reports metadata only.
   guest_s380_date_catalog_minute:
     name: Guest S380 catalog minute
     description: One saved-event minute as ISO 8601 with time zone. Blank disables this read-only diagnostic.

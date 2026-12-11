@@ -356,6 +356,7 @@ export interface MegaTransitionHost {
 export class MegaTransition {
   private guestPushProbeAttempted = false;
   private guestDateProbeAttempted = false;
+  private guestClassicVideoProbeAttempted = false;
   private guestPushProbe?: {
     binding: string; camera: string; station: string; channel: number; abort: AbortController;
   };
@@ -582,6 +583,21 @@ export class MegaTransition {
     };
     rootMainLogger.info("Separate Guest camera discovery", { status: "discovered" });
     if (profile.savedPushProbe || profile.catalogMinute) return [...primary, guest];
+    if (profile.classicVideoProbe) {
+      if (!this.guestClassicVideoProbeAttempted) {
+        this.guestClassicVideoProbeAttempted = true;
+        try {
+          const { rows, ...outcome } = await profile.client.probeGuestClassicVideoEvents(guest.device_sn, guest.house_id);
+          const { count, exact, local, cover, clipLocator } = latestSharedLocalEvent({ event_infos: rows }, guest.device_sn, Math.trunc(Date.now() / 1000));
+          rootMainLogger.info("Separate Guest classic video history", {
+            ...outcome, count, exact, local, hasStill: Boolean(cover), clipLocator: clipLocator ?? "none",
+          });
+        } catch {
+          rootMainLogger.info("Separate Guest classic video history", { outcome: "unavailable" });
+        }
+      }
+      return [...primary, guest];
+    }
     try {
       const raw = await profile.client.getGuestLocalEventHistory(guest.device_sn, guest.house_id);
       const { cover, clipLocator, ...counts } = latestSharedLocalEvent(raw, guest.device_sn, Math.trunc(Date.now() / 1000));
