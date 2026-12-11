@@ -815,6 +815,27 @@ export const summarizeMegaHouseInventory = (value: unknown): MegaHouseInventoryS
   };
 };
 
+const GUEST_EVENT_FIELDS = "house_id|device_sns?|station_sns?|start_time|end_time|transaction|storage|categories|category|id_type|num|id|is_favorite|shared|pullup|exclude_guest|add_pns";
+const GUEST_EVENT_FIELD_NAME = new RegExp(
+  `\\b(?:param(?:eter)?|field|argument|invalid|missing|required|unknown|unsupported)(?:\\s*[:=]\\s*|\\s+)["'\x60]?(${GUEST_EVENT_FIELDS})\\b` +
+  `|["'\x60]?(\\b(?:${GUEST_EVENT_FIELDS})\\b)["'\x60]?\\s+(?:is\\s+)?(?:invalid|missing|required|unsupported)\\b`,
+);
+
+/** Return only fixed labels from the vendor's untrusted message. */
+function describeRejection(result: MegaResult): { field?: string; reason?: string } {
+  const message = typeof result.msg === "string" ? result.msg.slice(0, 256).toLowerCase() : "";
+  const match = GUEST_EVENT_FIELD_NAME.exec(message);
+  const field = match?.[1] ?? match?.[2];
+  const summary: { field?: string; reason?: string } = field ? { field } : {};
+  if (result.code !== ResponseErrorCode.CODE_INPUT_PARAM_INVALID) return summary;
+  let reason = "invalid_input";
+  if (/\b(?:out of range|outside (?:the )?range)\b/.test(message)) reason = "out_of_range";
+  else if (/\b(?:type mismatch|invalid type|wrong type)\b/.test(message)) reason = "type_mismatch";
+  else if (field && /\b(?:missing|required)\b/.test(message)) reason = "missing_field";
+  else if (field && /\b(?:unsupported|unknown)\b/.test(message)) reason = "unsupported_field";
+  return { ...summary, reason };
+}
+
 /** HTTP status of a parsed gateway response, kept outside the result so result shapes are unchanged. */
 const megaResponseStatus = new WeakMap<object, number>();
 
@@ -1191,23 +1212,24 @@ export class MegaHTTPApi {
     payload: unknown,
     signal?: AbortSignal,
     expectedAuthToken?: string,
-    extraHeaders: Record<string, string> = {}
+    extraHeaders: Record<string, string> = {},
+    singleAttempt = false,
   ): Promise<{ result: MegaResult; identity: MegaIdentity }> {
     const openapiHost = this.isSecurityAppHost(host) ? host : this.clusterHost("openapi");
 
     for (let attempt = 0; attempt < 2; attempt++) {
       signal?.throwIfAborted();
       if (expectedAuthToken !== undefined && expectedAuthToken !== this.authToken) throw new Error("Security request authentication changed");
-      const identity = await this.keyExchange(openapiHost, signal);
+      const identity = await this.keyExchange(openapiHost, signal, singleAttempt);
       signal?.throwIfAborted();
       if (expectedAuthToken !== undefined && expectedAuthToken !== this.authToken) throw new Error("Security request authentication changed");
-      const result = await this.signedPost(host, path, payload, identity, undefined, signal, expectedAuthToken, extraHeaders);
+      const result = await this.signedPost(host, path, payload, identity, undefined, signal, expectedAuthToken, extraHeaders, singleAttempt);
       if (expectedAuthToken !== undefined && expectedAuthToken !== this.authToken) throw new Error("Security request authentication changed");
       const identityRejected =
         result.code === ResponseErrorCode.CODE_NEED_NEGOTIATE_KEY ||
         result.code === ResponseErrorCode.CODE_SIGNATURE_ERROR || [403, 463].includes(result.code);
 
-      if (!identityRejected || attempt === 1) return { result, identity };
+      if (singleAttempt || !identityRejected || attempt === 1) return { result, identity };
 
       rootHTTPLogger.info("MegaApi retrying request after fresh key exchange", {
         host,
@@ -1350,8 +1372,7 @@ export class MegaHTTPApi {
     const status = megaResponseStatus.get(result);
     const vendorCode = Number.isSafeInteger(result.code) ? result.code : undefined;
     if (status !== 200 || vendorCode !== 0) {
-      const message = typeof result.msg === "string" ? result.msg.slice(0, 256).toLowerCase() : "";
-      const field = /\b(house_id|device_sn|station_sn|start_time|end_time|transaction|storage|id_type|num)\b/.exec(message)?.[0];
+      const { field } = describeRejection(result);
       return { stage: "catalog", status, vendorCode, envelope: "missing", ...(field ? { field } : {}) };
     }
     let data: unknown = result.data;
@@ -1365,7 +1386,7 @@ export class MegaHTTPApi {
   }
 
   /** Read the signed-in account's saved event metadata for a single Guest camera. */
-  public async getGuestLocalEventHistory(serial: string, houseId?: string): Promise<unknown> {
+  public async getGuestLocalEventHistory(serial: string, houseId?: string, singleAttempt = false): Promise<unknown> {
     const token = this.authToken;
     if (!token || !this.hasValidSession() || !/^[A-Z0-9]{8,32}$/.test(serial))
       throw new Error("Guest saved events require a scoped authenticated camera");
@@ -1374,19 +1395,25 @@ export class MegaHTTPApi {
       throw new Error("Unsupported event service region");
     const end = Math.trunc(Date.now() / 1000);
     const home = houseId && /^[a-zA-Z0-9_-]{1,128}$/.test(houseId) ? houseId : undefined;
-    const { result, identity } = await this.callWithIdentity(host, "/app/events/list", {
+    const payload = {
       device_sns: [serial], station_sns: [], start_time: end - 7 * 86400, end_time: end,
       ...(home ? { house_id: home } : {}),
       num: 40, id: 0, id_type: 1, is_favorite: false,
       storage: StorageType.NONE, shared: true, pullup: true, exclude_guest: false, transaction: 0,
       categories: [], add_pns: [],
-    }, AbortSignal.timeout(12_000), token, { category: "eufy_security" });
-    if (result.code !== 0) {
-      const message = typeof result.msg === "string" ? result.msg.slice(0, 256).toLowerCase() : "";
-      const field = /\b(house_id|device_sns|station_sns|start_time|end_time|transaction|storage|categories|category)\b/.exec(message)?.[0];
+    };
+    const signal = AbortSignal.timeout(12_000);
+    const headers = { category: "eufy_security" };
+    const { result, identity } = singleAttempt
+      ? await this.callWithIdentity(host, "/app/events/list", payload, signal, token, headers, true)
+      : await this.callWithIdentity(host, "/app/events/list", payload, signal, token, headers);
+    const httpStatus = megaResponseStatus.get(result);
+    if (result.code !== 0 || (singleAttempt && httpStatus !== 200)) {
       rootHTTPLogger.info("Guest app event-list request rejected", {
+        ...(singleAttempt ? { probe: true } : {}),
+        ...(httpStatus !== undefined ? { httpStatus } : {}),
         vendorCode: Number.isSafeInteger(result.code) ? result.code : null,
-        ...(field ? { field } : {}),
+        ...describeRejection(result),
       });
       throw new Error("Guest saved event lookup was rejected");
     }

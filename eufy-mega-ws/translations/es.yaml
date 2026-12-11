@@ -17,6 +17,9 @@ configuration:
   guest_saved_push_probe:
     name: Comprobar notificaciones de grabaciones como invitado
     description: Registra un receptor de notificaciones de invitado por cada inicio del puente. Déjalo desactivado fuera del diagnóstico.
+  guest_regional_history_probe:
+    name: Consulta regional de historial para invitados
+    description: Consulta una vez el historial en la nube de una cámara compartida con una sesión de invitado existente. Solo informa metadatos.
   guest_classic_video_probe:
     name: Historial clásico de vídeo para invitados
     description: Consulta una vez el historial clásico de vídeo en la nube de una cámara compartida con una sesión de invitado existente. Solo informa metadatos.

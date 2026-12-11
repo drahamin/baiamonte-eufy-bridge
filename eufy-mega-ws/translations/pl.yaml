@@ -17,6 +17,9 @@ configuration:
   guest_saved_push_probe:
     name: Sprawdź powiadomienia gościa o nagraniach
     description: Rejestruje oddzielnego odbiorcę powiadomień gościa przy każdym uruchomieniu mostka. Poza diagnostyką pozostaw wyłączone.
+  guest_regional_history_probe:
+    name: Sprawdzenie regionalnej historii gościa
+    description: Jednorazowo sprawdza historię w chmurze jednej udostępnionej kamery za pomocą istniejącej sesji gościa. Raportuje tylko metadane.
   guest_classic_video_probe:
     name: Klasyczna historia nagrań dla gości
     description: Jednorazowo sprawdza klasyczną historię nagrań w chmurze dla jednej udostępnionej kamery przy użyciu istniejącej sesji gościa. Raportuje tylko metadane.

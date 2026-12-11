@@ -17,6 +17,9 @@ configuration:
   guest_saved_push_probe:
     name: Verificar notificações de gravação como convidado
     description: Registra um receptor de notificações de convidado a cada início da ponte. Mantenha desativado fora do diagnóstico.
+  guest_regional_history_probe:
+    name: Verificação regional de histórico para convidados
+    description: Consulta uma vez o histórico na nuvem de uma câmera compartilhada usando uma sessão de convidado existente. Informa apenas metadados.
   guest_classic_video_probe:
     name: Histórico clássico de vídeo para convidados
     description: Consulta uma vez o histórico clássico de vídeo na nuvem de uma câmera compartilhada usando uma sessão de convidado existente. Informa apenas metadados.

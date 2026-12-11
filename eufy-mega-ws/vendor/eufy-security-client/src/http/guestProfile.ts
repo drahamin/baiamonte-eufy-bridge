@@ -69,6 +69,7 @@ interface GuestProfileSession {
   savedPushProbe?: GuestPushProbeOptions;
   catalogMinute?: GuestCatalogMinute;
   classicVideoProbe?: true;
+  regionalHistoryProbe?: true;
 }
 
 /** The optional Guest account has its own session and login challenge. */
@@ -128,6 +129,13 @@ export class GuestDiscoveryProfile {
       const catalogConfigured = typeof raw.guest_s380_date_catalog_minute === "string" &&
         raw.guest_s380_date_catalog_minute !== "";
       const restored = state?.status === "ready" && mega.hasValidSession();
+      if (raw.guest_regional_history_probe === true) {
+        if (!restored || catalogConfigured || ready.savedPushProbe || raw.guest_classic_video_probe === true) {
+          status("regional_history_probe_unavailable");
+          return undefined;
+        }
+        return { ...ready, regionalHistoryProbe: true };
+      }
       if (raw.guest_classic_video_probe === true) {
         if (!restored || catalogConfigured || ready.savedPushProbe) {
           status("classic_video_probe_unavailable");

@@ -1,3 +1,8 @@
+## 1.6.186 — Explain Guest saved-event request rejections
+
+- Report explicitly named Guest saved-event fields and fixed invalid-input categories, without copying any vendor text.
+- Add an opt-in check that sends one regional Guest history request with a restored session and logs metadata only.
+
 ## 1.6.185 — Send the classic Guest cloud check as a signed request
 
 - Send the classic Guest history request through the same signed, encrypted security-gateway transport as the native cipher read, using the existing Guest session and decrypting the response with the gateway identity.

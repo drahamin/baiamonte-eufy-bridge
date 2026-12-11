@@ -17,6 +17,9 @@ configuration:
   guest_saved_push_probe:
     name: Gastmeldingen voor opnamen controleren
     description: Registreert bij elke start van de bridge een aparte ontvanger voor gastmeldingen. Buiten de diagnose uitgeschakeld laten.
+  guest_regional_history_probe:
+    name: Regionale geschiedeniscontrole voor gasten
+    description: Vraagt de cloudgeschiedenis voor één gedeelde camera eenmaal op met een bestaande gastsessie. Rapporteert alleen metadata.
   guest_classic_video_probe:
     name: Klassieke videogeschiedenis voor gasten
     description: Vraagt de klassieke videogeschiedenis in de cloud voor één gedeelde camera eenmaal op via een bestaande gastsessie. Rapporteert alleen metadata.

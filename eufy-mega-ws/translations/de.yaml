@@ -17,6 +17,9 @@ configuration:
   guest_saved_push_probe:
     name: Gast-Benachrichtigungen zu Aufzeichnungen prüfen
     description: Registriert pro Bridge-Start einen separaten Gast-Empfänger. Außerhalb der Diagnose ausgeschaltet lassen.
+  guest_regional_history_probe:
+    name: Regionale Gastverlaufsprüfung
+    description: Fragt den Cloud-Verlauf einer freigegebenen Kamera einmal mit einer bestehenden Gastsitzung ab. Meldet nur Metadaten.
   guest_classic_video_probe:
     name: Klassischer Videoverlauf für Gäste
     description: Fragt den klassischen Cloud-Videoverlauf einer freigegebenen Kamera einmalig mit einer bestehenden Gastsitzung ab. Meldet nur Metadaten.

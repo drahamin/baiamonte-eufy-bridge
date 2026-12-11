@@ -357,6 +357,7 @@ export class MegaTransition {
   private guestPushProbeAttempted = false;
   private guestDateProbeAttempted = false;
   private guestClassicVideoProbeAttempted = false;
+  private guestRegionalHistoryProbeAttempted = false;
   private guestPushProbe?: {
     binding: string; camera: string; station: string; channel: number; abort: AbortController;
   };
@@ -598,18 +599,26 @@ export class MegaTransition {
       }
       return [...primary, guest];
     }
+    if (this.guestRegionalHistoryProbeAttempted) return [...primary, guest];
+    if (profile.regionalHistoryProbe) this.guestRegionalHistoryProbeAttempted = true;
     try {
-      const raw = await profile.client.getGuestLocalEventHistory(guest.device_sn, guest.house_id);
+      const raw = profile.regionalHistoryProbe
+        ? await profile.client.getGuestLocalEventHistory(guest.device_sn, guest.house_id, true)
+        : await profile.client.getGuestLocalEventHistory(guest.device_sn, guest.house_id);
       const { cover, clipLocator, ...counts } = latestSharedLocalEvent(raw, guest.device_sn, Math.trunc(Date.now() / 1000));
       rootMainLogger.info("Separate Guest saved-event history", {
+        ...(profile.regionalHistoryProbe ? { probe: true } : {}),
         status: "read", route: "app_event_list", ...counts, homeScoped: !!guest.house_id, hasStill: !!cover, clipLocator: clipLocator ?? "none",
       });
-      if (cover) {
+      if (cover && !profile.regionalHistoryProbe) {
         guest.cover_path = cover.path;
         guest.cover_time = cover.time;
       }
     } catch {
-      rootMainLogger.info("Separate Guest saved-event history", { status: "unavailable" });
+      rootMainLogger.info("Separate Guest saved-event history", {
+        ...(profile.regionalHistoryProbe ? { probe: true } : {}),
+        status: "unavailable", route: "app_event_list", homeScoped: Boolean(guest.house_id),
+      });
     }
     return [...primary, guest];
   }
