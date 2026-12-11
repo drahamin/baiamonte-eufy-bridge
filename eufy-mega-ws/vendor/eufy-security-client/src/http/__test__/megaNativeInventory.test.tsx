@@ -540,6 +540,31 @@ it("passes the discovered Guest Home selector along with the exact camera", asyn
   expect(call.mock.lastCall?.[2].device_sns).toEqual([sharedGuest.device_sn]);
 });
 
+it.each([
+  ["names a request field outside the old list", { code: 10000, msg: "Param exclude_guest invalid" },
+    { vendorCode: 10000, field: "exclude_guest", reason: "invalid_input" }],
+  ["keeps only fixed categories for alphabetic private values", { code: 10000, msg: "Invalid label PRIVATEALPHA for shared home Oak Lane" },
+    { vendorCode: 10000, reason: "invalid_input" }],
+  ["recognizes an explicit field and type error", { code: 10000, msg: "field:device_sns wrong type at label PRIVATEALPHA" },
+    { vendorCode: 10000, field: "device_sns", reason: "type_mismatch" }],
+  ["uses a fixed category on a long unclassified message", { code: 10000, msg: "privatealpha ".repeat(80) },
+    { vendorCode: 10000, reason: "invalid_input" }],
+  ["gives no reason text for other vendor codes", { code: 4404, msg: "Param storage invalid" },
+    { vendorCode: 4404, field: "storage" }],
+])("logs a fixed rejection summary that %s", async (_name, result, expected) => {
+  const api = Object.create(MegaHTTPApi.prototype) as MegaHTTPApi;
+  Object.assign(api, {
+    authToken: "fixture",
+    hasValidSession: () => true,
+    clusterHost: (service: string) => `app-${service}-us-pr.eufy.com`,
+    callWithIdentity: jest.fn().mockResolvedValue({ result, identity: {} }),
+  });
+  mockLogger.info.mockClear();
+  await expect(api.getGuestLocalEventHistory(sharedGuest.device_sn)).rejects.toThrow("rejected");
+  expect(mockLogger.info).toHaveBeenCalledWith("Guest app event-list request rejected", expected);
+  expect(JSON.stringify(mockLogger.info.mock.calls)).not.toMatch(/privatealpha|oak lane/i);
+});
+
 it("scopes the saved-event request to the discovered Home and filters unrelated cameras", async () => {
   const api = Object.create(HTTPApi.prototype) as HTTPApi;
   api.setSharedGuestHomes(new Map([[sharedGuest.device_sn, "guest-home"]]));
@@ -626,5 +651,52 @@ it("runs the classic Guest cloud probe once without publishing the returned evid
   expect(client.getGuestLocalEventHistory).not.toHaveBeenCalled();
   expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest classic video history",
     expect.objectContaining({ received: 2, arrayFound: true, exact: 1, local: 1, count: 1, hasStill: true }));
+  expect(JSON.stringify(mockLogger.info.mock.calls)).not.toContain("private.jpg");
+});
+
+
+it("does not retry the regional catalog after a vendor identity rejection", async () => {
+  const api = Object.create(MegaHTTPApi.prototype) as MegaHTTPApi;
+  const identity = {};
+  const exchange = jest.fn().mockResolvedValue(identity);
+  const post = jest.fn().mockResolvedValue({ code: 4404, msg: "identity rejected" });
+  Object.assign(api, {
+    authToken: "guest-fixture",
+    hasValidSession: () => true,
+    clusterHost: (service: string) => `app-${service}-us-pr.eufy.com`,
+    keyExchange: exchange,
+    signedPost: post,
+  });
+  await expect(api.getGuestLocalEventHistory(sharedGuest.device_sn, "guest-home", true)).rejects.toThrow("rejected");
+  expect(exchange).toHaveBeenCalledTimes(1);
+  expect(exchange).toHaveBeenCalledWith("app-openapi-us-pr.eufy.com", expect.any(AbortSignal), true);
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(post).toHaveBeenCalledWith("app-event-us-pr.eufy.com", "/app/events/list",
+    expect.objectContaining({ device_sns: [sharedGuest.device_sn], station_sns: [], house_id: "guest-home" }),
+    identity, undefined, expect.any(AbortSignal), "guest-fixture", { category: "eufy_security" }, true);
+});
+
+it("runs the regional Guest check once and does not publish evidence or resume polling when disarmed", async () => {
+  const transition = new MegaTransition(host);
+  const local = { device_sn: sharedGuest.device_sn, storage_type: 1,
+    start_time: Math.trunc(Date.now() / 1000) - 30, thumb_path: "https://images.eufy.com/private.jpg" };
+  const client = {
+    getSharedHomeScopesDecrypted: async () => ({ house_infos: [] }),
+    getSharedHomeInventoryDecrypted: async () => ({ devices: [sharedGuest] }),
+    getDeviceRelationsDecrypted: async () => ({ devices: [] }),
+    getGuestLocalEventHistory: jest.fn().mockResolvedValue({ event_infos: [local] }),
+  };
+  let armed = true;
+  Object.assign(transition, {
+    guestProfile: { getClient: async () => ({ client, regionalHistoryProbe: armed, camera: sharedGuest.device_name.toLowerCase() }) },
+  });
+  expect((await transition.getSharedGuestCameras())[0].cover_path).toBe("");
+  await transition.getSharedGuestCameras();
+  armed = false;
+  await transition.getSharedGuestCameras();
+  expect(client.getGuestLocalEventHistory).toHaveBeenCalledTimes(1);
+  expect(client.getGuestLocalEventHistory).toHaveBeenCalledWith(sharedGuest.device_sn, undefined, true);
+  expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest saved-event history",
+    expect.objectContaining({ probe: true, exact: 1, local: 1, count: 1, hasStill: true }));
   expect(JSON.stringify(mockLogger.info.mock.calls)).not.toContain("private.jpg");
 });

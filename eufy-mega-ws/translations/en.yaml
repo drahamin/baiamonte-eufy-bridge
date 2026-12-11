@@ -32,6 +32,9 @@ configuration:
   guest_saved_push_probe:
     name: Guest saved-event push check
     description: Register a separate Guest notification listener once per bridge run. Leave off outside the diagnostic window.
+  guest_regional_history_probe:
+    name: Guest regional history check
+    description: Queries cloud history once for one shared camera using a restored Guest session. Reports metadata only.
   guest_classic_video_probe:
     name: Guest classic video history check
     description: Query one shared camera's classic cloud video history once using an existing Guest session. Reports metadata only.

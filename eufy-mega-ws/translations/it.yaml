@@ -17,6 +17,9 @@ configuration:
   guest_saved_push_probe:
     name: Verifica notifiche delle registrazioni come ospite
     description: Registra un ricevitore di notifiche ospite a ogni avvio del bridge. Lasciare disattivato al di fuori della diagnosi.
+  guest_regional_history_probe:
+    name: Controllo regionale della cronologia ospite
+    description: Consulta una volta la cronologia nel cloud di una videocamera condivisa con una sessione ospite esistente. Riporta solo i metadati.
   guest_classic_video_probe:
     name: Cronologia video classica per gli ospiti
     description: Consulta una sola volta la cronologia video classica nel cloud di una videocamera condivisa usando una sessione ospite esistente. Riporta solo i metadati.

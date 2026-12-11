@@ -58,6 +58,9 @@ describe("separate read-only Guest profile", () => {
       await fs.writeFile(file, JSON.stringify({ ...settings, guest_classic_video_probe: true }));
       expect((await profile.getClient())?.classicVideoProbe).toBe(true);
       expect(login).toHaveBeenCalledTimes(2);
+      await fs.writeFile(file, JSON.stringify({ ...settings, guest_regional_history_probe: true }));
+      expect((await profile.getClient())?.regionalHistoryProbe).toBe(true);
+      expect(login).toHaveBeenCalledTimes(2);
       const saved = await fs.readFile(path.join(dir, "guest-discovery-session.json"), "utf8");
       expect(saved).not.toContain("synthetic");
       expect(saved).not.toContain("654321");
