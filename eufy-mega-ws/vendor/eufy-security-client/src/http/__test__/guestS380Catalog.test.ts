@@ -12,6 +12,7 @@ jest.mock("../../p2p/session", () => ({
 const target = {
   stationSerial: "T8030FIXTURE001", cameraSerial: "T8160FIXTURE001", channel: 2,
   p2pDid: "fixture-p2p-id", cloudRoute: "fixture-route", memberUserId: "guest-fixture", memberType: 0,
+  cipherSelector: "station-cipher-fixture",
 };
 const key = { key: "fixture-connection-key", expires: Date.now() + 120_000 };
 const record = {
@@ -21,6 +22,7 @@ const record = {
 const client = () => ({
   getGuestStationConnectionKey: jest.fn<Promise<typeof key | undefined>, [string, string?]>().mockResolvedValue(key),
   isAuthenticatedMember: jest.fn((user: unknown) => user === target.memberUserId),
+  getSecurityCiphers: jest.fn(),
 });
 
 beforeEach(() => jest.clearAllMocks());
@@ -32,8 +34,11 @@ it("asks only for the exact station key and stops on a missing key or unverified
   expect(await probeGuestS380Catalog(mega as unknown as MegaHTTPApi, { ...target, memberType: undefined })).toEqual({
     key: "issued", catalog: "station_membership_unverified",
   });
+  expect(await probeGuestS380Catalog(mega as unknown as MegaHTTPApi, { ...target, cipherSelector: undefined })).toEqual({
+    key: "issued", catalog: "cipher_selector_missing",
+  });
   expect(mega.getGuestStationConnectionKey.mock.calls).toEqual([
-    [target.stationSerial, undefined], [target.stationSerial, undefined],
+    [target.stationSerial, undefined], [target.stationSerial, undefined], [target.stationSerial, undefined],
   ]);
   expect(P2PClientProtocol).not.toHaveBeenCalled();
 });
@@ -146,10 +151,39 @@ it.each([
     jest.mocked(P2PClientProtocol).mockReturnValue(session as unknown as P2PClientProtocol);
     const result = probeGuestS380Catalog(mega as unknown as MegaHTTPApi, target);
     await jest.advanceTimersByTimeAsync(duration);
-    expect(await result).toEqual({ key: "issued", catalog, progress });
+    expect(await result).toEqual({
+      key: "issued", catalog, progress: connected ? { ...progress, cipherLookup: "not_requested" } : progress,
+    });
     expect(session.sendCommandWithStringPayload).not.toHaveBeenCalled();
     expect(session.dispose).toHaveBeenCalledTimes(1);
   } finally {
     jest.useRealTimers();
   }
+});
+
+it("looks up the exact gateway cipher in the station's namespace using only the Guest client", async () => {
+  const mega = client();
+  mega.getSecurityCiphers.mockResolvedValue({ 7: { cipher_id: 7, private_key: "fixture-cipher" } });
+  const session = {
+    connect: jest.fn(async () => {
+      const [, api] = jest.mocked(P2PClientProtocol).mock.calls[0];
+      await expect(api.getCipher(7, target.memberUserId, target.stationSerial, "rsa")).resolves.toMatchObject({
+        cipher_id: 7, private_key: "fixture-cipher",
+      });
+      await expect(api.getCipher(7, "different-account", target.stationSerial, "rsa")).resolves.toMatchObject({
+        private_key: "",
+      });
+    }),
+    dispose: jest.fn(async () => undefined),
+    isConnected: () => false,
+    isConnecting: () => false,
+    hasAuthenticatedGuestCatalogSession: () => false,
+    getGuestCatalogConnectionProgress: () => ({ cloudRouteCount: 3 }),
+    sendCommandWithStringPayload: jest.fn(),
+  };
+  jest.mocked(P2PClientProtocol).mockReturnValue(session as unknown as P2PClientProtocol);
+  await probeGuestS380Catalog(mega as unknown as MegaHTTPApi, target);
+  expect(mega.getSecurityCiphers).toHaveBeenCalledTimes(1);
+  expect(mega.getSecurityCiphers).toHaveBeenCalledWith([7], target.cipherSelector, target.stationSerial, "rsa", "station_sn");
+  expect(session.sendCommandWithStringPayload).not.toHaveBeenCalled();
 });

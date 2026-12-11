@@ -604,6 +604,7 @@ export class MegaTransition {
       memberType: unknown;
       memberUserId: unknown;
       membershipConflict: boolean;
+      cipherSelector?: string;
     }[] = [];
     const houseLinks: { entries: unknown[]; scope?: string }[] = [];
     const recordParents = (row: Record<string, unknown>): void => {
@@ -655,6 +656,9 @@ export class MegaTransition {
             const members = [recordOf(row.member), recordOf(outer.member)];
             const roles = new Set(members.map(member => member.member_type).filter(role => role !== undefined));
             const users = new Set(members.map(member => member.member_user_id).filter(user => user !== undefined && user !== ""));
+            const cipherSelectors = new Set(members.map(member => member.admin_user_id).filter(
+              (id): id is string => typeof id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(id)
+            ));
             inventoryDevices.push({
               serial: row.device_sn,
               home: scope ?? statedHome,
@@ -668,6 +672,7 @@ export class MegaTransition {
               memberType: roles.size === 1 ? [...roles][0] : undefined,
               memberUserId: users.size === 1 ? [...users][0] : undefined,
               membershipConflict: roles.size > 1 || users.size > 1,
+              cipherSelector: cipherSelectors.size === 1 ? [...cipherSelectors][0] : undefined,
             });
           }
           if (!matchesCamera) continue;
@@ -766,12 +771,15 @@ export class MegaTransition {
             const conflict = routes.some(row => row.membershipConflict ||
               (row.memberType !== undefined && row.memberType !== 0) ||
               (row.memberUserId !== undefined && !mega.isAuthenticatedMember(row.memberUserId)));
-            const member = conflict ? undefined :
-              routes.find(row => row.memberType === 0 && mega.isAuthenticatedMember(row.memberUserId));
+            const members = conflict ? [] :
+              routes.filter(row => row.memberType === 0 && mega.isAuthenticatedMember(row.memberUserId));
+            const member = members[0];
+            const selectors = new Set(members.flatMap(row => row.cipherSelector ? [row.cipherSelector] : []));
             void probeGuestS380Catalog(mega, {
               stationSerial: parent, cameraSerial: device.device_sn, channel,
               p2pDid: selected.p2pDid, cloudRoute: selected.route, category,
               memberType: member?.memberType, memberUserId: member?.memberUserId,
+              cipherSelector: selectors.size === 1 ? [...selectors][0] : undefined,
             }).then(({ key, catalog, vendorCode, progress }) => {
               rootMainLogger.info("Separate Guest S380 catalog probe", { cloudResult: key, outcome: catalog, vendorCode, ...progress });
             }).catch(() => {

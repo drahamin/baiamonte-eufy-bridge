@@ -100,6 +100,14 @@ describe("native security cipher transport", () => {
     expect(seen).toHaveLength(2);
     expect(api.nativeCipherCache.keys().next().value).toContain(kind === "rsa" ? '"sn"' : '"station_sn"');
   });
+  it("allows the station-scoped RSA request without changing the signed-in token", async () => {
+    const seen: any[] = [], api = apiWith(handshakeServer(seen));
+    await expect(api.getSecurityCiphers([7], "owner", "T84A1TEST", "rsa", "station_sn")).resolves.toEqual({
+      7: { ...row, ecc_private_key: undefined },
+    });
+    expect(seen).toHaveLength(2);
+    expect(api.exportSession().user_id).toBe("signed-in-user");
+  });
   it("never exports or restores security-host identities", async () => {
     const api = apiWith(handshakeServer([]));
     await api.getSecurityCiphers([7], "owner", "T84A1TEST");
