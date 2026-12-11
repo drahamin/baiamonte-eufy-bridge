@@ -67,6 +67,7 @@ schema:
   pro_c31_native_ptz: bool
   pro_rtc_transport: list(web|auto|native)
   pro_native_recording: bool
+  pro_native_recording_probe: str?
   standalone_recording_camera: str?
   ipv4first: bool
   event_duration: int(1,3600)

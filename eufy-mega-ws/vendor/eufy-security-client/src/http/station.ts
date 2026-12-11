@@ -245,6 +245,7 @@ export class Station extends TypedEmitter<StationEvents> {
   private reconnectTimeout?: NodeJS.Timeout;
   private terminating = false;
   private proOperation?: "recording" | "live" | "stored-image" | "event-index" | "snapshot";
+  private proNativeRecordingProbeUsed = false;
   private proReadCompletion?: Promise<void>;
   private proLiveWaitingForRead = false;
   private proLive?: { channel: number; stop: () => void; move?: (direction: PanTiltDirection) => Promise<void> };
@@ -7683,12 +7684,30 @@ export class Station extends TypedEmitter<StationEvents> {
       rootHTTPLogger.info("HomeBase Pro saved recording deferred", { stage: "station_busy" });
       throw new StationBusyError();
     }
+    // The diagnostic binds to the complete retained locator and the device
+    // that owns it. It is distinct from the add-on's normal recording setting.
+    const probeConfig = process.env.BAIAMONTE_PRO_NATIVE_RECORDING_PROBE ?? "";
+    const probe = /^([A-Z0-9]{8,32})\/(pro-recording:[1-9][0-9]{0,15}:[1-9][0-9]{0,5}:[1-9][0-9]{0,3})\/(\d{10})$/
+      .exec(probeConfig);
+    if (probeConfig && !probe) {
+      rootHTTPLogger.warn("HomeBase Pro saved recording rejected", { stage: "invalid_native_probe" });
+      throw new Error("Invalid scoped native recording probe");
+    }
+    const now = new Date();
+    const probeRemainingMs = probe ? Number(probe[3]) * 1000 - now.getTime() : 0;
+    const nativeProbe = !!probe && probe[1] === device.getSerial() && probe[2] === path;
+    if (nativeProbe && (this.proNativeRecordingProbeUsed || probeRemainingMs <= 0 || probeRemainingMs > 15 * 60_000)) {
+      rootHTTPLogger.warn("HomeBase Pro saved recording rejected", { stage: "native_probe_unavailable" });
+      throw new Error("The scoped native recording probe is expired or already used");
+    }
+    if (nativeProbe) this.proNativeRecordingProbeUsed = true;
     this.proOperation = "recording";
     try {
-      const now = new Date();
-      rootHTTPLogger.info("HomeBase Pro saved recording dispatched");
+      rootHTTPLogger.info("HomeBase Pro saved recording dispatched",
+        nativeProbe ? { transport: "native-scoped" } : undefined);
       const response = await this.runProRequest(helper, now, now, 1,
-        { mode: "recording", cameraChannel: device.getChannel(), recordId, ...bounds });
+        { mode: "recording", cameraChannel: device.getChannel(), recordId, ...bounds,
+          ...(nativeProbe && { nativeRecording: true as const }) });
       const clip = (response as { data?: { recording?: Record<string, unknown> } })?.data?.recording;
       if (!clip || clip.recordId !== recordId || clip.cameraChannel !== device.getChannel() ||
           typeof clip.decodedFrames !== "number" || !Number.isInteger(clip.decodedFrames) || clip.decodedFrames < 2 || clip.decodedFrames > 3600 ||
@@ -16265,14 +16284,15 @@ export class Station extends TypedEmitter<StationEvents> {
     startDate: Date,
     endDate: Date,
     count: number,
-    extra: { mode?: "snapshot" | "image" | "recording"; cameraChannel?: number; c31OfferRecovery?: true; nativeStill?: true; cameraModel?: string; cameraAdminUserId?: string; cameraCommandAccount?: string; file?: string; recordId?: number; durationMs?: number; expectedFrames?: number } = {}
+    extra: { mode?: "snapshot" | "image" | "recording"; cameraChannel?: number; c31OfferRecovery?: true; nativeStill?: true; nativeRecording?: true; cameraModel?: string; cameraAdminUserId?: string; cameraCommandAccount?: string; file?: string; recordId?: number; durationMs?: number; expectedFrames?: number } = {}
   ): Promise<unknown> {
     const python = process.env.BAIAMONTE_PRO_EVENT_PYTHON || "python3";
     const persistentPath = process.env.BAIAMONTE_PERSISTENT_FILE || "/data/persistent.json";
     const expectedDeviceSerials = (this.rawStation.devices || [])
       .map((device) => device.device_sn)
       .filter((serial): serial is string => typeof serial === "string" && serial.length > 0);
-    const nativeRecording = extra.mode === "recording" && process.env.BAIAMONTE_PRO_NATIVE_RECORDING === "1";
+    const nativeRecording = extra.mode === "recording" &&
+      (extra.nativeRecording === true || process.env.BAIAMONTE_PRO_NATIVE_RECORDING === "1");
     const nativeEvidence = extra.mode !== "snapshot" && extra.mode !== "recording" &&
       (process.env.BAIAMONTE_PRO_RTC_TRANSPORT || "web") !== "web";
     const request = {
