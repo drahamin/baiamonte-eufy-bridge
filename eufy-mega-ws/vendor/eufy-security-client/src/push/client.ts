@@ -94,19 +94,25 @@ export class PushClient extends TypedEmitter<PushClientEvents> {
     this.pushClientParser.removeAllListeners("message");
     this.pushClientParser.on("message", (message) => this.handleParsedMessage(message));
 
-    this.client = tls.connect(this.PORT, this.HOST, {
+    const socket = tls.connect(this.PORT, this.HOST, {
       rejectUnauthorized: this.isolated,
+      ...(this.isolated ? { servername: this.HOST } : {}),
     });
-    this.client.setKeepAlive(true);
-    // For debugging purposes
-    //this.client.enableTrace();
+    this.client = socket;
+    socket.setKeepAlive(true);
 
-    this.client.on("connect", () => this.onSocketConnect());
-    this.client.on("close", () => this.onSocketClose());
-    this.client.on("error", (error: any) => this.onSocketError(error));
-    this.client.on("data", (newData: any) => this.onSocketData(newData));
+    socket.on("connect", () => this.onSocketConnect());
+    socket.on("close", () => this.onSocketClose());
+    socket.on("error", (error: any) => this.onSocketError(error));
+    socket.on("data", (newData: any) => this.onSocketData(newData));
 
-    this.client.write(this.buildLoginRequest());
+    if (this.isolated) {
+      socket.once("secureConnect", () => {
+        if (socket.authorized) socket.write(this.buildLoginRequest());
+      });
+    } else {
+      socket.write(this.buildLoginRequest());
+    }
   }
 
   private buildLoginRequest(): Buffer {

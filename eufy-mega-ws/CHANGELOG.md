@@ -1,3 +1,8 @@
+## 1.6.177 — Authenticate the Guest notification connection
+
+- Send the Google push server name during TLS negotiation and send the isolated Guest login only after successful certificate verification.
+- Distinguish push setup, the push protocol login, and the Eufy registration request in the existing bounded observation summary.
+
 ## 1.6.176 — Observe saved recording metadata under the isolated Guest account
 
 - Add a default-off, ten-minute Guest push check after authenticated inventory confirms the exact S380 parent, camera and channel. Report only whether a fresh local recording notification includes a matching file path and thumbnail URL.
