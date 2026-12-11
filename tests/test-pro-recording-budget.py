@@ -21,3 +21,73 @@ def test_software_decode_allows_long_recording_validation_but_remains_bounded(mo
         with pytest.raises(mod.RecordingDecodeError) as rejected:
             mod.validate_recording(raw, 'hevc', 3, 3)
     assert rejected.value.code == 6
+
+
+@pytest.mark.parametrize("kind", ["transport", "validation", "inner"])
+def test_web_recording_reports_only_its_own_deadline(kind):
+    import ast
+    import asyncio
+    from contextvars import ContextVar
+
+    path = ROOT / "eufy-mega-ws/pro-events/pro_event_helper.py"
+    source = ast.parse(path.read_text())
+    fn = next(node for node in source.body if isinstance(node, ast.AsyncFunctionDef)
+              and node.name == "run_web_recording")
+    deadline = ContextVar("test_web_recording_deadline", default=None)
+    logs = []
+
+    async def run(_config):
+        if kind == "inner":
+            raise TimeoutError("independent I/O deadline")
+        if kind == "validation":
+            deadline.get().reschedule(asyncio.get_running_loop().time() - 1)
+        await asyncio.Future()
+
+    test_namespace = {"Any": object, "asyncio": asyncio,
+                      "_web_recording_deadline": deadline, "WEB_RECORDING_TRANSPORT_SECONDS": 0,
+                      "log": logs.append, "run_with_native": run}
+    exec(compile(ast.Module(body=[fn], type_ignores=[]), str(path), "exec"), test_namespace)
+
+    with pytest.raises(TimeoutError):
+        asyncio.run(test_namespace["run_web_recording"]({}))
+
+    assert logs == ([] if kind == "inner" else [f"Pro recording deadline expired: {kind}"])
+    assert deadline.get() is None
+
+
+
+def test_recording_oracle_separates_portal_rejection_from_delivered_frames():
+    import ast
+    import asyncio
+    import base64
+    import json
+    from types import SimpleNamespace
+
+    source = ROOT / "eufy-mega-ws/pro-events/pro_event_helper.py"
+    tree = ast.parse(source.read_text())
+    node = next(item for item in tree.body if isinstance(item, ast.ClassDef) and item.name == "Oracle")
+    logs = []
+    namespace = {"asyncio": asyncio, "base64": base64, "json": json, "log": logs.append}
+    exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), "exec"), namespace)
+
+    async def exercise():
+        oracle = namespace["Oracle"](recording=True)
+        async def stdout():
+            for message in (
+                {"event": "frame", "link": 1, "data": "Y29udHJvbA=="},
+                {"event": "frame", "link": 4, "data": "cGxheWJhY2s="},
+                {"event": "playback_frame_rejected"},
+                {"event": "error", "message": "sample private worker text"},
+            ):
+                yield json.dumps(message)
+        oracle.process = SimpleNamespace(stdout=stdout())
+        await oracle._read_stdout()
+        assert oracle.output_frames == 2
+        assert oracle.playback_frames == 1
+        assert oracle.playback_frames_rejected == 1
+        assert oracle.framing_errors == 1
+        assert oracle.frames.get_nowait() == (1, b"control")
+        assert oracle.frames.get_nowait() == (4, b"playback")
+
+    asyncio.run(exercise())
+    assert logs == ["SCTP framing rejected a packet"]

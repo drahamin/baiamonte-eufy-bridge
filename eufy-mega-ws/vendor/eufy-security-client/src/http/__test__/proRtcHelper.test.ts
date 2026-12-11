@@ -99,6 +99,16 @@ describe("bounded Pro worker lifetime", () => {
     p.emit("close", 1);
     await failure;
   });
+  it.each(["transport", "validation"])("reports a worker-owned %s deadline", async (phase) => {
+    const warn = jest.spyOn(rootHTTPLogger, "warn").mockImplementation(() => undefined);
+    const p = child();
+    const result = runProRtcHelper("python", "helper", { mode: "recording" });
+    const failure = expect(result).rejects.toThrow(`recording ${phase} timed out`);
+    p.stderr.emit("data", Buffer.from(`[pro-events] Pro recording deadline expired: ${phase}\n`));
+    p.emit("close", 1, null);
+    await failure;
+    expect(warn).toHaveBeenCalledWith("HomeBase Pro recording worker failed", { stage: `${phase}_timeout` });
+  });
   it("gives recording validation one bounded budget after transport closes", async () => {
     const p = child();
     const result = runProRtcHelper("python", "helper", { mode: "recording" });

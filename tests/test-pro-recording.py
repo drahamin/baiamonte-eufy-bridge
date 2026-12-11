@@ -361,6 +361,19 @@ def test_small_catalog_frame_overcount_requires_complete_continuous_timing(frame
         assert buffer.metadata_count_tolerance
 
 
+def test_back_patio_frame_gap_is_incomplete_even_with_the_expected_span():
+    buffer = mod.RecordingBuffer(duration_ms=15980, expected_frames=239)
+    timestamps = [0] + [2672 + round(i * (15972 - 2672) / 133) for i in range(134)]
+    for timestamp in timestamps:
+        buffer.add(packet(pts=1000 + timestamp), 4)
+
+    assert len(buffer.frame_timestamps) == 135
+    assert buffer.max_timestamp_gap_ms == 2672
+    assert not buffer.metadata_complete()
+    with pytest.raises(ValueError):
+        buffer.mark_metadata_complete()
+
+
 def test_time_alone_or_frame_count_alone_cannot_complete_a_clip():
     b=mod.RecordingBuffer(duration_ms=1000,expected_frames=16)
     b.add(packet(pts=1000),4);b.add(packet(pts=2000),4)
