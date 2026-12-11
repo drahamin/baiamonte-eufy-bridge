@@ -86,6 +86,9 @@ configuration:
   pro_native_recording:
     name: Native HomeBase Pro recording trial
     description: Try native RTC for saved HomeBase Pro recordings.
+  pro_native_recording_probe:
+    name: One native HomeBase Pro recording
+    description: Optional short-lived test for one exact saved recording.
   pro_signalling_mode:
     name: Pro connection format
     description: Use the full call format for Pro firmware that does not answer compact calls. Compact remains the default.
