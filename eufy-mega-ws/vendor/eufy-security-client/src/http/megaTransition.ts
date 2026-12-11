@@ -18,6 +18,7 @@ import { formatCapabilitySummary } from "./cloudCapabilities";
 import { summarizeE10OtaRecords } from "./otaDiagnostics";
 import { GuestDiscoveryProfile } from "./guestProfile";
 import { observeGuestSavedPush } from "./guestSavedPushProbe";
+import type { GuestPushProbeOptions } from "./guestProfile";
 
 /**
  * Everything specific to the transitional v6 "eufy_mega" backend lives in this single file so it can
@@ -565,7 +566,7 @@ export class MegaTransition {
     const primary = this.megaLoggedIn
       ? await this.getMegaApi().then(mega => this.readSharedGuestCameras(mega)).catch(() => []) : [];
     const profile = await this.guestProfile?.getClient();
-    if (this.guestPushProbe && this.guestPushProbe.binding !== profile?.savedPushProbe) this.closeGuestPushProbe();
+    if (this.guestPushProbe && this.guestPushProbe.binding !== profile?.savedPushProbe?.binding) this.closeGuestPushProbe();
     if (!profile) return primary;
     const guests = await this.readSharedGuestCameras(profile.client, profile.camera, profile.savedPushProbe);
     if (guests.length !== 1) {
@@ -600,7 +601,7 @@ export class MegaTransition {
     this.guestPushProbe = undefined;
   }
 
-  private async readSharedGuestCameras(mega: MegaHTTPApi, camera?: string, savedPushProbe?: string): Promise<DeviceListResponse[]> {
+  private async readSharedGuestCameras(mega: MegaHTTPApi, camera?: string, savedPushProbe?: GuestPushProbeOptions): Promise<DeviceListResponse[]> {
     const rows = new Map<string, DeviceListResponse>();
     let pushScopeVerified = false;
     const reportedParents = new Set<string>();
@@ -757,15 +758,21 @@ export class MegaTransition {
         });
         if (savedPushProbe && station === "s380" && reportedChannels.size === 1 && channel >= 0 && channel <= 99) {
           const active = this.guestPushProbe;
-          if (active && (active.binding !== savedPushProbe || active.camera !== device.device_sn ||
+          if (active && (active.binding !== savedPushProbe.binding || active.camera !== device.device_sn ||
                          active.station !== parent || active.channel !== channel)) this.closeGuestPushProbe();
           pushScopeVerified = true;
           if (!this.guestPushProbeAttempted) {
             this.guestPushProbeAttempted = true;
             const abort = new AbortController();
-            this.guestPushProbe = { binding: savedPushProbe, camera: device.device_sn, station: parent, channel, abort };
+            this.guestPushProbe = { binding: savedPushProbe.binding, camera: device.device_sn, station: parent, channel, abort };
             void observeGuestSavedPush(mega, { camera: device.device_sn, station: parent, channel },
-              isSharedCloudCover, abort.signal).then(result => {
+              isSharedCloudCover, abort.signal, {
+                minutes: savedPushProbe.minutes,
+                onRegistered: () => rootMainLogger.info("Separate Guest saved push probe listening", {
+                  durationMinutes: savedPushProbe.minutes,
+                }),
+                onNotification: report => rootMainLogger.info("Separate Guest saved push observation", report),
+              }).then(result => {
               rootMainLogger.info("Separate Guest saved push probe", result);
             }).catch(() => rootMainLogger.info("Separate Guest saved push probe", { status: "unavailable" }));
           }

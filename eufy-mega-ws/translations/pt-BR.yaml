@@ -17,6 +17,9 @@ configuration:
   guest_saved_push_probe:
     name: Verificar notificações de gravação como convidado
     description: Registra um receptor de notificações de convidado por até dez minutos a cada início da ponte. Mantenha desativado fora do diagnóstico.
+  guest_saved_push_probe_minutes:
+    name: Duração da observação de convidado
+    description: Minutos de escuta para a câmera selecionada, de 10 a 960. O padrão é 10.
   guest_verification_code:
     name: Código de verificação de convidado
     description: Apague o código de seis dígitos depois de entrar.

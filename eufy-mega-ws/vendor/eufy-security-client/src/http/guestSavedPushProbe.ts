@@ -21,21 +21,33 @@ export function guestSavedPushFields(message: PushMessage, scope: SavedPushScope
   return { clipPathReported, thumbnailReported };
 }
 
+interface ObservationOptions {
+  minutes: number;
+  onRegistered?: () => void;
+  onNotification?: (report: {
+    scopeMatched: boolean; clipPathReported: boolean; thumbnailReported: boolean;
+  }) => void;
+}
+
 /** One passive observation window with a new, independent push registration. */
 export async function observeGuestSavedPush(mega: MegaHTTPApi, scope: SavedPushScope,
-                                            acceptsCover: (url: string) => boolean, signal: AbortSignal) {
+                                            acceptsCover: (url: string) => boolean, signal: AbortSignal,
+                                            options: ObservationOptions = { minutes: 10 }) {
   if (signal.aborted) return { status: "cancelled" };
   const push = await PushNotificationService.initialize(true);
   if (signal.aborted) return { status: "cancelled" };
   return new Promise<{
     status: string; clipPathReported?: boolean; thumbnailReported?: boolean; vendorCode?: number;
     pushSetupReady: boolean; pushSocketReady: boolean; registrationRequested: boolean;
+    cameraNoticeCount?: number; matchingNoticeCount?: number;
   }>(resolve => {
     let closed = false;
     let pushSetupReady = false;
     let pushSocketReady = false;
     let registrationRequested = false;
     let registered = false;
+    let cameraNoticeCount = 0;
+    let matchingNoticeCount = 0;
     let clipPathReported = false;
     let thumbnailReported = false;
     const finish = (status: string, vendorCode?: number) => {
@@ -50,10 +62,13 @@ export async function observeGuestSavedPush(mega: MegaHTTPApi, scope: SavedPushS
       resolve({
         status, clipPathReported, thumbnailReported, vendorCode,
         pushSetupReady, pushSocketReady, registrationRequested,
+        ...(options.minutes > 10 ? { cameraNoticeCount, matchingNoticeCount } : {}),
       });
     };
     const cancel = () => finish("cancelled");
-    const timer = setTimeout(() => finish(registered ? "observation_window_ended" : "registration_timeout"), 10 * 60_000);
+    const duration = options.minutes * 60_000;
+    const observationDeadline = Date.now() + duration;
+    let timer = setTimeout(() => finish(registered ? "observation_window_ended" : "registration_timeout"), 10 * 60_000);
     signal.addEventListener("abort", cancel, { once: true });
     push.once("credential", () => { pushSetupReady = true; });
     push.once("connect", (token: string) => {
@@ -64,11 +79,24 @@ export async function observeGuestSavedPush(mega: MegaHTTPApi, scope: SavedPushS
         if (closed) return;
         if (result.code !== 0) return finish("registration_rejected", result.code);
         registered = true;
+        clearTimeout(timer);
+        timer = setTimeout(() => finish("observation_window_ended"), Math.max(0, observationDeadline - Date.now()));
+        options.onRegistered?.();
       }).catch(() => finish("registration_failed"));
     });
     push.on("message", message => {
-      if (closed || !registered) return;
+      if (closed || !registered || message.device_sn !== scope.camera) return;
+      cameraNoticeCount++;
       const fields = guestSavedPushFields(message, scope, Date.now(), acceptsCover);
+      if (fields) matchingNoticeCount++;
+      // The first possible notice and any positive match can be correlated with the app's Events list.
+      if (cameraNoticeCount === 1 || fields?.clipPathReported || fields?.thumbnailReported) {
+        options.onNotification?.({
+          scopeMatched: Boolean(fields),
+          clipPathReported: fields?.clipPathReported ?? false,
+          thumbnailReported: fields?.thumbnailReported ?? false,
+        });
+      }
       if (!fields) return;
       clipPathReported ||= fields.clipPathReported;
       thumbnailReported ||= fields.thumbnailReported;

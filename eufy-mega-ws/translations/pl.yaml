@@ -17,6 +17,9 @@ configuration:
   guest_saved_push_probe:
     name: Sprawdź powiadomienia gościa o nagraniach
     description: Rejestruje oddzielnego odbiorcę powiadomień gościa na maksymalnie dziesięć minut przy każdym uruchomieniu mostka. Poza diagnostyką pozostaw wyłączone.
+  guest_saved_push_probe_minutes:
+    name: Czas obserwacji powiadomień gościa
+    description: Minuty nasłuchiwania dla wybranej kamery, od 10 do 960. Domyślnie 10.
   guest_verification_code:
     name: Kod weryfikacyjny gościa
     description: Usuń sześciocyfrowy kod po zalogowaniu.

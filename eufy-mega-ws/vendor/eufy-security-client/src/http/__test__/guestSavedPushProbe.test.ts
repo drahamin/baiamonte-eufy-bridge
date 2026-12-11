@@ -124,3 +124,38 @@ test.each([false, true])("registration timeout reports whether the push socket o
     jest.useRealTimers();
   }
 });
+
+test("an extended run counts only designated-camera notices and keeps the bounded deadline", async () => {
+  jest.useFakeTimers();
+  try {
+    const { push, mega } = fixture();
+    const onRegistered = jest.fn();
+    const onNotification = jest.fn();
+    const result = observeGuestSavedPush(mega, scope, acceptsCover, new AbortController().signal, {
+      minutes: 120, onRegistered, onNotification,
+    });
+    await Promise.resolve();
+    push.emit("credential", {});
+    push.emit("connect", "fixture-push-token");
+    await Promise.resolve();
+    expect(onRegistered).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(30 * 60_000);
+    expect(push.close).not.toHaveBeenCalled();
+    const exact = message(Date.now());
+    push.emit("message", { ...exact, device_sn: "different" });
+    push.emit("message", { ...exact, station_sn: "different" });
+    push.emit("message", { ...exact, file_path: undefined });
+    expect(onNotification.mock.calls).toEqual([
+      [{ scopeMatched: false, clipPathReported: false, thumbnailReported: false }],
+      [{ scopeMatched: true, clipPathReported: false, thumbnailReported: true }],
+    ]);
+    await jest.advanceTimersByTimeAsync(90 * 60_000);
+    await expect(result).resolves.toMatchObject({
+      status: "observation_window_ended", cameraNoticeCount: 2, matchingNoticeCount: 1,
+      clipPathReported: false, thumbnailReported: true,
+    });
+    expect(push.close).toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
+});
