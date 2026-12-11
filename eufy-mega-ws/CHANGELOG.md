@@ -1,3 +1,8 @@
+## 1.6.182 — Scope native playback to one saved HomeBase Pro recording
+
+- Allow a short-lived probe bound to one camera and a finalized disk recording's exact archived interval or locator.
+- Resolve interval targets from an authenticated catalog and keep the complete-recording validation requirement.
+
 ## 1.6.181 — Trace HomeBase Pro saved playback frame loss
 
 - Count packets entering the recording receiver, playback frames emitted or rejected by its parser, and frames pending at completion.

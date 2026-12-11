@@ -86,6 +86,9 @@ configuration:
   pro_native_recording:
     name: Proef met native HomeBase Pro-opnamen
     description: Probeer native RTC voor opgeslagen opnamen op de HomeBase Pro.
+  pro_native_recording_probe:
+    name: Eén native HomeBase Pro-opname
+    description: Optionele tijdelijke test voor één specifieke opgeslagen opname.
   pro_signalling_mode:
     name: Pro-verbindingsformaat
     description: Gebruik het volledige oproepformaat voor Pro-firmware die niet op compacte oproepen reageert. Compact blijft de standaard.

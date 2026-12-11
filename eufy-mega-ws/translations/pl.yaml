@@ -86,6 +86,9 @@ configuration:
   pro_native_recording:
     name: Test natywnego odtwarzania nagrań HomeBase Pro
     description: Wypróbuj natywne RTC dla nagrań zapisanych w HomeBase Pro.
+  pro_native_recording_probe:
+    name: Jedno natywne nagranie HomeBase Pro
+    description: Opcjonalny krótkotrwały test jednego wskazanego zapisanego nagrania.
   pro_signalling_mode:
     name: Format połączenia Pro
     description: Używa pełnego formatu wywołania dla oprogramowania Pro, które nie odpowiada na wywołania kompaktowe. Format kompaktowy pozostaje domyślny.

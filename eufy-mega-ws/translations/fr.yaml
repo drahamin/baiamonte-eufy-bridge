@@ -86,6 +86,9 @@ configuration:
   pro_native_recording:
     name: Essai des enregistrements natifs de HomeBase Pro
     description: Essayer le transport RTC natif pour les enregistrements conservés sur HomeBase Pro.
+  pro_native_recording_probe:
+    name: Un enregistrement natif HomeBase Pro
+    description: Test temporaire facultatif pour un seul enregistrement conservé.
   pro_signalling_mode:
     name: Format de connexion Pro
     description: Utilise le format complet pour les firmwares Pro qui ne répondent pas aux appels compacts. Le format compact reste celui par défaut.

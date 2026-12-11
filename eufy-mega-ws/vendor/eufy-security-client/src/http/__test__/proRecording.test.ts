@@ -1,10 +1,11 @@
 import { Station } from "../station";
+import { bindProRecordingInterval, parseProRecordingProbe } from "../proRecordingProbe";
 import { StationBusyError } from "../../error";
 import { rootHTTPLogger } from "../../logging";
 function setup() {
-  const camera = {getStationSerial: () => "pro",getChannel: () => 7};
+  const camera = {getSerial: () => "T8600TESTCAMERA1",getStationSerial: () => "pro",getChannel: () => 7};
   const clip = {recordId:42,cameraChannel:7,codec:"h264",decodedFrames:397,fps:15,width:1920,height:1080,data:Buffer.from([0,0,0,1,0x65,1]).toString("base64")};
-  const station = {getSerial:()=>"pro",isStationHomeBasePro:()=>true,isLiveStreaming:()=>false,mediaStations:new Map(),proOperation:undefined as string | undefined,
+  const station = {getSerial:()=>"pro",isStationHomeBasePro:()=>true,isLiveStreaming:()=>false,mediaStations:new Map(),proOperation:undefined as string | undefined, proNativeRecordingProbeLocator:undefined as string | undefined,
     runProRequest:jest.fn(async()=>({data:{recording:clip}})),onStartDownload:jest.fn(),onFinishDownload:jest.fn()};
   const download = (path="pro-recording:42") => (Station.prototype as any).downloadProRecording.call(station,camera,path);
   return {station,camera,clip,download};
@@ -46,6 +47,81 @@ describe("Pro record-ID stored playback",()=>{
  it("releases its hardware admission after a transfer error",async()=>{
   const {station,download}=setup();station.runProRequest.mockRejectedValueOnce(new Error("no media"));await expect(download()).rejects.toThrow("no media");expect(station.proOperation).toBe(undefined);
  });
+
+
+describe("one saved recording on the native transport", () => {
+  const locator = "pro-recording:42:26391:397";
+  const probeTarget = "T8600TESTCAMERA1";
+  const env = "BAIAMONTE_PRO_NATIVE_RECORDING_PROBE";
+  const previous = process.env[env];
+  const configure = (offsetSeconds: number) => {
+    process.env[env] = `${probeTarget}/${locator}/${Math.floor(Date.now() / 1000) + offsetSeconds}`;
+  };
+  afterEach(() => {
+    if (previous === undefined) delete process.env[env];
+    else process.env[env] = previous;
+  });
+  it("selects native only for the one matching camera and retained locator", async () => {
+    configure(120);
+    const { camera, station, download } = setup();
+    camera.getSerial = () => "T8600OTHERDEVICE";
+    await download(locator);
+    camera.getSerial = () => probeTarget;
+    await download();
+    await download(locator);
+    expect(station.runProRequest.mock.calls.map(call => call.at(-1))).toEqual([
+      { mode: "recording", cameraChannel: 7, recordId: 42, durationMs: 26391, expectedFrames: 397 },
+      { mode: "recording", cameraChannel: 7, recordId: 42 },
+      { mode: "recording", cameraChannel: 7, recordId: 42, durationMs: 26391, expectedFrames: 397, nativeRecording: true },
+    ]);
+    await expect(download(locator)).rejects.toThrow("expired or already used");
+    expect(station.runProRequest).toHaveBeenCalledTimes(3);
+  });
+  it("fails closed when the configured value cannot identify a bounded clip", async () => {
+    process.env[env] = `${probeTarget}/pro-recording:42`;
+    const { station, download } = setup();
+    await expect(download(locator)).rejects.toThrow("Invalid scoped native recording probe");
+    expect(station.runProRequest).not.toHaveBeenCalled();
+  });
+  it.each([-60, 1000])("rejects an exact target outside the short validity window (%s)", async offset => {
+    configure(offset);
+    const { station, download } = setup();
+    await expect(download(locator)).rejects.toThrow("expired or already used");
+    expect(station.runProRequest).not.toHaveBeenCalled();
+  });
+  it("requires a fresh unique disk row before attempting an interval-bound recording", async () => {
+    const start = 1796915168028;
+    const end = start + 26391;
+    process.env[env] = `${probeTarget}/@${start}-${end}/${Math.floor(Date.now() / 1000) + 120}`;
+    const { station, download } = setup();
+    await expect(download(locator)).rejects.toThrow("no unique finalized disk recording");
+    expect(station.runProRequest).not.toHaveBeenCalled();
+    const probe = parseProRecordingProbe(process.env[env]);
+    const saved = { device_sn: probeTarget, start_utc: start, end_utc: end,
+      storage_type: 2, write_status: 1, record_id: 42, frame_num: 397 };
+    expect(bindProRecordingInterval(probe, [{ ...saved, storage_type: 1 }])).toBeUndefined();
+    expect(bindProRecordingInterval(probe, [{ ...saved, write_status: 0 }])).toBeUndefined();
+    expect(bindProRecordingInterval(probe, [{ ...saved, end_utc: end + 1 }])).toBeUndefined();
+    expect(bindProRecordingInterval(probe, [saved, { ...saved, record_id: 43 }])).toBeUndefined();
+    station.proNativeRecordingProbeLocator = bindProRecordingInterval(
+      probe, [{ ...saved, device_sn: "T8600OTHERDEVICE" }, saved]);
+    expect(station.proNativeRecordingProbeLocator).toBe(locator);
+    await download(locator);
+    expect(station.runProRequest).toHaveBeenCalledWith("/test/helper.py", expect.any(Date), expect.any(Date), 1,
+      { mode: "recording", cameraChannel: 7, recordId: 42, durationMs: 26391, expectedFrames: 397, nativeRecording: true });
+  });
+  it("keeps a busy admission available, then consumes the probe even if the transport fails", async () => {
+    configure(120);
+    const { station, download } = setup();
+    station.proOperation = "event-index";
+    await expect(download(locator)).rejects.toThrow(StationBusyError);
+    station.proOperation = undefined;
+    station.runProRequest.mockRejectedValueOnce(new Error("native transfer failed"));
+    await expect(download(locator)).rejects.toThrow("native transfer failed");
+    await expect(download(locator)).rejects.toThrow("expired or already used");
+    expect(station.runProRequest).toHaveBeenCalledTimes(1);
+  });
+});
 
 it("carries retained recording bounds and rejects unbounded metadata", async () => {
   process.env.BAIAMONTE_PRO_EVENT_HELPER = "/test/helper.py";
