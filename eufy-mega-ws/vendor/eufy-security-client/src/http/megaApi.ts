@@ -1394,7 +1394,8 @@ export class MegaHTTPApi {
     if (!/^app-event-(us|eu|ie)-pr\.eufy\.com$/.test(host))
       throw new Error("Unsupported event service region");
     const end = Math.trunc(Date.now() / 1000);
-    const home = houseId && /^[a-zA-Z0-9_-]{1,128}$/.test(houseId) ? houseId : undefined;
+    const discoveredHome = houseId && /^[a-zA-Z0-9_-]{1,128}$/.test(houseId) ? houseId : undefined;
+    const home = singleAttempt ? "HOUSEID_ALL_DEVICE" : discoveredHome;
     const payload = {
       device_sns: [serial], station_sns: [], start_time: end - 7 * 86400, end_time: end,
       ...(home ? { house_id: home } : {}),

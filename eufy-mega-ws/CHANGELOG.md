@@ -1,3 +1,7 @@
+## 1.6.187 — Test an explicit Home selector in the regional Guest probe
+
+- Include `house_id: HOUSEID_ALL_DEVICE` in the one-shot regional request. The camera filter, other payload fields, and ordinary history requests stay the same.
+
 ## 1.6.186 — Explain Guest saved-event request rejections
 
 - Report explicitly named Guest saved-event fields and fixed invalid-input categories, without copying any vendor text.

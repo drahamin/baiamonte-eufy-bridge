@@ -672,7 +672,7 @@ it("does not retry the regional catalog after a vendor identity rejection", asyn
   expect(exchange).toHaveBeenCalledWith("app-openapi-us-pr.eufy.com", expect.any(AbortSignal), true);
   expect(post).toHaveBeenCalledTimes(1);
   expect(post).toHaveBeenCalledWith("app-event-us-pr.eufy.com", "/app/events/list",
-    expect.objectContaining({ device_sns: [sharedGuest.device_sn], station_sns: [], house_id: "guest-home" }),
+    expect.objectContaining({ device_sns: [sharedGuest.device_sn], station_sns: [], house_id: "HOUSEID_ALL_DEVICE" }),
     identity, undefined, expect.any(AbortSignal), "guest-fixture", { category: "eufy_security" }, true);
 });
 
@@ -699,4 +699,29 @@ it("runs the regional Guest check once and does not publish evidence or resume p
   expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest saved-event history",
     expect.objectContaining({ probe: true, exact: 1, local: 1, count: 1, hasStill: true }));
   expect(JSON.stringify(mockLogger.info.mock.calls)).not.toContain("private.jpg");
+});
+
+
+it("changes only the Home selector in the one-shot regional request payload", async () => {
+  const now = jest.spyOn(Date, "now").mockReturnValue(1797019200000);
+  try {
+    const api = Object.create(MegaHTTPApi.prototype) as MegaHTTPApi;
+    const call = jest.fn().mockResolvedValue({ result: { code: 10000 }, identity: {} });
+    Object.assign(api, {
+      authToken: "guest-fixture",
+      hasValidSession: () => true,
+      clusterHost: (service: string) => `app-${service}-us-pr.eufy.com`,
+      callWithIdentity: call,
+    });
+    await expect(api.getGuestLocalEventHistory(sharedGuest.device_sn)).rejects.toThrow("rejected");
+    await expect(api.getGuestLocalEventHistory(sharedGuest.device_sn, undefined, true)).rejects.toThrow("rejected");
+    expect(call).toHaveBeenCalledTimes(2);
+    const [normal, probe] = call.mock.calls;
+    expect(normal[2]).not.toHaveProperty("house_id");
+    expect(probe[2]).toEqual({ ...normal[2], house_id: "HOUSEID_ALL_DEVICE" });
+    expect(probe.slice(0, 2)).toEqual(normal.slice(0, 2));
+    expect(probe.slice(4)).toEqual([...normal.slice(4), true]);
+  } finally {
+    now.mockRestore();
+  }
 });
