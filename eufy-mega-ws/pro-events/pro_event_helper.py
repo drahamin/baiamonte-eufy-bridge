@@ -1990,7 +1990,9 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                                 channels[label] = peer.createDataChannel(label)
                                 attach(channels[label])
                             answer = await peer.createAnswer()
-                            if isinstance(collector, RecordingCollector):
+                            if isinstance(collector, RecordingCollector) or (
+                                config.get("cameraModel") == "T8173" and isinstance(collector, SnapshotCollector)
+                            ):
                                 # Gathering local TURN candidates can block setLocalDescription.
                                 # Keep consuming remote trickle candidates on this same signed call.
                                 answer_task = asyncio.create_task(complete_answer(answer, full_offer))
