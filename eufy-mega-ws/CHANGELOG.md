@@ -1,3 +1,9 @@
+## 1.6.189 — Complete Security registration for the Guest notification probe
+
+- Register the isolated Guest listener with Mega and Security before declaring it ready.
+- Keep the observation passive and bounded. Report connection and notification flags, vendor storage type, and the classification of the supplied recording reference.
+- Preserve omitted fields in the isolated probe and keep normal notification processing unchanged.
+
 ## 1.6.188 — Test the discovered S380 in the regional Guest probe
 
 - Add the verified S380 parent to `station_sns` for the one-shot regional Guest request. Refuse the probe when discovery cannot verify a unique parent. Keep the other request fields and ordinary polling as before.

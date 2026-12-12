@@ -1482,6 +1482,44 @@ export class MegaHTTPApi {
     });
   }
 
+  /** Complete the push registration used by the Security saved-event listener on the same session. */
+  public async registerGuestSavedPushToken(fcmToken: string, cancellation: AbortSignal): Promise<{
+    stage: "mega_register" | "security_register" | "security_check";
+    status: "registered" | "registration_rejected" | "registration_failed";
+    vendorCode?: number;
+  }> {
+    const token = this.authToken;
+    const signal = AbortSignal.any([cancellation, AbortSignal.timeout(30_000)]);
+    let stage: "mega_register" | "security_register" | "security_check" = "mega_register";
+    const region = /-(us|eu|ie)-pr\.eufy\.com$/.exec(this.clusterHost("openapi"))?.[1];
+    if (!token || !this.hasValidSession() || !region || !fcmToken || signal.aborted) {
+      return { stage, status: "registration_failed" };
+    }
+    const securityHost = region === "us" ? "security-app.eufylife.com" : `security-app-${region}.eufylife.com`;
+    const steps = [
+      { stage: "mega_register", host: this.clusterHost("push"), path: "/app/push/register_push_token",
+        body: { token: fcmToken, is_notification_enable: true, voip_token: "" } },
+      { stage: "security_register", host: securityHost, path: "/v1/apppush/register_push_token",
+        body: { token: fcmToken, is_notification_enable: true, transaction: String(Date.now()) } },
+      { stage: "security_check", host: securityHost, path: "/v1/app/review/app_push_check",
+        body: { app_type: "eufySecurity", transaction: String(Date.now()) } },
+    ] as const;
+    try {
+      for (const step of steps) {
+        stage = step.stage;
+        const { result } = await this.callWithIdentity(step.host, step.path, step.body, signal, token, {}, true);
+        signal.throwIfAborted();
+        if (megaResponseStatus.get(result) !== 200 || result.code !== 0) {
+          return { stage, status: "registration_rejected",
+            ...(Number.isSafeInteger(result.code) ? { vendorCode: result.code } : {}) };
+        }
+      }
+      return { stage, status: "registered" };
+    } catch {
+      return { stage, status: "registration_failed" };
+    }
+  }
+
   /** Encrypt the login password exactly like the legacy HTTPApi (ECDH vs LOGIN_SERVER_PUBLIC_KEY). */
   private encryptLoginPassword(password: string): { encrypted: string; clientSecretPub: string } {
     const ecdh = createECDH("prime256v1");
