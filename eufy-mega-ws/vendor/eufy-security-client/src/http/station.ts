@@ -16266,6 +16266,7 @@ export class Station extends TypedEmitter<StationEvents> {
         cameraChannel: device.getChannel(),
         ...(nativeStill ? { nativeStill: true, cameraModel, cameraAdminUserId, cameraCommandAccount: cameraAdminUserId } : {}),
         ...(!nativeStill && cameraModel === "T817L" ? { c31OfferRecovery: true } : {}),
+        ...(cameraModel === "T8173" ? { cameraModel } : {}),
       })) as { data?: { snapshot?: { data?: unknown; mimeType?: unknown; capturedAt?: unknown } } };
       const picture = response?.data?.snapshot;
       if (
