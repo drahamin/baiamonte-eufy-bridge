@@ -33,7 +33,7 @@ export function guestSavedPushNotice(message: PushMessage, scope: SavedPushScope
   return {
     notificationArrived: true,
     filePathPresent: filePath.length > 0,
-    pictureUrlPresent: typeof message.pic_url === "string" && message.pic_url.trim().length > 0,
+    thumbnailPresent: typeof message.pic_url === "string" && message.pic_url.trim().length > 0,
     storageType,
     filePathSource: !filePath ? "none" : stationPath ? "s380" : acceptsVendorUrl(filePath) ? "cloud" : "unclassified",
   };

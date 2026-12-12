@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { InternalLogger, LogLevel, rootMainLogger, setLoggingLevel } from "../../logging";
 import { PushNotificationService } from "../../push/service";
 import type { PushMessage } from "../../push/models";
 import { guestSavedPushFields, guestSavedPushNotice, observeGuestSavedPush } from "../guestSavedPushProbe";
@@ -153,8 +154,8 @@ test("an extended run counts only designated-camera notices and keeps the bounde
     push.emit("message", { ...exact, station_sn: "different" });
     push.emit("message", { ...exact, file_path: undefined });
     expect(onNotification.mock.calls).toEqual([
-      [{ notificationArrived: true, filePathPresent: true, pictureUrlPresent: true, storageType: 1, filePathSource: "unclassified" }],
-      [{ notificationArrived: true, filePathPresent: false, pictureUrlPresent: true, storageType: 1, filePathSource: "none" }],
+      [{ notificationArrived: true, filePathPresent: true, thumbnailPresent: true, storageType: 1, filePathSource: "unclassified" }],
+      [{ notificationArrived: true, filePathPresent: false, thumbnailPresent: true, storageType: 1, filePathSource: "none" }],
     ]);
     push.emit("message", exact);
     expect(push.close).not.toHaveBeenCalled();
@@ -173,10 +174,10 @@ test("an extended run counts only designated-camera notices and keeps the bounde
 test("reports field presence and storage source without exposing values", () => {
   const exact = message(Date.now());
   expect(guestSavedPushNotice(exact, scope, acceptsCover)).toEqual({
-    notificationArrived: true, filePathPresent: true, pictureUrlPresent: true, storageType: 1, filePathSource: "s380",
+    notificationArrived: true, filePathPresent: true, thumbnailPresent: true, storageType: 1, filePathSource: "s380",
   });
   expect(guestSavedPushNotice({ ...exact, file_path: cover, storage_type: StorageType.CLOUD }, scope, acceptsCover)).toEqual({
-    notificationArrived: true, filePathPresent: true, pictureUrlPresent: true, storageType: 2, filePathSource: "cloud",
+    notificationArrived: true, filePathPresent: true, thumbnailPresent: true, storageType: 2, filePathSource: "cloud",
   });
   expect(guestSavedPushNotice({ ...exact, station_sn: "other" }, scope, acceptsCover)?.filePathSource).toBe("unclassified");
   expect(guestSavedPushNotice({ ...exact, device_sn: "other" }, scope, acceptsCover)).toBeUndefined();
@@ -197,5 +198,24 @@ test("reports a broken connection separately from completed registration", async
     });
   } finally {
     jest.useRealTimers();
+  }
+});
+
+
+test("notification flags survive the actual client log redactor", () => {
+  const priorLogger = InternalLogger.logger;
+  const info = jest.fn();
+  const discard = jest.fn();
+  InternalLogger.logger = { trace: discard, debug: discard, info, warn: discard, error: discard };
+  setLoggingLevel("main", LogLevel.Info);
+  try {
+    const report = guestSavedPushNotice(message(Date.now()), scope, acceptsCover);
+    rootMainLogger.info("Separate Guest saved push observation", report);
+    expect(info).toHaveBeenCalledWith(expect.stringContaining("Separate Guest saved push observation"), {
+      notificationArrived: true, filePathPresent: true, thumbnailPresent: true, storageType: 1, filePathSource: "s380",
+    });
+  } finally {
+    setLoggingLevel("main", LogLevel.Off);
+    InternalLogger.logger = priorLogger;
   }
 });
