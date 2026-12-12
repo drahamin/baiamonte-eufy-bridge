@@ -21,6 +21,18 @@ export function guestSavedPushFields(message: PushMessage, scope: SavedPushScope
   return { clipPathReported, thumbnailReported };
 }
 
+export function guestSavedPushReferenceForm(filePath: string, acceptsVendorUrl: (url: string) => boolean) {
+  if (!filePath) return "none";
+  if (/^\d{14}$/.test(filePath)) return "timestamp_name";
+  const stationChannel = /^\/zx\/(?:emmcdata|hdd_data[01])\/Camera(\d{2})\//.exec(filePath)?.[1];
+  if (stationChannel !== undefined && homeBase3RecordingPath(Number(stationChannel), filePath) !== undefined) {
+    return "s380_absolute";
+  }
+  if (filePath.startsWith("/")) return "other_absolute";
+  if (/^https:\/\//i.test(filePath)) return acceptsVendorUrl(filePath) ? "vendor_https" : "other_https";
+  return "other";
+}
+
 export function guestSavedPushNotice(message: PushMessage, scope: SavedPushScope,
                                      acceptsVendorUrl: (url: string) => boolean) {
   if (message.device_sn !== scope.camera) return undefined;
@@ -28,14 +40,22 @@ export function guestSavedPushNotice(message: PushMessage, scope: SavedPushScope
   const storage = message.storage_type;
   const storageType = typeof storage === "number" && Number.isInteger(storage) && storage >= 0 && storage <= 255
     ? storage : null;
-  const stationPath = filePath.startsWith("/") && message.station_sn === scope.station &&
-    message.channel === scope.channel && homeBase3RecordingPath(scope.channel, filePath) !== undefined;
+  const filePathForm = guestSavedPushReferenceForm(filePath, acceptsVendorUrl);
+  const hubMatch = !message.station_sn ? "missing" : message.station_sn === scope.station ? "match" : "mismatch";
+  const noticeChannelMatch = message.channel === undefined ? "missing" : message.channel === scope.channel ? "match" : "mismatch";
+  const pathChannelMatch = filePathForm !== "s380_absolute" ? "unavailable" :
+    homeBase3RecordingPath(scope.channel, filePath) !== undefined ? "match" : "mismatch";
+  const stationPath = hubMatch === "match" && noticeChannelMatch === "match" && pathChannelMatch === "match";
   return {
     notificationArrived: true,
     filePathPresent: filePath.length > 0,
     thumbnailPresent: typeof message.pic_url === "string" && message.pic_url.trim().length > 0,
     storageType,
     filePathSource: !filePath ? "none" : stationPath ? "s380" : acceptsVendorUrl(filePath) ? "cloud" : "unclassified",
+    filePathForm,
+    hubMatch,
+    noticeChannelMatch,
+    pathChannelMatch,
   };
 }
 

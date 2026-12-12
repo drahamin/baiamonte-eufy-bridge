@@ -1,3 +1,8 @@
+## 1.6.190 — Classify the Guest saved recording reference
+
+- Report the shape of an exact-camera push reference and whether the notification hub, notification channel and recording-path channel match the verified Guest scope.
+- Keep the diagnostic passive and bounded. Report only fixed categories without retaining locators or fetching media.
+
 ## 1.6.189 — Complete Security registration for the Guest notification probe
 
 - Register the isolated Guest listener with Mega and Security before declaring it ready.
