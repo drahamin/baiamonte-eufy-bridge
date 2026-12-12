@@ -13,6 +13,11 @@ jest.mock("../../push/service", () => ({
 const scope = { station: "fixture-station", camera: "fixture-camera", channel: 2 };
 const cover = "https://vendor.example.test/fixture";
 const acceptsCover = (url: string) => url === cover;
+const fixturePathStructure = {
+  referenceRoot: "zx", referenceVolume: "hdd_data0", referenceExt: "zxvideo",
+  referencePartCount: 6, folderChannel: "match",
+};
+
 const message = (eventTime: number): PushMessage => ({
   station_sn: scope.station,
   device_sn: scope.camera,
@@ -154,7 +159,8 @@ test("an extended run counts only designated-camera notices and keeps the bounde
     push.emit("message", { ...exact, station_sn: "different" });
     push.emit("message", { ...exact, file_path: undefined });
     expect(onNotification.mock.calls).toEqual([
-      [{ notificationArrived: true, filePathPresent: true, thumbnailPresent: true, storageType: 1, filePathSource: "unclassified", filePathForm: "s380_absolute", hubMatch: "mismatch", noticeChannelMatch: "match", pathChannelMatch: "match" }],
+      [{ notificationArrived: true, filePathPresent: true, thumbnailPresent: true, storageType: 1, filePathSource: "unclassified", filePathForm: "s380_absolute", hubMatch: "mismatch", noticeChannelMatch: "match", pathChannelMatch: "match",
+         ...fixturePathStructure }],
       [{ notificationArrived: true, filePathPresent: false, thumbnailPresent: true, storageType: 1, filePathSource: "none", filePathForm: "none", hubMatch: "match", noticeChannelMatch: "match", pathChannelMatch: "unavailable" }],
     ]);
     push.emit("message", exact);
@@ -175,7 +181,7 @@ test("reports field presence and storage source without exposing values", () => 
   const exact = message(Date.now());
   expect(guestSavedPushNotice(exact, scope, acceptsCover)).toEqual({
     notificationArrived: true, filePathPresent: true, thumbnailPresent: true, storageType: 1, filePathSource: "s380", filePathForm: "s380_absolute",
-      hubMatch: "match", noticeChannelMatch: "match", pathChannelMatch: "match",
+      hubMatch: "match", noticeChannelMatch: "match", pathChannelMatch: "match", ...fixturePathStructure,
   });
   expect(guestSavedPushNotice({ ...exact, file_path: cover, storage_type: StorageType.CLOUD }, scope, acceptsCover)).toEqual({
     notificationArrived: true, filePathPresent: true, thumbnailPresent: true, storageType: 2, filePathSource: "cloud", filePathForm: "vendor_https",
@@ -215,7 +221,7 @@ test("notification flags survive the actual client log redactor", () => {
     rootMainLogger.info("Separate Guest saved push observation", report);
     expect(info).toHaveBeenCalledWith(expect.stringContaining("Separate Guest saved push observation"), {
       notificationArrived: true, filePathPresent: true, thumbnailPresent: true, storageType: 1, filePathSource: "s380", filePathForm: "s380_absolute",
-      hubMatch: "match", noticeChannelMatch: "match", pathChannelMatch: "match",
+      hubMatch: "match", noticeChannelMatch: "match", pathChannelMatch: "match", ...fixturePathStructure,
     });
   } finally {
     setLoggingLevel("main", LogLevel.Off);
@@ -247,4 +253,32 @@ test("separates notice metadata mismatches from the embedded recording-path chan
   expect(guestSavedPushNotice({ ...exact, channel: 4 }, scope, acceptsCover)).toMatchObject({
     filePathSource: "unclassified", noticeChannelMatch: "mismatch", pathChannelMatch: "match",
   });
+});
+
+test.each([
+  ["/zx/hdd_data2/Camera04/nested/clip.zxvideo", 2,
+    { referenceRoot: "zx", referenceVolume: "other_hdd", referenceExt: "zxvideo", referencePartCount: 5, folderChannel: "mismatch" }],
+  ["/mnt/custom/Camera02/private/preview.JPG", 2,
+    { referenceRoot: "mnt", referenceVolume: "other", referenceExt: "jpg", referencePartCount: 5, folderChannel: "match" }],
+  ["/private-spelling/private-volume/opaque.private-extension", 2,
+    { referenceRoot: "other", referenceVolume: "other", referenceExt: "other", referencePartCount: 3, folderChannel: "absent" }],
+  ["/media/Camera02/Camera03/body", 2,
+    { referenceRoot: "media", referenceVolume: "other", referenceExt: "none", referencePartCount: 4, folderChannel: "ambiguous" }],
+  ["/zx/emmcdata/Camera02/body", undefined,
+    { referenceRoot: "zx", referenceVolume: "emmcdata", referenceExt: "none", referencePartCount: 4, folderChannel: "notice_channel_missing" }],
+] as const)("reports safe path structure for an unrecognized absolute reference", (filePath, channel, structure) => {
+  const report = guestSavedPushNotice({ ...message(Date.now()), channel, file_path: filePath }, scope, acceptsCover);
+  expect(report).toMatchObject({ filePathSource: "unclassified", filePathForm: "other_absolute", ...structure });
+  for (const value of [filePath, "private-volume", "private-extension", "opaque"]) {
+    expect(JSON.stringify(report)).not.toContain(value);
+  }
+});
+
+test("does not attach structural fields to a timestamp, URL, or oversized reference", () => {
+  const exact = message(Date.now());
+  for (const ref of ["20261212091756", cover, "/" + "x".repeat(2048)]) {
+    const report = guestSavedPushNotice({ ...exact, file_path: ref }, scope, acceptsCover);
+    expect(report).not.toHaveProperty("referenceRoot");
+    expect(report).not.toHaveProperty("referencePartCount");
+  }
 });
