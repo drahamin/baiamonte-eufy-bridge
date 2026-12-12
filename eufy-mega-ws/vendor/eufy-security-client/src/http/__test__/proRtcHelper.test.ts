@@ -182,6 +182,25 @@ describe("bounded Pro worker lifetime", () => {
     expect(jest.getTimerCount()).toBe(0);
   });
 
+  it("keeps candidate counts from both snapshot attempts without accepting forged prior fields", async () => {
+    const p = child();
+    const result = runProRtcHelper("python", "helper", { mode: "snapshot" });
+    const marker = "Pro snapshot diagnostics: ";
+    const summaries = [
+      { ice_connected: 0, local_relay_candidates: 0, remote_trickle_candidates: 2 },
+      { ice_connected: 1, local_relay_candidates: 1, cmd_session: "PRIVATE", peer_connected: 0,
+        prior_remote_trickle_candidates: 999, remote_inline_candidates: -1 },
+    ];
+    p.stderr.emit("data", Buffer.from(summaries.map(counts =>
+      marker + JSON.stringify({ phase: "snapshot", counts }) + "\n").join("")));
+    p.emit("close", 1);
+    await expect(result).rejects.toThrow('"prior_remote_trickle_candidates":2');
+    await expect(result).rejects.toThrow('"local_relay_candidates":1');
+    await expect(result).rejects.toThrow('"ice_connected":1');
+    await expect(result).rejects.toThrow('"peer_connected":0');
+    await expect(result).rejects.not.toThrow(/PRIVATE|999|remote_inline_candidates/);
+  });
+
   it("preserves bounded playback refusal and media profile diagnostics without private stderr", async () => {
     const p = child();
     const result = runProRtcHelper("python", "helper", { mode: "recording" });

@@ -22,8 +22,18 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
     let stderr = "";
     // Never copy arbitrary worker stderr (which can contain station data) into
     // public errors. Preserve only a bounded enum/numeric diagnostic summary.
+    const snapshotSetupCounters = [
+      "ice_connected", "peer_connected", "local_candidates", "local_relay_candidates",
+      "remote_inline_candidates", "remote_trickle_candidates", "remote_trickle_rejected",
+      "dtls_connecting", "dtls_connected", "dtls_failed", "dtls_fingerprint_rejected", "sctp_connected",
+      "dtls_role_client", "dtls_role_server", "dtls_fatal_alert_read", "dtls_fatal_alert_write",
+    ];
+    const snapshotAttemptCounters = [
+      ...snapshotSetupCounters, "relay_granted", "relay_tcp_preferred", "offer_received", "answer_sent",
+      "command_open", "start_sent",
+    ];
     const snapshotCounts = new Set([
-      "signalling_authorized", "relay_granted", "relay_tcp_preferred", "offer_received", "answer_sent", "ice_connected",
+      ...snapshotSetupCounters, "signalling_authorized", "relay_granted", "relay_tcp_preferred", "offer_received", "answer_sent", "ice_connected",
       "command_open", "start_sent", "start_accepted", "start_refused", "media_packets",
       "frames_consumed", "decoded_frames", "stop_sent",
     ]);
@@ -43,6 +53,7 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
     const diagnosticSummary = (): string => {
       let result = "";
       let firstWebAttempt: Record<string, unknown> | undefined;
+      let firstSnapshotAttempt: Record<string, unknown> | undefined;
       const savedMilestones = [
         "relay_tcp_preferred", "offer_received", "answer_sent", "ice_connected", "peer_connected",
         "dtls_connecting", "dtls_connected", "dtls_failed", "dtls_fingerprint_rejected",
@@ -62,6 +73,13 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
             const counts = Object.fromEntries(Object.entries(value.counts || {}).filter(([key, count]) =>
               snapshotCounts.has(key) && typeof count === "number" &&
               Number.isInteger(count) && count >= 0 && count <= 1000000));
+            if (firstSnapshotAttempt) {
+              for (const key of snapshotAttemptCounters) {
+                if (firstSnapshotAttempt[key] !== undefined) counts[`prior_${key}`] = firstSnapshotAttempt[key];
+              }
+            } else {
+              firstSnapshotAttempt = counts;
+            }
             result = "; " + snapshotMarker + JSON.stringify({ phase: "snapshot", counts });
           } catch { /* Incomplete or unrelated stderr is not diagnostic evidence. */ }
           continue;

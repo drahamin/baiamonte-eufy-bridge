@@ -58,6 +58,18 @@ def test_compact_offer_remains_supported_and_oversized_offer_rejected():
         ns["pro_offer_sdp"]({"ice": "invalid"})
 
 
+def test_t8173_compact_offer_keeps_bounded_remote_candidates_with_existing_dtls_policy():
+    parse = namespace()["pro_offer_sdp"]
+    valid = "candidate:turn 1 UDP 1 192.0.2.10 3478 typ relay"
+    invalid = "candidate:bad\r\na=setup:active"
+    value = {"ice": {"ufrag": "abc", "pwd": "password", "fingerprint": "AABB"},
+             "setup": "passive", "candidate": [valid, invalid]}
+    unchanged, _ = parse(value)
+    still, full = parse(value, keep_inline_candidates=True)
+    assert not full
+    assert still == unchanged + f"a={valid}\r\n"
+
+
 def test_relay_grant_is_bounded_and_never_accepts_uri_injection():
     ns = namespace()
     grant = {"turn_user": "user", "turn_password": "secret", "turn_addr": "relay.example.com", "turn_port": 3478}
@@ -91,7 +103,7 @@ def test_acceptance_is_acknowledged_before_the_hub_offers(grant_status):
         ns.update(websocket=Socket(), parse_signal=lambda raw: raw, command_open=False, signalling_mode="call",
                   rtc_config=rtc_config, prefer_tcp_relay=False, signal=Signalling(), collector=SimpleNamespace(done=asyncio.Event(), error=None), log=lambda _: None)
         node = next(n for n in ast.walk(TREE) if isinstance(n, ast.AsyncFunctionDef) and n.name == "receive_signals")
-        wrapper = ast.parse("async def receiver_scope():\n answered=remote_hangup=False\n answer_task=None\n signalling_authorized=relay_granted=offer_received=answer_sent=False\n").body[0]
+        wrapper = ast.parse("async def receiver_scope():\n answered=remote_hangup=False\n answer_task=None\n remote_inline_candidates=0\n signalling_authorized=relay_granted=offer_received=answer_sent=False\n").body[0]
         wrapper.body.extend([node, ast.parse("await receive_signals()").body[0]])
         ast.fix_missing_locations(wrapper)
         exec(compile(ast.Module(body=[wrapper], type_ignores=[]), str(PATH), "exec"), ns)
@@ -123,7 +135,7 @@ def test_recording_call_releases_only_its_own_hangup_before_dispatch(matching):
                     and n.name == "receive_signals")
         wrapper = ast.parse(
             "async def receiver_scope():\n answered = remote_hangup = False\n"
-            " answer_task = None\n signalling_authorized = relay_granted = offer_received = False\n"
+            " answer_task = None\n remote_inline_candidates = 0\n signalling_authorized = relay_granted = offer_received = False\n"
         ).body[0]
         wrapper.body.extend([node, ast.parse("await receive_signals()").body[0]])
         ast.fix_missing_locations(wrapper)
@@ -188,7 +200,7 @@ def test_recording_and_t8173_still_consume_trickle_candidates_while_local_ice_ga
             channels={}, attach=lambda _: None, RTCSessionDescription=SimpleNamespace,
             RecordingCollector=RecordingCollector, SnapshotCollector=SnapshotCollector,
             collector=SnapshotCollector() if snapshot else RecordingCollector(), prefer_tcp_relay=False,
-            config={"cameraModel": "T8173"} if snapshot else {},
+            t8173_still=snapshot,
             asyncio=asyncio, add_candidate=add_candidate, complete_answer=complete_answer,
             answer_finished=lambda _: None,
         )
@@ -196,7 +208,7 @@ def test_recording_and_t8173_still_consume_trickle_candidates_while_local_ice_ga
                     and n.name == "receive_signals")
         wrapper = ast.parse(
             "async def receiver_scope():\n"
-            " answered=remote_hangup=False\n answer_task=None\n"
+            " answered=remote_hangup=False\n answer_task=None\n remote_inline_candidates=0\n"
             " signalling_authorized=relay_granted=offer_received=False\n"
         ).body[0]
         wrapper.body.extend([node, *ast.parse("await receive_signals()\nreturn answer_task").body])
@@ -434,13 +446,83 @@ def test_saved_local_answer_is_sent_without_waiting_for_candidate_gathering():
             answer_sent.set()
 
         node = next(n for n in TREE.body if isinstance(n, ast.AsyncFunctionDef)
-                    and n.name == "send_recording_answer_while_gathering")
+                    and n.name == "send_answer_while_gathering")
         ns = {"asyncio": asyncio}
         exec(compile(ast.Module(body=[node], type_ignores=[]), str(PATH), "exec"), ns)
         await asyncio.wait_for(ns[node.name](
             Peer(), SimpleNamespace(sdp="generated offer answer"), send_answer,
         ), 2)
         assert stages == ["start", "sent", "gathered"]
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("mode", ["call", "scall"])
+def test_t8173_answers_before_gathering_and_trickles_the_local_relay(mode):
+    async def exercise():
+        events = []
+        answer_sent = asyncio.Event()
+        candidate = "candidate:turn 1 UDP 1 192.0.2.10 3478 typ relay"
+        generated = "generated answer"
+        gathered = "gathered answer"
+
+        class Peer:
+            localDescription = SimpleNamespace(sdp=gathered)
+
+            async def setLocalDescription(self, answer):
+                assert answer.sdp == generated
+                events.append("gathering")
+                await answer_sent.wait()
+                events.append("gathered")
+
+        class Signal:
+            def account(self):
+                return {}
+
+            async def action(self, action, data):
+                if "sdp" in data:
+                    assert data["sdp"] == generated
+                    assert "gathered" not in events
+                    events.append("answer")
+                    answer_sent.set()
+                elif "candidate" in data:
+                    assert data["candidate"] == candidate
+                    assert "gathered" in events
+                    events.append("candidate")
+                else:
+                    assert action == "ack"
+                    events.append("ack")
+
+        class SnapshotCollector:
+            pass
+
+        class RecordingCollector:
+            pass
+
+        ns = {
+            "asyncio": asyncio, "time": SimpleNamespace(time=lambda: 0),
+            "t8173_still": True, "config": {}, "signalling_mode": mode,
+            "peer": Peer(), "signal": Signal(), "collector": SnapshotCollector(),
+            "RecordingCollector": RecordingCollector,
+            "local_ice": lambda sdp: ("user", "password", "fingerprint", [candidate] if sdp == gathered else []),
+            "heartbeat_loop": lambda: asyncio.sleep(0),
+        }
+        collect = next(node for node in TREE.body if getattr(node, "name", None) ==
+                       "send_answer_while_gathering")
+        complete = next(node for node in ast.walk(TREE) if getattr(node, "name", None) == "complete_answer")
+        scope = ast.parse(
+            "async def exercise_answer(answer):\n"
+            " answer_sent = False\n heartbeat = None\n local_candidates = local_relay_candidates = 0\n"
+        ).body[0]
+        scope.body.extend([complete, *ast.parse(
+            "await complete_answer(answer, True)\nawait heartbeat\n"
+            "return answer_sent, local_candidates, local_relay_candidates"
+        ).body])
+        ast.fix_missing_locations(scope)
+        exec(compile(ast.Module(body=[collect, scope], type_ignores=[]), str(PATH), "exec"), ns)
+        counts = await asyncio.wait_for(ns["exercise_answer"](SimpleNamespace(sdp=generated)), 2)
+        assert counts == (True, 1, 1)
+        assert events == ["gathering", *(["ack"] if mode == "scall" else []), "answer", "gathered", "candidate"]
 
     asyncio.run(exercise())
 

@@ -1,3 +1,8 @@
+## 1.6.194 — Keep T8173 still offers and trickle ICE in step
+
+- Preserve inline candidates in compact T8173 still offers and send the SDP answer before local TURN gathering completes.
+- Report numeric candidate, ICE and DTLS outcomes for both still attempts while keeping the existing pre-dispatch retry limit.
+
 ## 1.6.193 — Recover T8173 HomeBase Pro still connection setup
 
 - Try the alternate TCP relay once after a granted T8173 still connection stalls before dispatch.

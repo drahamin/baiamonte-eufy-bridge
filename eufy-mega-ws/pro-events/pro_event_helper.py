@@ -396,7 +396,9 @@ def offer_sdp(ice: dict[str, str], setup: str, fingerprint_type: str = "sha-256"
     )
 
 
-def pro_offer_sdp(value: Any, *, preserve_setup: bool = False) -> tuple[str, bool]:
+def pro_offer_sdp(
+    value: Any, *, preserve_setup: bool = False, keep_inline_candidates: bool = False,
+) -> tuple[str, bool]:
     """Accept the compact or full offer selected by the hub, preserving fingerprint checks."""
     if isinstance(value, str):
         if len(value) > 65_536:
@@ -417,7 +419,7 @@ def pro_offer_sdp(value: Any, *, preserve_setup: bool = False) -> tuple[str, boo
             raise ValueError("Unsupported HomeBase Pro offer fingerprint type")
     sdp = offer_sdp(ice, value.get("setup", "actpass"), fingerprint_type)
     candidates = value.get("candidate")
-    if preserve_setup and isinstance(candidates, list):
+    if (preserve_setup or keep_inline_candidates) and isinstance(candidates, list):
         for candidate in candidates[:64]:
             if isinstance(candidate, str) and 0 < len(candidate) <= 512 and re.fullmatch(r"[ -~]+", candidate):
                 candidate = candidate.removeprefix("a=").removeprefix("candidate:")
@@ -480,7 +482,7 @@ def compact_answer_setup(sdp: str) -> str:
     return match.group(1)
 
 
-async def send_recording_answer_while_gathering(peer, answer, send_answer) -> None:
+async def send_answer_while_gathering(peer, answer, send_answer) -> None:
     """Send the original SDP answer before aiortc finishes gathering local TURN candidates."""
     gather = asyncio.create_task(peer.setLocalDescription(answer))
     try:
@@ -1692,6 +1694,9 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
     capture_keepalive: asyncio.Task | None = None
     signalling_authorized = relay_granted = offer_received = answer_sent = False
     remote_candidate = candidate_rejected = 0
+    remote_inline_candidates = local_candidates = local_relay_candidates = 0
+    ice_established = False
+    t8173_still = isinstance(collector, SnapshotCollector) and config.get("cameraModel") == "T8173"
     remote_hangup = False
     recording_remote_counts = {
         f"remote_{source}_{kind}": 0
@@ -1764,6 +1769,12 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
     @peer.on("datachannel")
     def data_channel(channel) -> None:
         attach(channel)
+
+    @peer.on("iceconnectionstatechange")
+    def ice_connection_changed() -> None:
+        nonlocal ice_established
+        if peer.iceConnectionState in {"connected", "completed"}:
+            ice_established = True
 
     @peer.on("connectionstatechange")
     async def connection_changed() -> None:
@@ -1887,12 +1898,14 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
             answer_task: asyncio.Task | None = None
 
             async def complete_answer(answer, full_offer: bool) -> None:
-                nonlocal answer_sent, heartbeat
+                nonlocal answer_sent, heartbeat, local_candidates, local_relay_candidates
                 saved_playback = isinstance(collector, RecordingCollector)
 
                 async def send_answer(sdp: str) -> None:
                     nonlocal answer_sent
                     ufrag, password, fingerprint, _ = local_ice(sdp)
+                    if t8173_still and signalling_mode == "scall":
+                        await signal.action("ack", {})
                     await signal.action(
                         "info",
                         {
@@ -1913,10 +1926,10 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                     )
                     answer_sent = True
 
-                if saved_playback and config.get("_recordingGatheredAnswer") is not True:
+                if t8173_still or (saved_playback and config.get("_recordingGatheredAnswer") is not True):
                     # The portal sends the generated answer before local ICE completes.
                     # A CALL 200 already received its own signalling acknowledgement.
-                    await send_recording_answer_while_gathering(peer, answer, send_answer)
+                    await send_answer_while_gathering(peer, answer, send_answer)
                 else:
                     await peer.setLocalDescription(answer)
                     if signalling_mode == "scall":
@@ -1929,6 +1942,8 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                         "info",
                         {"timestamp": int(time.time()), "account": signal.account(), "candidate": candidate},
                     )
+                    local_candidates += 1
+                    local_relay_candidates += int(" typ relay" in candidate)
                 heartbeat = asyncio.create_task(heartbeat_loop())
 
             def answer_finished(task: asyncio.Task) -> None:
@@ -1940,7 +1955,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
 
             async def receive_signals() -> None:
                 nonlocal answered, answer_task, remote_hangup
-                nonlocal signalling_authorized, relay_granted, offer_received
+                nonlocal signalling_authorized, relay_granted, offer_received, remote_inline_candidates
                 async for raw in websocket:
                     inner, data = parse_signal(raw)
                     if not isinstance(inner, dict):
@@ -1997,12 +2012,14 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                             answered = True
                             remote_sdp, full_offer = pro_offer_sdp(
                                 offer, preserve_setup=isinstance(collector, RecordingCollector),
+                                keep_inline_candidates=t8173_still,
                             )
                             relay_only = prefer_tcp_relay and isinstance(collector, RecordingCollector)
                             if relay_only:
                                 if not relay_granted:
                                     raise RuntimeError("HomeBase Pro did not grant a saved-playback relay")
                                 remote_sdp = recording_relay_sdp(remote_sdp, recording_remote_counts)
+                            remote_inline_candidates = len(re.findall(r"(?m)^a=candidate:", remote_sdp))
                             mid, mline_index = pro_application_section(remote_sdp)
                             remote_description.update(mid=mid, index=mline_index)
                             await peer.setRemoteDescription(RTCSessionDescription(sdp=remote_sdp, type="offer"))
@@ -2012,9 +2029,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                                 channels[label] = peer.createDataChannel(label)
                                 attach(channels[label])
                             answer = await peer.createAnswer()
-                            if isinstance(collector, RecordingCollector) or (
-                                config.get("cameraModel") == "T8173" and isinstance(collector, SnapshotCollector)
-                            ):
+                            if isinstance(collector, RecordingCollector) or t8173_still:
                                 # Gathering local TURN candidates can block setLocalDescription.
                                 # Keep consuming remote trickle candidates on this same signed call.
                                 answer_task = asyncio.create_task(complete_answer(answer, full_offer))
@@ -2090,7 +2105,14 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                     "relay_tcp_preferred": int(prefer_tcp_relay),
                     "offer_received": int(offer_received),
                     "answer_sent": int(answer_sent),
-                    "ice_connected": int(connected),
+                    "ice_connected": int(ice_established),
+                    "peer_connected": int(connected),
+                    "local_candidates": local_candidates,
+                    "local_relay_candidates": local_relay_candidates,
+                    "remote_inline_candidates": remote_inline_candidates,
+                    "remote_trickle_candidates": remote_candidate,
+                    "remote_trickle_rejected": candidate_rejected,
+                    **recording_transport_counts(peer),
                     "command_open": int(command_open),
                     "start_sent": int(collector.start_sent),
                     "start_accepted": int(collector.start_accepted),
