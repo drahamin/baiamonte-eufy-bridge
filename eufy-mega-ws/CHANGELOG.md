@@ -1,3 +1,7 @@
+## 1.6.192 — Measure HomeBase Pro saved playback boundaries
+
+- Count fixed playback command types and receiver-generated packets. The diagnostic reports sizes and counts without transmitting receiver packets or classifying their purpose.
+
 ## 1.6.191 — Report Guest recording-path checks
 
 - Report allowlisted path structure and independent flags for the supported root, camera folder, notification channel, month prefix, filename stamp, extension, and layout.

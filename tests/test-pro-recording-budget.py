@@ -72,22 +72,37 @@ def test_recording_oracle_separates_portal_rejection_from_delivered_frames():
 
     async def exercise():
         oracle = namespace["Oracle"](recording=True)
+        commands = (1300, 1301, 1302, 1303, 65535)
+        payloads = [b"XZYH" + code.to_bytes(2, "little") + bytes(10) for code in commands]
+
         async def stdout():
             for message in (
                 {"event": "frame", "link": 1, "data": "Y29udHJvbA=="},
+                {"event": "receiver_packet_unsent", "size": 24},
                 {"event": "frame", "link": 4, "data": "cGxheWJhY2s="},
+                *({"event": "frame", "link": 4, "data": base64.b64encode(payload).decode()}
+                  for payload in payloads),
                 {"event": "playback_frame_rejected"},
+                {"event": "receiver_packet_unsent", "size": 100000},
+                {"event": "receiver_packet_unsent", "size": None},
                 {"event": "error", "message": "sample private worker text"},
             ):
                 yield json.dumps(message)
         oracle.process = SimpleNamespace(stdout=stdout())
         await oracle._read_stdout()
-        assert oracle.output_frames == 2
-        assert oracle.playback_frames == 1
+        assert oracle.output_frames == 7
+        assert oracle.playback_frames == 6
+        assert oracle.playback_commands == {
+            "1300": 1, "1301": 1, "1302": 1, "1303": 1, "other": 1, "invalid": 1,
+        }
         assert oracle.playback_frames_rejected == 1
+        assert oracle.receiver_packets_unsent == 2
+        assert oracle.receiver_packet_bytes_unsent == 65560
+        assert oracle.receiver_packets_before_last_playback == 1
         assert oracle.framing_errors == 1
         assert oracle.frames.get_nowait() == (1, b"control")
         assert oracle.frames.get_nowait() == (4, b"playback")
+        assert [oracle.frames.get_nowait() for _ in payloads] == [(4, payload) for payload in payloads]
 
     asyncio.run(exercise())
     assert logs == ["SCTP framing rejected a packet"]

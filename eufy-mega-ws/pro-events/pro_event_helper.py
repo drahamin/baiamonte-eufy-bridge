@@ -573,7 +573,11 @@ class Oracle:
         self.framing_errors = 0
         self.playback_frames = 0
         self.playback_frames_rejected = 0
+        self.playback_commands = dict.fromkeys(("1300", "1301", "1302", "1303", "other", "invalid"), 0)
         self.non_ptcs_messages = 0
+        self.receiver_packets_unsent = 0
+        self.receiver_packet_bytes_unsent = 0
+        self.receiver_packets_before_last_playback = 0
 
     async def start(self) -> None:
         self.process = await asyncio.create_subprocess_exec(
@@ -603,9 +607,24 @@ class Oracle:
                     frame = (int(message.get("link", 0)), base64.b64decode(message["data"]))
                     self.output_frames += 1
                     self.playback_frames += int(frame[0] == 4)
+                    if frame[0] == 4:
+                        self.receiver_packets_before_last_playback = self.receiver_packets_unsent
+                    if self.recording and frame[0] == 4:
+                        data = frame[1]
+                        if len(data) >= 16 and data[:4] == b"XZYH":
+                            command = str(int.from_bytes(data[4:6], "little"))
+                            key = command if command in self.playback_commands else "other"
+                        else:
+                            key = "invalid"
+                        self.playback_commands[key] += 1
                     await self.frames.put(frame)
                 elif event == "playback_frame_rejected":
                     self.playback_frames_rejected += 1
+                elif event == "receiver_packet_unsent" and self.recording:
+                    size = message.get("size")
+                    if type(size) is int and size >= 0:
+                        self.receiver_packets_unsent += 1
+                        self.receiver_packet_bytes_unsent += min(65536, size)
                 elif event == "error":
                     self.framing_errors += 1
                     log("SCTP framing rejected a packet")
@@ -2092,7 +2111,12 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 "oracle_pending_frames": oracle.frames.qsize(),
                 "oracle_playback_frames": min(1000000, oracle.playback_frames),
                 "oracle_playback_rejected": min(1000000, oracle.playback_frames_rejected),
+                **{f"oracle_playback_cmd_{key}": min(1000000, count)
+                   for key, count in oracle.playback_commands.items()},
                 "rtc_non_ptcs_messages": min(1000000, oracle.non_ptcs_messages),
+                "oracle_receiver_packets_unsent": min(1000000, oracle.receiver_packets_unsent),
+                "oracle_receiver_bytes_unsent": min(100000000, oracle.receiver_packet_bytes_unsent),
+                "oracle_receiver_packets_before_last_playback": min(1000000, oracle.receiver_packets_before_last_playback),
                 "session_error": int(collector.error is not None),
                 "first_pts_ms": collector.buffer.first_pts if 0 <= (collector.buffer.first_pts or 0) <= 120000 else 0,
                 "pts_absolute": int((collector.buffer.first_pts or 0) > 120000),
