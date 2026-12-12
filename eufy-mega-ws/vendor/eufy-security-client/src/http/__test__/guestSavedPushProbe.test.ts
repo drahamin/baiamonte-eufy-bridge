@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { InternalLogger, LogLevel, rootMainLogger, setLoggingLevel } from "../../logging";
 import { PushNotificationService } from "../../push/service";
 import type { PushMessage } from "../../push/models";
-import { guestSavedPushFields, guestSavedPushNotice, observeGuestSavedPush } from "../guestSavedPushProbe";
+import { guestSavedPushFields, guestSavedPushNotice, guestSavedPushReferenceForm, observeGuestSavedPush } from "../guestSavedPushProbe";
 import type { MegaHTTPApi } from "../megaApi";
 import { StorageType } from "../types";
 
@@ -154,8 +154,8 @@ test("an extended run counts only designated-camera notices and keeps the bounde
     push.emit("message", { ...exact, station_sn: "different" });
     push.emit("message", { ...exact, file_path: undefined });
     expect(onNotification.mock.calls).toEqual([
-      [{ notificationArrived: true, filePathPresent: true, thumbnailPresent: true, storageType: 1, filePathSource: "unclassified" }],
-      [{ notificationArrived: true, filePathPresent: false, thumbnailPresent: true, storageType: 1, filePathSource: "none" }],
+      [{ notificationArrived: true, filePathPresent: true, thumbnailPresent: true, storageType: 1, filePathSource: "unclassified", filePathForm: "s380_absolute", hubMatch: "mismatch", noticeChannelMatch: "match", pathChannelMatch: "match" }],
+      [{ notificationArrived: true, filePathPresent: false, thumbnailPresent: true, storageType: 1, filePathSource: "none", filePathForm: "none", hubMatch: "match", noticeChannelMatch: "match", pathChannelMatch: "unavailable" }],
     ]);
     push.emit("message", exact);
     expect(push.close).not.toHaveBeenCalled();
@@ -174,10 +174,12 @@ test("an extended run counts only designated-camera notices and keeps the bounde
 test("reports field presence and storage source without exposing values", () => {
   const exact = message(Date.now());
   expect(guestSavedPushNotice(exact, scope, acceptsCover)).toEqual({
-    notificationArrived: true, filePathPresent: true, thumbnailPresent: true, storageType: 1, filePathSource: "s380",
+    notificationArrived: true, filePathPresent: true, thumbnailPresent: true, storageType: 1, filePathSource: "s380", filePathForm: "s380_absolute",
+      hubMatch: "match", noticeChannelMatch: "match", pathChannelMatch: "match",
   });
   expect(guestSavedPushNotice({ ...exact, file_path: cover, storage_type: StorageType.CLOUD }, scope, acceptsCover)).toEqual({
-    notificationArrived: true, filePathPresent: true, thumbnailPresent: true, storageType: 2, filePathSource: "cloud",
+    notificationArrived: true, filePathPresent: true, thumbnailPresent: true, storageType: 2, filePathSource: "cloud", filePathForm: "vendor_https",
+    hubMatch: "match", noticeChannelMatch: "match", pathChannelMatch: "unavailable",
   });
   expect(guestSavedPushNotice({ ...exact, station_sn: "other" }, scope, acceptsCover)?.filePathSource).toBe("unclassified");
   expect(guestSavedPushNotice({ ...exact, device_sn: "other" }, scope, acceptsCover)).toBeUndefined();
@@ -212,10 +214,37 @@ test("notification flags survive the actual client log redactor", () => {
     const report = guestSavedPushNotice(message(Date.now()), scope, acceptsCover);
     rootMainLogger.info("Separate Guest saved push observation", report);
     expect(info).toHaveBeenCalledWith(expect.stringContaining("Separate Guest saved push observation"), {
-      notificationArrived: true, filePathPresent: true, thumbnailPresent: true, storageType: 1, filePathSource: "s380",
+      notificationArrived: true, filePathPresent: true, thumbnailPresent: true, storageType: 1, filePathSource: "s380", filePathForm: "s380_absolute",
+      hubMatch: "match", noticeChannelMatch: "match", pathChannelMatch: "match",
     });
   } finally {
     setLoggingLevel("main", LogLevel.Off);
     InternalLogger.logger = priorLogger;
   }
+});
+
+
+test("classifies only the recording reference form without disclosing its contents", () => {
+  expect(guestSavedPushReferenceForm("20261212091756", acceptsCover)).toBe("timestamp_name");
+  expect(guestSavedPushReferenceForm("/zx/hdd_data0/Camera03/202612/20261212091756/20261212091756.zxvideo", acceptsCover)).toBe("s380_absolute");
+  expect(guestSavedPushReferenceForm("/other/root/example.mp4", acceptsCover)).toBe("other_absolute");
+  expect(guestSavedPushReferenceForm("https://untrusted.example.test/file", acceptsCover)).toBe("other_https");
+  const notice = guestSavedPushNotice({ ...message(Date.now()), file_path: "20261212091756" }, scope, acceptsCover);
+  expect(notice).toMatchObject({ filePathSource: "unclassified", filePathForm: "timestamp_name" });
+  expect(JSON.stringify(notice)).not.toContain("20261212091756");
+});
+
+test("separates notice metadata mismatches from the embedded recording-path channel", () => {
+  const exact = message(Date.now());
+  expect(guestSavedPushNotice({ ...exact, station_sn: undefined, channel: undefined }, scope, acceptsCover)).toMatchObject({
+    filePathSource: "unclassified", hubMatch: "missing", noticeChannelMatch: "missing", pathChannelMatch: "match",
+  });
+  const foreignPath = "/zx/hdd_data0/Camera04/202612/20261212091756/20261212091756.zxvideo";
+  expect(guestSavedPushNotice({ ...exact, file_path: foreignPath }, scope, acceptsCover)).toMatchObject({
+    filePathSource: "unclassified", filePathForm: "s380_absolute", hubMatch: "match",
+    noticeChannelMatch: "match", pathChannelMatch: "mismatch",
+  });
+  expect(guestSavedPushNotice({ ...exact, channel: 4 }, scope, acceptsCover)).toMatchObject({
+    filePathSource: "unclassified", noticeChannelMatch: "mismatch", pathChannelMatch: "match",
+  });
 });
