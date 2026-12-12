@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { PushNotificationService } from "../../push/service";
 import type { PushMessage } from "../../push/models";
-import { guestSavedPushFields, observeGuestSavedPush } from "../guestSavedPushProbe";
+import { guestSavedPushFields, guestSavedPushNotice, observeGuestSavedPush } from "../guestSavedPushProbe";
 import type { MegaHTTPApi } from "../megaApi";
 import { StorageType } from "../types";
 
@@ -28,9 +28,9 @@ function fixture() {
     close: jest.fn(),
   });
   jest.mocked(PushNotificationService.initialize).mockResolvedValue(push as unknown as PushNotificationService);
-  const registerPushToken = jest.fn().mockResolvedValue({ code: 0 });
-  const mega = { hasValidSession: () => true, registerPushToken } as unknown as MegaHTTPApi;
-  return { push, registerPushToken, mega };
+  const registerGuestSavedPushToken = jest.fn().mockResolvedValue({ stage: "security_check", status: "registered" });
+  const mega = { hasValidSession: () => true, registerGuestSavedPushToken } as unknown as MegaHTTPApi;
+  return { push, registerGuestSavedPushToken, mega };
 }
 
 test("accepts only a fresh, exact Guest camera, hub, channel, and local recording", () => {
@@ -51,25 +51,32 @@ test("accepts only a fresh, exact Guest camera, hub, channel, and local recordin
 });
 
 test("registers once on the isolated Guest client and returns only field presence", async () => {
-  const { push, mega, registerPushToken } = fixture();
-  const result = observeGuestSavedPush(mega, scope, acceptsCover, new AbortController().signal);
-  await Promise.resolve();
-  push.emit("credential", {});
-  push.emit("connect", "fixture-push-token");
-  push.emit("connect", "other-token");
-  await Promise.resolve();
-  push.emit("message", message(Date.now()));
-  await expect(result).resolves.toEqual({
-    status: "matched_event", clipPathReported: true, thumbnailReported: true,
-    pushSetupReady: true, pushSocketReady: true, registrationRequested: true,
-  });
-  expect(PushNotificationService.initialize).toHaveBeenLastCalledWith(true);
-  expect(registerPushToken.mock.calls).toEqual([["fixture-push-token"]]);
-  expect(push.close).toHaveBeenCalled();
+  jest.useFakeTimers();
+  try {
+    const { push, mega, registerGuestSavedPushToken } = fixture();
+    const result = observeGuestSavedPush(mega, scope, acceptsCover, new AbortController().signal);
+    await Promise.resolve();
+    push.emit("credential", {});
+    push.emit("connect", "fixture-push-token");
+    push.emit("connect", "other-token");
+    await Promise.resolve();
+    push.emit("message", message(Date.now()));
+    await jest.advanceTimersByTimeAsync(10 * 60_000);
+    await expect(result).resolves.toMatchObject({
+      registrationStage: "security_check", status: "observation_window_ended", clipPathReported: true, thumbnailReported: true,
+      pushSetupReady: true, pushSocketReady: true, registrationRequested: true,
+      registrationCompleted: true, listenerStayedConnected: true, notificationArrived: true,
+    });
+    expect(PushNotificationService.initialize).toHaveBeenLastCalledWith(true);
+    expect(registerGuestSavedPushToken.mock.calls).toEqual([["fixture-push-token", expect.any(AbortSignal)]]);
+    expect(push.close).toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 test("cancels a pending startup without sending a later registration", async () => {
-  const { push, mega, registerPushToken } = fixture();
+  const { push, mega, registerGuestSavedPushToken } = fixture();
   let completeOpen: (value: object) => void = () => undefined;
   push.open.mockReturnValueOnce(new Promise(resolve => { completeOpen = resolve; }));
   const controller = new AbortController();
@@ -79,7 +86,7 @@ test("cancels a pending startup without sending a later registration", async () 
   push.emit("connect", "late-token");
   completeOpen({});
   await expect(result).resolves.toMatchObject({ status: "cancelled" });
-  expect(registerPushToken).not.toHaveBeenCalled();
+  expect(registerGuestSavedPushToken).not.toHaveBeenCalled();
   expect(push.close).toHaveBeenCalled();
 });
 
@@ -96,8 +103,8 @@ test("distinguishes metadata split across notifications from a complete event", 
     push.emit("message", { ...exact, pic_url: undefined });
     push.emit("message", { ...exact, file_path: undefined });
     await jest.advanceTimersByTimeAsync(10 * 60_000);
-    await expect(result).resolves.toEqual({
-      status: "observation_window_ended", clipPathReported: true, thumbnailReported: true,
+    await expect(result).resolves.toMatchObject({
+      registrationStage: "security_check", status: "observation_window_ended", clipPathReported: true, thumbnailReported: true,
       pushSetupReady: true, pushSocketReady: true, registrationRequested: true,
     });
   } finally {
@@ -109,8 +116,8 @@ test("distinguishes metadata split across notifications from a complete event", 
 test.each([false, true])("registration timeout reports whether the push socket opened (%s)", async socketOpened => {
   jest.useFakeTimers();
   try {
-    const { push, mega, registerPushToken } = fixture();
-    registerPushToken.mockReturnValueOnce(new Promise(() => undefined));
+    const { push, mega, registerGuestSavedPushToken } = fixture();
+    registerGuestSavedPushToken.mockReturnValueOnce(new Promise(() => undefined));
     const result = observeGuestSavedPush(mega, scope, acceptsCover, new AbortController().signal);
     await Promise.resolve();
     push.emit("credential", {});
@@ -146,17 +153,48 @@ test("an extended run counts only designated-camera notices and keeps the bounde
     push.emit("message", { ...exact, station_sn: "different" });
     push.emit("message", { ...exact, file_path: undefined });
     expect(onNotification.mock.calls).toEqual([
-      [{ scopeMatched: false, clipPathReported: false, thumbnailReported: false }],
-      [{ scopeMatched: true, clipPathReported: false, thumbnailReported: true }],
+      [{ notificationArrived: true, filePathPresent: true, pictureUrlPresent: true, storageType: 1, filePathSource: "unclassified" }],
+      [{ notificationArrived: true, filePathPresent: false, pictureUrlPresent: true, storageType: 1, filePathSource: "none" }],
     ]);
     push.emit("message", exact);
     expect(push.close).not.toHaveBeenCalled();
     await jest.advanceTimersByTimeAsync(90 * 60_000);
     await expect(result).resolves.toMatchObject({
-      status: "observation_window_ended", cameraNoticeCount: 3, matchingNoticeCount: 2,
+      registrationStage: "security_check", status: "observation_window_ended", cameraNoticeCount: 3, matchingNoticeCount: 2,
       clipPathReported: true, thumbnailReported: true,
     });
     expect(push.close).toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+
+test("reports field presence and storage source without exposing values", () => {
+  const exact = message(Date.now());
+  expect(guestSavedPushNotice(exact, scope, acceptsCover)).toEqual({
+    notificationArrived: true, filePathPresent: true, pictureUrlPresent: true, storageType: 1, filePathSource: "s380",
+  });
+  expect(guestSavedPushNotice({ ...exact, file_path: cover, storage_type: StorageType.CLOUD }, scope, acceptsCover)).toEqual({
+    notificationArrived: true, filePathPresent: true, pictureUrlPresent: true, storageType: 2, filePathSource: "cloud",
+  });
+  expect(guestSavedPushNotice({ ...exact, station_sn: "other" }, scope, acceptsCover)?.filePathSource).toBe("unclassified");
+  expect(guestSavedPushNotice({ ...exact, device_sn: "other" }, scope, acceptsCover)).toBeUndefined();
+});
+
+test("reports a broken connection separately from completed registration", async () => {
+  jest.useFakeTimers();
+  try {
+    const { push, mega } = fixture();
+    const result = observeGuestSavedPush(mega, scope, acceptsCover, new AbortController().signal);
+    await Promise.resolve();
+    push.emit("connect", "fixture-push-token");
+    await Promise.resolve();
+    push.emit("close");
+    await jest.advanceTimersByTimeAsync(10 * 60_000);
+    await expect(result).resolves.toMatchObject({
+      registrationCompleted: true, listenerStayedConnected: false, notificationArrived: false,
+    });
   } finally {
     jest.useRealTimers();
   }

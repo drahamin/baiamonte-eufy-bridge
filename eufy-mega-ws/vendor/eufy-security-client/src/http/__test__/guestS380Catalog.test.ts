@@ -284,7 +284,8 @@ it.each([[], ["T8160UNRELATED01"], [target.cameraSerial, target.cameraSerial]])(
 
 it("keeps the registered push socket open while a separate Guest HomeBase session reads and closes", async () => {
   const mega = Object.assign(client(), {
-    hasValidSession: () => true, registerPushToken: jest.fn().mockResolvedValue({ code: 0 }),
+    hasValidSession: () => true,
+    registerGuestSavedPushToken: jest.fn().mockResolvedValue({ stage: "security_check", status: "registered" }),
   });
   const push = Object.assign(new EventEmitter(), {
     open: jest.fn().mockResolvedValue({}),
@@ -321,7 +322,7 @@ it("keeps the registered push socket open while a separate Guest HomeBase sessio
     expect(push.close).not.toHaveBeenCalled();
     push.emit("message", { device_sn: exact.camera, station_sn: exact.station, channel: exact.channel, event_time: Date.now() });
     expect(onNotification).toHaveBeenCalledTimes(1);
-    expect(mega.registerPushToken).toHaveBeenCalledTimes(1);
+    expect(mega.registerGuestSavedPushToken).toHaveBeenCalledTimes(1);
   } finally {
     controller.abort();
     await observation;

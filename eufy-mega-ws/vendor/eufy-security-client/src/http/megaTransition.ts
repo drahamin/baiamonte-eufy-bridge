@@ -889,12 +889,18 @@ export class MegaTransition {
               isSharedCloudCover, abort.signal, {
                 minutes: savedPushProbe.minutes,
                 onRegistered: () => rootMainLogger.info("Separate Guest saved push probe listening", {
-                  durationMinutes: savedPushProbe.minutes,
+                  registrationCompleted: true,
                 }),
                 onNotification: report => rootMainLogger.info("Separate Guest saved push observation", report),
               }).then(result => {
-              rootMainLogger.info("Separate Guest saved push probe", result);
-            }).catch(() => rootMainLogger.info("Separate Guest saved push probe", { status: "unavailable" }));
+              rootMainLogger.info("Separate Guest saved push probe", {
+                registrationCompleted: result.registrationCompleted,
+                listenerStayedConnected: result.listenerStayedConnected,
+                notificationArrived: result.notificationArrived,
+              });
+            }).catch(() => rootMainLogger.info("Separate Guest saved push probe", {
+              registrationCompleted: false, listenerStayedConnected: false, notificationArrived: false,
+            }));
           }
         }
       }
