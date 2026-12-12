@@ -93,8 +93,9 @@ async function serve(recording = false) {
     onPacket: (_id, bytes) => emit({ event: "packet", source: "sender", data: bytes.toString("base64") }),
   });
   const receiver = createManager(moduleObject, 0, 1, {
-    // Receiver-generated repair packets are intentionally not transmitted; this
-    // matches the current official web client and keeps the path read-only.
+    // Receiver-generated packets remain local. The callback reports only size;
+    // it does not classify packet purpose or indicate missing video.
+    onPacket: recording ? (_id, bytes) => emit({ event: "receiver_packet_unsent", size: bytes.length }) : undefined,
     onFrame: (_id, link, bytes) => {
       const frame = decodePortalFrame(bytes);
       if (frame) emit({ event: "frame", link, data: frame.toString("base64") });

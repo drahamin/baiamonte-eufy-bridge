@@ -33,6 +33,10 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
       "recording_frames_forwardable",
       "oracle_input_packets", "oracle_output_frames", "oracle_framing_errors", "oracle_pending_frames",
       "oracle_playback_frames", "oracle_playback_rejected", "rtc_non_ptcs_messages",
+      "oracle_playback_cmd_1300", "oracle_playback_cmd_1301", "oracle_playback_cmd_1302",
+      "oracle_playback_cmd_1303", "oracle_playback_cmd_other", "oracle_playback_cmd_invalid",
+      "oracle_receiver_packets_unsent", "oracle_receiver_bytes_unsent",
+      "oracle_receiver_packets_before_last_playback",
       "recording_other_type2", "recording_other_type7", "recording_other_type62_63",
       "recording_other_unknown", "recording_other_playback_header", "recording_other_large",
     ]);
