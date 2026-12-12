@@ -266,6 +266,7 @@ def test_relay_timeout_without_dispatch_can_retry_both_connection_stages(has_off
         reason = "command channel" if has_offer else "session offer"
         with pytest.raises(ns["C31ConnectionUnavailable"], match=reason):
             await ns["wait_for_c31_connection"](collector, lambda: has_offer, lambda: True)
+        assert collector.done.is_set()
         collector.start_sent = True
         done.set()
         await ns["wait_for_c31_connection"](collector, lambda: has_offer, lambda: True)
@@ -442,3 +443,78 @@ def test_saved_local_answer_is_sent_without_waiting_for_candidate_gathering():
         assert stages == ["start", "sent", "gathered"]
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("mode, model, existing_recovery, uses_recovery", [
+    ("snapshot", "T8173", False, True),
+    ("snapshot", "T8417", False, False),
+    ("snapshot", "T817L", True, True),
+    ("live", "T8173", False, True),
+])
+def test_t8173_enables_existing_pre_dispatch_recovery_only_for_stills(
+    mode, model, existing_recovery, uses_recovery,
+):
+    async def exercise():
+        calls = []
+
+        async def direct(config):
+            calls.append(("direct", config))
+            return {}
+
+        async def recover(config, signalling_mode):
+            assert signalling_mode == "scall"
+            calls.append(("recover", config))
+            return {}
+
+        ds = {
+            "Any": object, "os": SimpleNamespace(environ={}),
+            "run": direct, "run_c31_snapshot": recover,
+        }
+        entry = next(node for node in TREE.body if getattr(node, "name", "") == "run_with_native")
+        exec(compile(ast.Module(body=[entry], type_ignores=[]), str(PATH), "exec"), ds)
+        config = {"mode": mode, "cameraModel": model, "c31OfferRecovery": existing_recovery}
+        await ds["run_with_native"](config)
+        assert len(calls) == 1
+        route, actual = calls[0]
+        assert route == ("recover" if uses_recovery else "direct")
+        assert actual["c31OfferRecovery"] == (existing_recovery or mode == "snapshot" and model == "T8173")
+        assert config["c31OfferRecovery"] is existing_recovery
+
+    asyncio.run(exercise())
+
+
+def test_late_channel_open_cannot_dispatch_after_still_recovery_deadline():
+    class Still:
+        def __init__(self):
+            self.done = asyncio.Event()
+            self.starts = 0
+
+        def send_initial(self):
+            self.starts += 1
+
+    run = next(node for node in TREE.body if getattr(node, "name", "") == "run")
+    callback = next(node for node in run.body if getattr(node, "name", "") == "maybe_start")
+    wrapper = ast.parse("""
+def make_callback(collector):
+    started = False
+    capture_keepalive = None
+    connected = command_open = True
+    return maybe_start
+""")
+    wrapper.body[0].body.insert(-1, callback)
+    def discard_keepalive(coro):
+        coro.close()
+
+    ns = {"SnapshotCollector": Still, "RecordingCollector": type("Recording", (), {}),
+          "asyncio": SimpleNamespace(create_task=discard_keepalive)}
+    exec(compile(wrapper, str(PATH), "exec"), ns)
+    expired = Still()
+    expired.done.set()
+    ns["make_callback"](expired)()
+    assert expired.starts == 0
+
+    active = Still()
+    on_open = ns["make_callback"](active)
+    on_open()
+    on_open()
+    assert active.starts == 1

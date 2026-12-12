@@ -1,3 +1,8 @@
+## 1.6.193 — Recover T8173 HomeBase Pro still connection setup
+
+- Try the alternate TCP relay once after a granted T8173 still connection stalls before dispatch.
+- Block late capture dispatch on the abandoned connection before releasing its signed call.
+
 ## 1.6.192 — Measure HomeBase Pro saved playback boundaries
 
 - Count fixed playback command types and receiver-generated packets. The diagnostic reports sizes and counts without transmitting receiver packets or classifying their purpose.
