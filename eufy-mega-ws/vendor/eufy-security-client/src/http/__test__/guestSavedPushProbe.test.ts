@@ -16,6 +16,8 @@ const acceptsCover = (url: string) => url === cover;
 const fixturePathStructure = {
   referenceRoot: "zx", referenceVolume: "hdd_data0", referenceExt: "zxvideo",
   referencePartCount: 6, folderChannel: "match",
+  supportedRecordingRoot: true, cameraFolderPresent: true, cameraFolderMatchesNotice: true,
+  monthMatchesStamp: true, filenameMatchesStamp: true, zxvideoExtension: true, recordingLayoutMatches: true,
 };
 
 const message = (eventTime: number): PushMessage => ({
@@ -281,4 +283,43 @@ test("does not attach structural fields to a timestamp, URL, or oversized refere
     expect(report).not.toHaveProperty("referenceRoot");
     expect(report).not.toHaveProperty("referencePartCount");
   }
+});
+
+test.each([
+  ["only the folder channel", "/zx/hdd_data0/Camera04/202612/20261210120000/20261210120000.zxvideo", "cameraFolderMatchesNotice"],
+  ["only the root", "/zx/hdd_data2/Camera02/202612/20261210120000/20261210120000.zxvideo", "supportedRecordingRoot"],
+  ["only the month", "/zx/hdd_data0/Camera02/202611/20261210120000/20261210120000.zxvideo", "monthMatchesStamp"],
+  ["only the filename stamp", "/zx/hdd_data0/Camera02/202612/20261210120000/20261210120001.zxvideo", "filenameMatchesStamp"],
+  ["only the extension", "/zx/hdd_data0/Camera02/202612/20261210120000/20261210120000.jpg", "zxvideoExtension"],
+  ["only the separators", "/zx/hdd_data0/Camera02//202612/20261210120000/20261210120000.zxvideo", "recordingLayoutMatches"],
+] as const)("isolates %s from the other S380 parser conditions", (_, filePath, rejected) => {
+  const report = guestSavedPushNotice({ ...message(Date.now()), file_path: filePath }, scope, acceptsCover);
+  const conditions = {
+    supportedRecordingRoot: true, cameraFolderPresent: true, cameraFolderMatchesNotice: true,
+    monthMatchesStamp: true, filenameMatchesStamp: true, zxvideoExtension: true, recordingLayoutMatches: true,
+  };
+  expect(report).toMatchObject({ ...conditions, [rejected]: false, filePathSource: "unclassified" });
+  expect(JSON.stringify(report)).not.toContain(filePath);
+});
+
+test("keeps missing CameraNN separate from an incorrectly positioned folder", () => {
+  const exact = message(Date.now());
+  expect(guestSavedPushNotice({ ...exact,
+    file_path: "/zx/emmcdata/camera02/202612/20261210120000/20261210120000.zxvideo",
+  }, scope, acceptsCover)).toMatchObject({
+    cameraFolderPresent: false, cameraFolderMatchesNotice: false, recordingLayoutMatches: false,
+  });
+  expect(guestSavedPushNotice({ ...exact,
+    file_path: "/zx/emmcdata/extra/Camera02/202612/20261210120000/20261210120000.zxvideo",
+  }, scope, acceptsCover)).toMatchObject({
+    cameraFolderPresent: true, cameraFolderMatchesNotice: true, recordingLayoutMatches: false,
+  });
+});
+
+test("reports the recording extension even when the other path segments are missing", () => {
+  const report = guestSavedPushNotice({ ...message(Date.now()), file_path: "/tmp/clip.zxvideo" }, scope, acceptsCover);
+  expect(report).toMatchObject({
+    referencePartCount: 2, zxvideoExtension: true, monthMatchesStamp: false,
+    filenameMatchesStamp: false, recordingLayoutMatches: false,
+  });
 });
