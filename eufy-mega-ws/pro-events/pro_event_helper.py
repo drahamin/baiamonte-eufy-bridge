@@ -1424,6 +1424,9 @@ async def wait_for_c31_connection(collector, has_offer, has_relay) -> None:
         await asyncio.wait_for(collector.done.wait(), timeout=12)
     except asyncio.TimeoutError:
         if has_relay() and not collector.start_sent:
+            # Close dispatch before awaiting cleanup of this attempt. A late
+            # channel-open may arrive while the owned call is being released.
+            collector.done.set()
             reason = "command channel did not open" if has_offer() else "session offer did not arrive"
             raise C31ConnectionUnavailable(f"HomeBase Pro RTC {reason}") from None
         await collector.done.wait()
@@ -1703,7 +1706,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
 
     def maybe_start() -> None:
         nonlocal started, capture_keepalive
-        if connected and command_open and not started:
+        if connected and command_open and not started and not collector.done.is_set():
             started = True
             if isinstance(collector, (SnapshotCollector, RecordingCollector)):
                 collector.send_initial()
@@ -2247,6 +2250,10 @@ async def run_with_native(config: dict[str, Any]) -> dict[str, Any]:
             return await load_native_runner(recording=True)(config, sys.modules[__name__])
         return await run_recording_with_recovery(config)
     if config.get("mode") in {"snapshot", "live"}:
+        # T8173 can receive a relay and exchange SDP without opening ICE.
+        # Reuse the owned, pre-dispatch-only alternate after session cleanup.
+        if config.get("mode") == "snapshot" and config.get("cameraModel") == "T8173":
+            config = {**config, "c31OfferRecovery": True}
         if config.get("mode") == "live" or config.get("c31OfferRecovery") is True:
             return await run_c31_snapshot(config, os.environ.get("BAIAMONTE_PRO_SIGNALING_MODE", "scall"))
         return await run(config)
