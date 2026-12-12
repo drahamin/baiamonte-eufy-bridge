@@ -135,7 +135,8 @@ def test_recording_call_releases_only_its_own_hangup_before_dispatch(matching):
     asyncio.run(exercise())
 
 
-def test_recording_consumes_trickle_candidates_while_local_ice_gathers():
+@pytest.mark.parametrize("snapshot", [False, True])
+def test_recording_and_t8173_still_consume_trickle_candidates_while_local_ice_gathers(snapshot):
     async def exercise():
         gathering = asyncio.Event()
         remote_trickled = asyncio.Event()
@@ -177,12 +178,17 @@ def test_recording_consumes_trickle_candidates_while_local_ice_gathers():
         class RecordingCollector:
             pass
 
+        class SnapshotCollector:
+            pass
+
         ns = namespace()
         ns.update(
             websocket=messages(), parse_signal=lambda raw: raw, signalling_mode="call",
             log=lambda _: None, peer=Peer(), remote_description={}, pending_candidates=[],
             channels={}, attach=lambda _: None, RTCSessionDescription=SimpleNamespace,
-            RecordingCollector=RecordingCollector, collector=RecordingCollector(), prefer_tcp_relay=False,
+            RecordingCollector=RecordingCollector, SnapshotCollector=SnapshotCollector,
+            collector=SnapshotCollector() if snapshot else RecordingCollector(), prefer_tcp_relay=False,
+            config={"cameraModel": "T8173"} if snapshot else {},
             asyncio=asyncio, add_candidate=add_candidate, complete_answer=complete_answer,
             answer_finished=lambda _: None,
         )

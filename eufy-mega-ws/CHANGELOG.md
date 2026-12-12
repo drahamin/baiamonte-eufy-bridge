@@ -1,3 +1,9 @@
+## 1.6.191 — Report Guest recording-path checks
+
+- Report allowlisted path structure and independent flags for the supported root, camera folder, notification channel, month prefix, filename stamp, extension, and layout.
+- Keep the existing Guest observation passive. Log fixed categories and booleans without retaining recording locators or requesting media.
+- For T8173 HomeBase Pro still setup, keep reading remote ICE candidates while gathering local candidates.
+
 ## 1.6.190 — Classify the Guest saved recording reference
 
 - Report the shape of an exact-camera push reference and whether the notification hub, notification channel and recording-path channel match the verified Guest scope.

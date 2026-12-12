@@ -33,6 +33,46 @@ export function guestSavedPushReferenceForm(filePath: string, acceptsVendorUrl: 
   return "other";
 }
 
+function guestSavedPushPathStructure(filePath: string, noticeChannel: number | undefined) {
+  if (!filePath.startsWith("/") || filePath.length > 2048) return undefined;
+
+  // Only enumerated roots and extensions are safe to log. Unknown components
+  // can contain arbitrary provider text and are deliberately collapsed.
+  const parts = filePath.split("/").filter(Boolean);
+  const [root, volume] = parts;
+  const referenceRoot = root === "zx" || root === "mnt" || root === "media" ? root : root ? "other" : "none";
+  const knownVolume = volume === "emmcdata" || volume === "hdd_data0" || volume === "hdd_data1";
+  const referenceVolume = knownVolume ? volume : /^hdd_data\d{1,3}$/.test(volume ?? "") ? "other_hdd" : volume ? "other" : "none";
+  const extension = /\.([^./]+)$/.exec(parts.at(-1) ?? "")?.[1].toLowerCase();
+  const allowedExtensions = ["zxvideo", "mp4", "mov", "jpg", "jpeg", "png", "webp"];
+  const referenceExt = !extension ? "none" : allowedExtensions.includes(extension) ? extension : "other";
+
+  const cameraFolders = parts.slice(0, -1).flatMap(part => {
+    const match = /^Camera(\d{2})$/.exec(part);
+    return match ? [Number(match[1])] : [];
+  });
+  const folderChannel = cameraFolders.length === 0 ? "absent" : cameraFolders.length > 1 ? "ambiguous" :
+    noticeChannel === undefined || !Number.isInteger(noticeChannel) || noticeChannel < 0 || noticeChannel > 99
+      ? "notice_channel_missing" : cameraFolders[0] === noticeChannel ? "match" : "mismatch";
+
+  const month = parts.at(-3) ?? "";
+  const stamp = parts.at(-2) ?? "";
+  const filename = parts.at(-1) ?? "";
+  const filenameStem = filename.replace(/\.[^.]*$/, "");
+  const validStamp = /^\d{14}$/.test(stamp);
+  return {
+    referenceRoot, referenceVolume, referenceExt, referencePartCount: parts.length, folderChannel,
+    supportedRecordingRoot: root === "zx" && knownVolume,
+    cameraFolderPresent: cameraFolders.length > 0,
+    cameraFolderMatchesNotice: folderChannel === "match",
+    monthMatchesStamp: /^\d{6}$/.test(month) && validStamp && stamp.startsWith(month),
+    filenameMatchesStamp: validStamp && filenameStem === stamp,
+    zxvideoExtension: filename.endsWith(".zxvideo"),
+    recordingLayoutMatches: parts.length === 6 && /^Camera\d{2}$/.test(parts[2]) &&
+      filePath === "/" + parts.join("/"),
+  };
+}
+
 export function guestSavedPushNotice(message: PushMessage, scope: SavedPushScope,
                                      acceptsVendorUrl: (url: string) => boolean) {
   if (message.device_sn !== scope.camera) return undefined;
@@ -56,6 +96,7 @@ export function guestSavedPushNotice(message: PushMessage, scope: SavedPushScope
     hubMatch,
     noticeChannelMatch,
     pathChannelMatch,
+    ...guestSavedPushPathStructure(filePath, message.channel),
   };
 }
 
