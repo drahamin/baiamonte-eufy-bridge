@@ -581,6 +581,9 @@ def recording_transport_counts(peer) -> dict[str, int]:
 
 
 class Oracle:
+    RECORDING_LINKS = {0, 1, 2, 3, 4, 5, 99}
+    RECORDING_COMMANDS = {1300, 1301, 1302, 1303, 1304, 1306, 1350, 1700}
+
     def __init__(self, *, recording: bool = False) -> None:
         self.recording = recording
         self.process: asyncio.subprocess.Process | None = None
@@ -597,6 +600,12 @@ class Oracle:
         self.receiver_packets_unsent = 0
         self.receiver_packet_bytes_unsent = 0
         self.receiver_packets_before_last_playback = 0
+        self.input_bytes = 0
+        self.output_bytes = 0
+        self.non_ptcs_bytes = 0
+        self.timer_errors = 0
+        self.timer_tick_confirmed = False
+        self.link_commands: dict[str, int] = {}
 
     async def start(self) -> None:
         self.process = await asyncio.create_subprocess_exec(
@@ -628,17 +637,27 @@ class Oracle:
                     self.playback_frames += int(frame[0] == 4)
                     if frame[0] == 4:
                         self.receiver_packets_before_last_playback = self.receiver_packets_unsent
-                    if self.recording and frame[0] == 4:
-                        data = frame[1]
+                    if self.recording:
+                        link, data = frame
+                        self.output_bytes += len(data)
+                        command = None
                         if len(data) >= 16 and data[:4] == b"XZYH":
-                            command = str(int.from_bytes(data[4:6], "little"))
-                            key = command if command in self.playback_commands else "other"
-                        else:
-                            key = "invalid"
-                        self.playback_commands[key] += 1
+                            command = int.from_bytes(data[4:6], "little")
+                        command_key = ("invalid" if command is None else
+                                       str(command) if command in self.RECORDING_COMMANDS else "other")
+                        link_key = link if link in self.RECORDING_LINKS else "other"
+                        counter = f"oracle_link_{link_key}_cmd_{command_key}"
+                        self.link_commands[counter] = self.link_commands.get(counter, 0) + 1
+                        if link == 4:
+                            playback_key = command_key if command_key in self.playback_commands else "other"
+                            self.playback_commands[playback_key] += 1
                     await self.frames.put(frame)
                 elif event == "playback_frame_rejected":
                     self.playback_frames_rejected += 1
+                elif event == "timer_tick" and self.recording:
+                    self.timer_tick_confirmed = True
+                elif event == "timer_error" and self.recording:
+                    self.timer_errors += 1
                 elif event == "receiver_packet_unsent" and self.recording:
                     size = message.get("size")
                     if type(size) is int and size >= 0:
@@ -668,6 +687,8 @@ class Oracle:
     def receive(self, packet: bytes) -> None:
         self._write({"operation": "receive", "data": base64.b64encode(packet).decode()})
         self.input_packets += 1
+        if self.recording:
+            self.input_bytes += len(packet)
 
     async def close(self) -> None:
         if self.process and self.process.returncode is None:
@@ -1806,6 +1827,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 oracle.receive(packet)
             elif oracle.recording:
                 oracle.non_ptcs_messages += 1
+                oracle.non_ptcs_bytes += len(packet)
 
     @peer.on("datachannel")
     def data_channel(channel) -> None:
@@ -2208,6 +2230,12 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 "oracle_receiver_packets_unsent": min(1000000, oracle.receiver_packets_unsent),
                 "oracle_receiver_bytes_unsent": min(100000000, oracle.receiver_packet_bytes_unsent),
                 "oracle_receiver_packets_before_last_playback": min(1000000, oracle.receiver_packets_before_last_playback),
+                "oracle_input_bytes": min(1000000000, oracle.input_bytes),
+                "oracle_output_bytes": min(1000000000, oracle.output_bytes),
+                "rtc_non_ptcs_bytes": min(1000000000, oracle.non_ptcs_bytes),
+                "oracle_timer_errors": min(1000000, oracle.timer_errors),
+                "oracle_timer_tick_confirmed": int(oracle.timer_tick_confirmed),
+                **{key: min(1000000, count) for key, count in sorted(oracle.link_commands.items())},
                 "session_error": int(collector.error is not None),
                 "first_pts_ms": collector.buffer.first_pts if 0 <= (collector.buffer.first_pts or 0) <= 120000 else 0,
                 "pts_absolute": int((collector.buffer.first_pts or 0) > 120000),

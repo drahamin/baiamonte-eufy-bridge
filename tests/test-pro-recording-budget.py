@@ -82,15 +82,32 @@ def test_recording_oracle_separates_portal_rejection_from_delivered_frames():
                 {"event": "frame", "link": 4, "data": "cGxheWJhY2s="},
                 *({"event": "frame", "link": 4, "data": base64.b64encode(payload).decode()}
                   for payload in payloads),
+                {"event": "frame", "link": 5, "data": base64.b64encode(payloads[0]).decode()},
+                {"event": "timer_error", "name": "IgnoredVendorText"},
+                {"event": "timer_tick"},
+                {"event": "timer_error"},
                 {"event": "playback_frame_rejected"},
                 {"event": "receiver_packet_unsent", "size": 100000},
                 {"event": "receiver_packet_unsent", "size": None},
                 {"event": "error", "message": "sample private worker text"},
             ):
                 yield json.dumps(message)
-        oracle.process = SimpleNamespace(stdout=stdout())
+        packets_written = []
+        oracle.process = SimpleNamespace(stdout=stdout(), stdin=SimpleNamespace(write=packets_written.append))
+        oracle.receive(b"PTCSfixture")
+        assert len(packets_written) == 1
+        assert oracle.input_packets == 1
+        assert oracle.input_bytes == 11
         await oracle._read_stdout()
-        assert oracle.output_frames == 7
+        assert oracle.output_frames == 8
+        assert oracle.output_bytes == 111
+        assert oracle.timer_errors == 2
+        assert oracle.timer_tick_confirmed
+        assert oracle.link_commands == {
+            "oracle_link_1_cmd_invalid": 1, "oracle_link_4_cmd_invalid": 1,
+            **{f"oracle_link_4_cmd_{command}": 1 for command in (1300, 1301, 1302, 1303, "other")},
+            "oracle_link_5_cmd_1300": 1,
+        }
         assert oracle.playback_frames == 6
         assert oracle.playback_commands == {
             "1300": 1, "1301": 1, "1302": 1, "1303": 1, "other": 1, "invalid": 1,
@@ -103,6 +120,7 @@ def test_recording_oracle_separates_portal_rejection_from_delivered_frames():
         assert oracle.frames.get_nowait() == (1, b"control")
         assert oracle.frames.get_nowait() == (4, b"playback")
         assert [oracle.frames.get_nowait() for _ in payloads] == [(4, payload) for payload in payloads]
+        assert oracle.frames.get_nowait() == (5, payloads[0])
 
     asyncio.run(exercise())
     assert logs == ["SCTP framing rejected a packet"]

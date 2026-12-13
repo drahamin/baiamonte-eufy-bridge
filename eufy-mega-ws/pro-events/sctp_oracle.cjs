@@ -102,8 +102,18 @@ async function serve(recording = false) {
       else if (recording && link === 4) emit({ event: "playback_frame_rejected" });
     },
   });
+  let timerConfirmed = false;
   setInterval(() => {
-    try { moduleObject._sctp_frame_manager_on_100ms_timer(receiver, Date.now()); } catch {}
+    try {
+      moduleObject._sctp_frame_manager_on_100ms_timer(receiver, Date.now());
+    } catch {
+      if (recording) emit({ event: "timer_error" });
+      return;
+    }
+    if (recording && !timerConfirmed) {
+      timerConfirmed = true;
+      emit({ event: "timer_tick" });
+    }
   }, 100).unref();
 
   let buffered = "";
