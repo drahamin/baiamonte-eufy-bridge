@@ -397,7 +397,7 @@ def offer_sdp(ice: dict[str, str], setup: str, fingerprint_type: str = "sha-256"
 
 
 def pro_offer_sdp(
-    value: Any, *, preserve_setup: bool = False, keep_inline_candidates: bool = False,
+    value: Any, *, preserve_setup: bool = False, portal_still: bool = False,
 ) -> tuple[str, bool]:
     """Accept the compact or full offer selected by the hub, preserving fingerprint checks."""
     if isinstance(value, str):
@@ -413,13 +413,14 @@ def pro_offer_sdp(
         raise ValueError("Invalid Pro SDP offer")
     ice = value["ice"]
     fingerprint_type = "sha-256"
-    if preserve_setup:
+    if preserve_setup or portal_still:
         fingerprint_type = str(ice.get("fingerprint_type") or "sha-256").lower()
         if fingerprint_type not in {"sha-256", "sha-384", "sha-512"}:
             raise ValueError("Unsupported HomeBase Pro offer fingerprint type")
-    sdp = offer_sdp(ice, value.get("setup", "actpass"), fingerprint_type)
+    setup = "passive" if portal_still else value.get("setup", "actpass")
+    sdp = offer_sdp(ice, setup, fingerprint_type)
     candidates = value.get("candidate")
-    if (preserve_setup or keep_inline_candidates) and isinstance(candidates, list):
+    if (preserve_setup or portal_still) and isinstance(candidates, list):
         for candidate in candidates[:64]:
             if isinstance(candidate, str) and 0 < len(candidate) <= 512 and re.fullmatch(r"[ -~]+", candidate):
                 candidate = candidate.removeprefix("a=").removeprefix("candidate:")
@@ -1727,6 +1728,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
     started = False
     capture_keepalive: asyncio.Task | None = None
     signalling_authorized = relay_granted = offer_received = answer_sent = False
+    offer_full_sdp = answer_full_sdp = local_trickle_complete = False
     remote_candidate = candidate_rejected = 0
     remote_inline_candidates = local_candidates = local_relay_candidates = 0
     ice_established = False
@@ -1943,20 +1945,20 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
             answer_task: asyncio.Task | None = None
 
             async def complete_answer(answer, full_offer: bool) -> None:
-                nonlocal answer_sent, heartbeat, local_candidates, local_relay_candidates
+                nonlocal answer_sent, answer_full_sdp, heartbeat, local_candidates, local_relay_candidates, local_trickle_complete
                 saved_playback = isinstance(collector, RecordingCollector)
 
                 async def send_answer(sdp: str) -> None:
-                    nonlocal answer_sent
+                    nonlocal answer_sent, answer_full_sdp
                     ufrag, password, fingerprint, _ = local_ice(sdp)
-                    if t8173_still and signalling_mode == "scall":
-                        await signal.action("ack", {})
+                    full_answer = signalling_mode == "call" if t8173_still else full_offer
+                    setup = compact_answer_setup(sdp) if t8173_still or (saved_playback and not full_answer) else "active"
                     await signal.action(
                         "info",
                         {
                             "timestamp": int(time.time()),
                             "account": signal.account(),
-                            "sdp": sdp if full_offer else json.dumps(
+                            "sdp": sdp if full_answer else json.dumps(
                                 {
                                     "ice": {
                                         "ufrag": ufrag,
@@ -1964,12 +1966,13 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                                         "fingerprint": fingerprint.upper(),
                                         "fingerprint_type": "sha-256",
                                     },
-                                    "setup": compact_answer_setup(sdp) if saved_playback else "active",
+                                    "setup": setup,
                                 }
                             ),
                         },
                     )
                     answer_sent = True
+                    answer_full_sdp = full_answer
 
                 if t8173_still or (saved_playback and config.get("_recordingGatheredAnswer") is not True):
                     # The portal sends the generated answer before local ICE completes.
@@ -1989,6 +1992,11 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                     )
                     local_candidates += 1
                     local_relay_candidates += int(" typ relay" in candidate)
+                if t8173_still:
+                    await signal.action("info", {
+                        "timestamp": int(time.time()), "account": signal.account(), "candidate": "",
+                    })
+                    local_trickle_complete = True
                 heartbeat = asyncio.create_task(heartbeat_loop())
 
             def answer_finished(task: asyncio.Task) -> None:
@@ -2000,7 +2008,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
 
             async def receive_signals() -> None:
                 nonlocal answered, answer_task, remote_hangup
-                nonlocal signalling_authorized, relay_granted, offer_received, remote_inline_candidates
+                nonlocal signalling_authorized, relay_granted, offer_received, offer_full_sdp, remote_inline_candidates
                 async for raw in websocket:
                     inner, data = parse_signal(raw)
                     if not isinstance(inner, dict):
@@ -2057,8 +2065,9 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                             answered = True
                             remote_sdp, full_offer = pro_offer_sdp(
                                 offer, preserve_setup=isinstance(collector, RecordingCollector),
-                                keep_inline_candidates=t8173_still,
+                                portal_still=t8173_still,
                             )
+                            offer_full_sdp = full_offer
                             relay_only = t8173_still or (prefer_tcp_relay and isinstance(collector, RecordingCollector))
                             if relay_only:
                                 if not relay_granted:
@@ -2159,6 +2168,9 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                     "selected_remote_candidate_type": selected_remote_type,
                     "offer_received": int(offer_received),
                     "answer_sent": int(answer_sent),
+                    "offer_full_sdp": int(offer_full_sdp),
+                    "answer_full_sdp": int(answer_full_sdp),
+                    "local_trickle_complete": int(local_trickle_complete),
                     "ice_connected": int(ice_established),
                     "peer_connected": int(connected),
                     "local_candidates": local_candidates,

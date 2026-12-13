@@ -1,3 +1,8 @@
+## 1.6.196 — Match HomeBase Pro portal signalling for T8173 stills
+
+- Answer T8173 still calls with full SDP for call and compact JSON for scall, regardless of the incoming offer format.
+- Use the portal DTLS role for compact offers, acknowledge the hub's acceptance at status 200, and signal the end of local candidates. Keep the relay gate and fingerprint verification.
+
 ## 1.6.195 — Require the HomeBase Pro relay for T8173 stills
 
 - Require a local TURN relay for T8173 stills and report nominated pair types as numeric categories (0 unknown, 1 host, 2 server-reflexive, 3 peer-reflexive, 4 relay).

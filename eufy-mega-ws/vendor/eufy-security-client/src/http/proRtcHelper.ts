@@ -26,6 +26,7 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
       "ice_connected", "peer_connected", "local_candidates", "local_relay_candidates",
       "remote_inline_candidates", "remote_trickle_candidates", "remote_trickle_rejected",
       "selected_local_candidate_type", "selected_remote_candidate_type", "snapshot_relay_only", "snapshot_dtls12_only",
+      "offer_full_sdp", "answer_full_sdp", "local_trickle_complete",
       "dtls_connecting", "dtls_connected", "dtls_failed", "dtls_fingerprint_rejected", "sctp_connected",
       "dtls_role_client", "dtls_role_server", "dtls_fatal_alert_read", "dtls_fatal_alert_write",
     ];
