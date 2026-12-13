@@ -178,19 +178,39 @@ def test_pro_capture_commits_current_pixels_without_any_p2p_start(force):
         camera = SimpleNamespace(coordinator=coordinator,product=product,_scheduled_snapshot_lock=asyncio.Lock(),
             async_update_token=lambda:None,async_write_ha_state=lambda:None,_last_image=old)
         camera._commit_snapshot_capture=MethodType(extracted_method("_commit_snapshot_capture",ns),camera)
+        ns['_LOGGER']=SimpleNamespace(warning=lambda *args: None)
+        product.name='Backyard'
+        decline_node = next(n for n in ast.walk(ast.parse((ROOT/'custom_components/eufy_security/camera.py').read_text()))
+                            if isinstance(n, ast.FunctionDef) and n.name == '_decline_pro_capture')
+        exec(compile(ast.Module(body=[decline_node], type_ignores=[]), 'camera.py', 'exec'), ns)
+        camera._decline_pro_capture=MethodType(ns['_decline_pro_capture'],camera)
         assert await method(camera,SimpleNamespace(serial_no='pro'), force=force)
+        assert camera._pro_capture_decline is None
         assert product.properties['picture']['data'] == fresh and product.image_last_updated == now
         assert product.snapshot_source == ('explicit_live_capture:' if force else 'scheduled_live_capture:') + 'homebase_pro_rtc'
         persist.assert_awaited_once_with(product)
         product.stream_status='streaming'; request.reset_mock()
         assert not await method(camera,SimpleNamespace(serial_no='pro'))
-        request.assert_not_awaited()
+        request.assert_not_awaited(); assert camera._pro_capture_decline == 'station_stream_active'
         product.stream_status='idle'
         await coordinator._pro_evidence_lock.acquire()
         assert not await method(camera,SimpleNamespace(serial_no='pro'))
         coordinator._pro_evidence_lock.release(); request.assert_not_awaited()
+        assert camera._pro_capture_decline == 'evidence_read_in_progress'
+        await camera._scheduled_snapshot_lock.acquire()
+        assert not await method(camera,SimpleNamespace(serial_no='pro'))
+        camera._scheduled_snapshot_lock.release(); request.assert_not_awaited()
+        assert camera._pro_capture_decline == 'capture_in_progress'
+        request.side_effect=RuntimeError('refused')
+        assert not await method(camera,SimpleNamespace(serial_no='pro'))
+        assert camera._pro_capture_decline == 'bridge_refused'
+        request.side_effect=None
+        request.return_value=dict(data=base64.b64encode(fresh).decode(),capturedAt=(now-timedelta(minutes=10)).isoformat())
+        assert not await method(camera,SimpleNamespace(serial_no='pro'))
+        assert camera._pro_capture_decline == 'stale_capture_time'
         request.side_effect=ConnectionError('failed')
         assert not await method(camera,SimpleNamespace(serial_no='pro'))
+        assert camera._pro_capture_decline == 'bridge_disconnected'
         assert product.image_last_updated == now and product.properties['picture']['data'] == fresh
         assert not coordinator._pro_evidence_lock.locked()
     asyncio.run(exercise())

@@ -29,6 +29,9 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
       "offer_full_sdp", "answer_full_sdp", "local_trickle_complete",
       "dtls_connecting", "dtls_connected", "dtls_failed", "dtls_fingerprint_rejected", "sctp_connected",
       "dtls_role_client", "dtls_role_server", "dtls_fatal_alert_read", "dtls_fatal_alert_write",
+      "dtls_tx_packets", "dtls_rx_packets", "snapshot_dtls_stalled",
+      "relay_gather_attempts", "relay_gather_outcome", "relay_gather_turn_error", "relay_gather_tcp",
+      "turn_alt_offered", "turn_tcp_primary_reachable", "turn_tcp_alt_reachable", "turn_tcp_alt_selected",
     ];
     const snapshotAttemptCounters = [
       ...snapshotSetupCounters, "relay_granted", "relay_tcp_preferred", "offer_received", "answer_sent",

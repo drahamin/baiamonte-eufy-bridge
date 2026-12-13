@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import hmac
 import ipaddress
@@ -33,7 +34,9 @@ import websockets
 import aiortc.rtcdtlstransport as aiortc_dtls
 from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 from aiortc.sdp import candidate_from_sdp
+import aioice.ice as aioice_ice
 from aioice import TransportPolicy
+from aioice.stun import TransactionFailed
 from aiortc.rtcdtlstransport import RTCCertificate
 from OpenSSL import SSL, crypto
 
@@ -75,6 +78,49 @@ def _compatible_ssl_context(self, srtp_profiles):
 
 
 RTCCertificate._create_ssl_context = _compatible_ssl_context
+
+# Fixed categories for the most recent local TURN allocation in this worker:
+# 0 not attempted, 1 allocated, 2 TCP connection refused, 3 timed out or cancelled
+# by aioice's gathering deadline, 4 TURN error response, 5 other socket error, 6 other.
+RELAY_GATHER_OUTCOME = {"ok": 1, "refused": 2, "timeout": 3, "turn_error": 4, "socket": 5, "other": 6}
+_relay_gather: dict[str, int] = {}
+_original_relayed_candidate = aioice_ice.relayed_candidate
+
+
+def reset_relay_gather() -> None:
+    _relay_gather.clear()
+    _relay_gather.update(relay_gather_attempts=0, relay_gather_outcome=0, relay_gather_turn_error=0,
+                         relay_gather_tcp=0)
+
+
+async def _observed_relayed_candidate(**kwargs):
+    _relay_gather["relay_gather_attempts"] = _relay_gather.get("relay_gather_attempts", 0) + 1
+    _relay_gather["relay_gather_tcp"] = int(kwargs.get("turn_transport") == "tcp")
+    try:
+        result = await _original_relayed_candidate(**kwargs)
+    except TransactionFailed as error:
+        code = error.response.attributes.get("ERROR-CODE", (0, ""))[0]
+        _relay_gather["relay_gather_outcome"] = RELAY_GATHER_OUTCOME["turn_error"]
+        _relay_gather["relay_gather_turn_error"] = code if type(code) is int and 300 <= code <= 699 else 0
+        raise
+    except ConnectionRefusedError:
+        _relay_gather["relay_gather_outcome"] = RELAY_GATHER_OUTCOME["refused"]
+        raise
+    except (asyncio.CancelledError, asyncio.TimeoutError, TimeoutError):
+        _relay_gather["relay_gather_outcome"] = RELAY_GATHER_OUTCOME["timeout"]
+        raise
+    except OSError:
+        _relay_gather["relay_gather_outcome"] = RELAY_GATHER_OUTCOME["socket"]
+        raise
+    except Exception:
+        _relay_gather["relay_gather_outcome"] = RELAY_GATHER_OUTCOME["other"]
+        raise
+    _relay_gather["relay_gather_outcome"] = RELAY_GATHER_OUTCOME["ok"]
+    return result
+
+
+aioice_ice.relayed_candidate = _observed_relayed_candidate
+reset_relay_gather()
 
 
 def _validate_raw_peer_identity(self, remote_parameters) -> None:
@@ -451,6 +497,35 @@ def pro_turn_servers(turn: Any, *, prefer_tcp: bool = False) -> list[RTCIceServe
     return servers
 
 
+async def order_tcp_turn_servers(servers: list[RTCIceServer], counts: dict[str, int], *, timeout: float = 1.5) -> list[RTCIceServer]:
+    """Put first the granted TURN endpoint that accepts a TCP connection.
+
+    aiortc uses only the first TURN URL, so a TCP retry against an endpoint that
+    serves UDP alone gathers no relay. The probe opens and closes one TCP socket
+    to the relay service; it does not contact the hub or a camera.
+    """
+    reachable: list[RTCIceServer] = []
+    for index, server in enumerate(servers[:2]):
+        match = re.fullmatch(r"turn:([A-Za-z0-9.-]{1,253}):(\d{1,5})\?transport=tcp", server.urls[0])
+        name = "turn_tcp_primary_reachable" if index == 0 else "turn_tcp_alt_reachable"
+        counts["turn_alt_offered"] = int(len(servers) > 1)
+        if match is None:
+            continue
+        try:
+            _, writer = await asyncio.wait_for(asyncio.open_connection(match.group(1), int(match.group(2))), timeout)
+        except (OSError, asyncio.TimeoutError):
+            counts[name] = 0
+            continue
+        writer.close()
+        with contextlib.suppress(OSError):
+            await writer.wait_closed()
+        counts[name] = 1
+        reachable.append(server)
+    ordered = reachable + [server for server in servers if server not in reachable]
+    counts["turn_tcp_alt_selected"] = int(len(servers) > 1 and ordered[0] is servers[1])
+    return ordered
+
+
 def pro_application_section(sdp: str) -> tuple[str, int]:
     sections = re.split(r"(?m)^m=", sdp)[1:]
     for index, section in enumerate(sections):
@@ -576,6 +651,11 @@ def recording_transport_counts(peer) -> dict[str, int]:
         "dtls_failed": int(dtls is not None and dtls.state == "failed"),
         "dtls_connecting": int(dtls is not None and dtls.state == "connecting"),
         "dtls_fingerprint_rejected": int(getattr(dtls, "pro_fingerprint_rejected", False)),
+        # aiortc counts every datagram it hands to or receives from the ICE pair,
+        # including handshake records. Zero received while connecting means the
+        # hub never answered over the selected path.
+        "dtls_tx_packets": min(100000, getattr(dtls, "_RTCDtlsTransport__tx_packets", 0)),
+        "dtls_rx_packets": min(100000, getattr(dtls, "_RTCDtlsTransport__rx_packets", 0)),
         "sctp_connected": int(sctp is not None and sctp.state == "connected"),
     }
 
@@ -1448,10 +1528,23 @@ def snapshot_dtls_retry_allowed(start_sent: bool, local_type: int, counts: dict[
             and counts["dtls_fingerprint_rejected"] == 0 and counts["dtls_fatal_alert_read"] == 50)
 
 
-async def wait_for_c31_connection(collector, has_offer, has_relay) -> None:
+class SnapshotDtlsStalled(SnapshotDtlsDecodeRejected):
+    """ICE reached the mandatory relay, but DTLS neither completed nor reported an alert."""
+
+
+def snapshot_dtls_stalled(start_sent: bool, ice_connected: bool, local_type: int, counts: dict[str, int]) -> bool:
+    return (not start_sent and ice_connected and local_type == ICE_CANDIDATE_TYPE["relay"]
+            and counts["dtls_connecting"] == 1 and counts["dtls_fingerprint_rejected"] == 0
+            and counts["dtls_fatal_alert_read"] == 0 and counts["dtls_fatal_alert_write"] == 0)
+
+
+async def wait_for_c31_connection(collector, has_offer, has_relay, dtls_stalled=None) -> None:
     try:
         await asyncio.wait_for(collector.done.wait(), timeout=12)
     except asyncio.TimeoutError:
+        if dtls_stalled is not None and not collector.start_sent and dtls_stalled():
+            collector.done.set()
+            raise SnapshotDtlsStalled("HomeBase Pro still DTLS stalled on the relay") from None
         if has_relay() and not collector.start_sent:
             # Close dispatch before awaiting cleanup of this attempt. A late
             # channel-open may arrive while the owned call is being released.
@@ -1732,6 +1825,9 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
     remote_candidate = candidate_rejected = 0
     remote_inline_candidates = local_candidates = local_relay_candidates = 0
     ice_established = False
+    dtls_stall_detected = False
+    turn_probe_counts: dict[str, int] = {}
+    reset_relay_gather()
     selected_local_type = selected_remote_type = 0
     t8173_still = isinstance(collector, SnapshotCollector) and config.get("cameraModel") == "T8173"
     remote_hangup = False
@@ -2042,6 +2138,8 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                             # The relay grant can accompany either call response. Apply a valid
                             # grant before aiortc creates ICE, and keep it on a bare acceptance.
                             servers = pro_turn_servers(data.get("turn"), prefer_tcp=prefer_tcp_relay)
+                            if prefer_tcp_relay and servers:
+                                servers = await order_tcp_turn_servers(servers, turn_probe_counts)
                             if servers:
                                 rtc_config.iceServers = servers
                                 relay_granted = True
@@ -2124,7 +2222,16 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 elif isinstance(collector, LiveCollector):
                     await wait_for_live_view(collector, lambda: offer_received, lambda: relay_granted)
                 elif config.get("c31OfferRecovery") is True and isinstance(collector, SnapshotCollector):
-                    await wait_for_c31_connection(collector, lambda: offer_received, lambda: relay_granted)
+                    def still_dtls_stalled() -> bool:
+                        nonlocal dtls_stall_detected
+                        dtls_stall_detected = (
+                            t8173_still and not _pro_dtls12.get() and snapshot_dtls_stalled(
+                                collector.start_sent, peer.iceConnectionState in {"connected", "completed"},
+                                selected_datachannel_pair(peer)[0], recording_transport_counts(peer)))
+                        return dtls_stall_detected
+
+                    await wait_for_c31_connection(collector, lambda: offer_received, lambda: relay_granted,
+                                                  still_dtls_stalled if t8173_still else None)
                 else:
                     await collector.done.wait()
             finally:
@@ -2164,6 +2271,9 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                     "relay_tcp_preferred": int(prefer_tcp_relay),
                     "snapshot_relay_only": int(t8173_still),
                     "snapshot_dtls12_only": int(t8173_still and _pro_dtls12.get()),
+                    "snapshot_dtls_stalled": int(dtls_stall_detected),
+                    **({key: value for key, value in _relay_gather.items()} if t8173_still else {}),
+                    **(turn_probe_counts if t8173_still else {}),
                     "selected_local_candidate_type": selected_local_type,
                     "selected_remote_candidate_type": selected_remote_type,
                     "offer_received": int(offer_received),

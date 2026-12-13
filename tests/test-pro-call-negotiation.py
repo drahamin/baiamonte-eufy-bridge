@@ -708,3 +708,111 @@ def make_callback(collector, t8173_still=False):
     relayed = Still()
     ns["make_callback"](relayed, t8173_still=True)()
     assert relayed.starts == 1
+
+
+def stall_namespace():
+    ns = {"asyncio": asyncio, "ICE_CANDIDATE_TYPE": {"host": 1, "srflx": 2, "prflx": 3, "relay": 4}}
+    names = {"SnapshotDtlsDecodeRejected", "SnapshotDtlsStalled", "C31ConnectionUnavailable",
+             "snapshot_dtls_stalled", "wait_for_c31_connection"}
+    nodes = [node for node in TREE.body if getattr(node, "name", None) in names]
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PATH), "exec"), ns)
+    return ns
+
+
+STALL = {"dtls_connecting": 1, "dtls_fingerprint_rejected": 0, "dtls_fatal_alert_read": 0, "dtls_fatal_alert_write": 0}
+
+
+@pytest.mark.parametrize("start_sent, ice, local_type, changed, expected", [
+    (False, True, 4, {}, True),
+    (True, True, 4, {}, False),
+    (False, False, 4, {}, False),
+    (False, True, 1, {}, False),
+    (False, True, 4, {"dtls_connecting": 0}, False),
+    (False, True, 4, {"dtls_fatal_alert_read": 50}, False),
+    (False, True, 4, {"dtls_fatal_alert_write": 40}, False),
+    (False, True, 4, {"dtls_fingerprint_rejected": 1}, False),
+])
+def test_still_dtls_stall_is_a_silent_pre_dispatch_relay_handshake(start_sent, ice, local_type, changed, expected):
+    stalled = stall_namespace()["snapshot_dtls_stalled"]
+    assert stalled(start_sent, ice, local_type, {**STALL, **changed}) is expected
+
+
+@pytest.mark.parametrize("stalled", [False, True])
+def test_still_dtls_stall_requests_the_dtls12_retry_instead_of_tcp(stalled):
+    async def exercise():
+        ns = stall_namespace()
+        real_wait_for = asyncio.wait_for
+        async def short_wait(awaitable, timeout):
+            return await real_wait_for(awaitable, 0.01)
+        ns["asyncio"] = SimpleNamespace(wait_for=short_wait, TimeoutError=asyncio.TimeoutError)
+        collector = SimpleNamespace(done=asyncio.Event(), start_sent=False)
+        expected = ns["SnapshotDtlsStalled"] if stalled else ns["C31ConnectionUnavailable"]
+        with pytest.raises(expected):
+            await ns["wait_for_c31_connection"](collector, lambda: True, lambda: True, lambda: stalled)
+        assert collector.done.is_set()
+        assert issubclass(ns["SnapshotDtlsStalled"], ns["SnapshotDtlsDecodeRejected"])
+    asyncio.run(exercise())
+
+
+def test_tcp_retry_prefers_the_granted_relay_that_accepts_tcp():
+    async def exercise():
+        server = await asyncio.start_server(lambda reader, writer: writer.close(), "127.0.0.1", 0)
+        open_port = server.sockets[0].getsockname()[1]
+        closed = await asyncio.start_server(lambda reader, writer: writer.close(), "127.0.0.1", 0)
+        closed_port = closed.sockets[0].getsockname()[1]
+        closed.close(); await closed.wait_closed()
+        ns = namespace()
+        ns.update(asyncio=asyncio, contextlib=__import__("contextlib"))
+        node = next(n for n in TREE.body if getattr(n, "name", None) == "order_tcp_turn_servers")
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(PATH), "exec"), ns)
+        primary = SimpleNamespace(urls=[f"turn:localhost:{closed_port}?transport=tcp"])
+        alt = SimpleNamespace(urls=[f"turn:localhost:{open_port}?transport=tcp"])
+        counts = {}
+        ordered = await ns["order_tcp_turn_servers"]([primary, alt], counts)
+        assert ordered == [alt, primary]
+        assert counts == {"turn_alt_offered": 1, "turn_tcp_primary_reachable": 0,
+                          "turn_tcp_alt_reachable": 1, "turn_tcp_alt_selected": 1}
+        counts = {}
+        assert await ns["order_tcp_turn_servers"]([alt, primary], counts) == [alt, primary]
+        assert counts["turn_tcp_alt_selected"] == 0
+        server.close(); await server.wait_closed()
+    asyncio.run(exercise())
+
+
+def test_transport_counts_report_dtls_datagrams_without_payloads():
+    counts = namespace()["recording_transport_counts"]
+    dtls = SimpleNamespace(_role="client", _ssl=None, state="connecting",
+                           _RTCDtlsTransport__tx_packets=6, _RTCDtlsTransport__rx_packets=0)
+    result = counts(SimpleNamespace(sctp=SimpleNamespace(transport=dtls, state="connecting")))
+    assert result["dtls_tx_packets"] == 6 and result["dtls_rx_packets"] == 0 and result["dtls_connecting"] == 1
+
+
+@pytest.mark.parametrize("error, outcome, code", [
+    (None, 1, 0), (ConnectionRefusedError(), 2, 0), (asyncio.CancelledError(), 3, 0), (OSError(), 5, 0), ("turn", 4, 441),
+])
+def test_relay_gathering_reports_a_fixed_outcome(error, outcome, code):
+    class TransactionFailed(Exception):
+        def __init__(self, response):
+            self.response = response
+    async def original(**kwargs):
+        if error == "turn":
+            raise TransactionFailed(SimpleNamespace(attributes={"ERROR-CODE": (441, "Wrong Credentials")}))
+        if error is not None:
+            raise error
+        return "candidate", "protocol"
+    ns = {"asyncio": asyncio, "TransactionFailed": TransactionFailed, "_original_relayed_candidate": original}
+    names = {"RELAY_GATHER_OUTCOME", "_relay_gather", "reset_relay_gather", "_observed_relayed_candidate"}
+    nodes = [n for n in TREE.body if getattr(n, "name", None) in names
+             or (isinstance(n, (ast.Assign, ast.AnnAssign)) and any(
+                 getattr(t, "id", None) in names for t in (n.targets if isinstance(n, ast.Assign) else [n.target])))]
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PATH), "exec"), ns)
+    ns["reset_relay_gather"]()
+    async def exercise():
+        if error is None:
+            assert await ns["_observed_relayed_candidate"](turn_transport="tcp") == ("candidate", "protocol")
+        else:
+            with pytest.raises(BaseException):
+                await ns["_observed_relayed_candidate"](turn_transport="tcp")
+    asyncio.run(exercise())
+    assert ns["_relay_gather"] == {"relay_gather_attempts": 1, "relay_gather_outcome": outcome,
+                                   "relay_gather_turn_error": code, "relay_gather_tcp": 1}

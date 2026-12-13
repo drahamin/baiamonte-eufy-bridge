@@ -559,35 +559,65 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
                 if direct_codec else ("explicit_live_capture" if force else "scheduled_live_capture")
             )
 
+    def _decline_pro_capture(self, reason: str, detail: str = "") -> bool:
+        """Record why an explicit Pro still ended without pixels, using fixed categories."""
+        self._pro_capture_decline = reason
+        _LOGGER.warning(
+            "%s Pro still declined: reason=%s%s",
+            self.product.name, reason, f", {detail}" if detail else "",
+        )
+        return False
+
     async def _capture_pro_snapshot(self, station, *, force: bool = True) -> bool:
         """Use the Pro's RTC still path instead of an unreachable attached P2P start."""
-        if self._scheduled_snapshot_lock.locked() or self.coordinator._pro_evidence_lock.locked():
-            return False
+        self._pro_capture_decline = None
+        if self._scheduled_snapshot_lock.locked():
+            return self._decline_pro_capture("capture_in_progress")
+        if self.coordinator._pro_evidence_lock.locked():
+            return self._decline_pro_capture("evidence_read_in_progress")
         async with self._scheduled_snapshot_lock, self.coordinator._pro_evidence_lock:
-            if any(
-                device.properties.get("stationSerialNumber") == station.serial_no
+            streaming = [
+                device for device in self.coordinator.devices.values()
+                if device.properties.get("stationSerialNumber") == station.serial_no
                 and getattr(device, "stream_status", StreamStatus.IDLE) != StreamStatus.IDLE
-                for device in self.coordinator.devices.values()
-            ):
-                return False
+            ]
+            if streaming:
+                return self._decline_pro_capture(
+                    "station_stream_active",
+                    "streams=" + ",".join(
+                        f"{getattr(device, 'name', 'camera')}:{getattr(device, 'stream_status', 'unknown')}"
+                        for device in streaming[:4]
+                    ),
+                )
             try:
                 result = await self.coordinator._api.capture_live_snapshot(
                     station.serial_no, self.product.serial_no
                 )
+            except asyncio.TimeoutError:
+                return self._decline_pro_capture("bridge_timeout")
+            except FailedCommandException as error:
+                return self._decline_pro_capture(
+                    "bridge_refused", f"code={getattr(error, 'error_code', 'unknown')}"
+                )
+            except WebSocketConnectionException:
+                return self._decline_pro_capture("bridge_disconnected")
+            try:
                 encoded = result.get("data")
                 if not isinstance(encoded, str) or len(encoded) > 2_796_204:
-                    return False
+                    return self._decline_pro_capture("invalid_image")
                 frame = base64.b64decode(encoded, validate=True)
                 captured_at = datetime.fromisoformat(result["capturedAt"].replace("Z", "+00:00"))
-                if (captured_at.tzinfo is None or not is_valid_snapshot(frame)
-                        or not timedelta(seconds=-5) <= datetime.now(timezone.utc) - captured_at < timedelta(minutes=2)):
-                    return False
-            except (ValueError, KeyError, TypeError, asyncio.TimeoutError,
-                    FailedCommandException, WebSocketConnectionException):
-                return False
-            return await self._commit_snapshot_capture(
+            except (ValueError, KeyError, TypeError, AttributeError):
+                return self._decline_pro_capture("invalid_image")
+            if captured_at.tzinfo is None or not is_valid_snapshot(frame):
+                return self._decline_pro_capture("invalid_image")
+            if not timedelta(seconds=-5) <= datetime.now(timezone.utc) - captured_at < timedelta(minutes=2):
+                return self._decline_pro_capture("stale_capture_time")
+            if not await self._commit_snapshot_capture(
                 frame, captured_at, ("explicit_live_capture:" if force else "scheduled_live_capture:") + "homebase_pro_rtc"
-            )
+            ):
+                return self._decline_pro_capture("persist_failed")
+            return True
 
     async def _commit_snapshot_capture(self, frame: bytes, captured_at: datetime, source: str) -> bool:
         """Publish only a confirmed durable capture; roll back a failed/cancelled write."""
@@ -907,9 +937,11 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         """Capture and persist one frame after an explicit user action."""
         if await self.async_refresh_stale_snapshot(force=True):
             return
+        reason = getattr(self, "_pro_capture_decline", None)
         raise ServiceValidationError(
-            f"{self.product.name} did not deliver a snapshot; "
-            "its prior image was preserved"
+            f"{self.product.name} did not deliver a snapshot"
+            + (f" ({reason})" if isinstance(reason, str) and reason else "")
+            + "; its prior image was preserved"
         )
 
     async def _async_quick_response(self, voice_id: int) -> None:

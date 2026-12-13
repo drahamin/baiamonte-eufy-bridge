@@ -1,3 +1,9 @@
+## 1.6.197 — Explain T8173 and declined HomeBase Pro still failures
+
+- Name why Home Assistant ended an explicit HomeBase Pro still without pixels (capture or evidence read in progress, another stream active on the station, bridge refused, timed out or disconnected, invalid or stale image, cache write failed) in the log and the service error.
+- Report DTLS datagrams sent and received, the local TURN allocation outcome and TURN error code, and which granted relay endpoints accept TCP, in the existing numeric T8173 still diagnostics.
+- Retry once with DTLS 1.2 on the same relay when ICE connects but DTLS stays silent before capture dispatch. For the TCP retry, put first the granted relay endpoint that accepts a TCP connection.
+
 ## 1.6.196 — Match HomeBase Pro portal signalling for T8173 stills
 
 - Answer T8173 still calls with full SDP for call and compact JSON for scall, regardless of the incoming offer format.
