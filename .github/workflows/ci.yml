@@ -250,7 +250,7 @@ jobs:
                   sdp = helper["recording_relay_sdp"](offer.sdp + remote + "\r\n", counts)
                   assert counts["remote_inline_srflx"] == 1 and counts["remote_inline_rejected"] == 0
                   await answer_peer.setRemoteDescription(RTCSessionDescription(sdp=sdp, type="offer"))
-                  helper["require_recording_local_relay"](answer_peer)
+                  helper["require_local_relay"](answer_peer)
                   gatherer = answer_peer.sctp.transport.transport.iceGatherer
                   assert gatherer.state == "new"
                   connection = gatherer._connection
@@ -267,6 +267,9 @@ jobs:
                   connection._pair_remote_candidate(connection.remote_candidates[0])
                   assert [(pair.protocol.local_candidate.type, pair.remote_candidate.type)
                           for pair in connection._check_list] == [("relay", "srflx")]
+                  assert helper["selected_datachannel_pair"](answer_peer) == (0, 0)
+                  connection._nominated[1] = connection._check_list[0]
+                  assert helper["selected_datachannel_pair"](answer_peer) == (4, 2)
               finally:
                   await answer_peer.close()
                   await offer_peer.close()

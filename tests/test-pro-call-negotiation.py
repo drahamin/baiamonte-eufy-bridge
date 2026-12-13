@@ -1,6 +1,7 @@
 """Protocol fixtures for full SDP and the accepted-call/relay sequence."""
 import ast
 import asyncio
+from contextvars import ContextVar
 import ipaddress
 import json
 import re
@@ -19,8 +20,9 @@ def namespace():
 
     ns = {"Any": object, "json": json, "re": re, "ipaddress": ipaddress,
           "RECORDING_REMOTE_TYPES": ("host", "srflx", "prflx", "relay"),
+          "ICE_CANDIDATE_TYPE": {"host": 1, "srflx": 2, "prflx": 3, "relay": 4},
           "candidate_from_sdp": candidate_from_sdp, "RTCIceServer": lambda **kw: SimpleNamespace(**kw)}
-    names = {"offer_sdp", "pro_offer_sdp", "pro_turn_servers", "pro_application_section", "pro_call_info", "compact_answer_setup", "recording_transport_counts", "recording_relay_sdp", "recording_relay_remote", "require_recording_local_relay"}
+    names = {"offer_sdp", "pro_offer_sdp", "pro_turn_servers", "pro_application_section", "pro_call_info", "compact_answer_setup", "recording_transport_counts", "recording_relay_sdp", "recording_relay_remote", "require_local_relay", "selected_datachannel_pair", "snapshot_dtls_retry_allowed"}
     nodes = [n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name in names]
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PATH), "exec"), ns)
     return ns
@@ -154,6 +156,7 @@ def test_recording_and_t8173_still_consume_trickle_candidates_while_local_ice_ga
         remote_trickled = asyncio.Event()
         received = []
         offers = []
+        relay_policy = []
         early = "candidate:before-offer"
         bundled = "candidate:with-offer"
         late = "candidate:during-gathering"
@@ -200,7 +203,7 @@ def test_recording_and_t8173_still_consume_trickle_candidates_while_local_ice_ga
             channels={}, attach=lambda _: None, RTCSessionDescription=SimpleNamespace,
             RecordingCollector=RecordingCollector, SnapshotCollector=SnapshotCollector,
             collector=SnapshotCollector() if snapshot else RecordingCollector(), prefer_tcp_relay=False,
-            t8173_still=snapshot,
+            t8173_still=snapshot, recording_remote_counts={}, require_local_relay=lambda _: relay_policy.append(True),
             asyncio=asyncio, add_candidate=add_candidate, complete_answer=complete_answer,
             answer_finished=lambda _: None,
         )
@@ -209,7 +212,7 @@ def test_recording_and_t8173_still_consume_trickle_candidates_while_local_ice_ga
         wrapper = ast.parse(
             "async def receiver_scope():\n"
             " answered=remote_hangup=False\n answer_task=None\n remote_inline_candidates=0\n"
-            " signalling_authorized=relay_granted=offer_received=False\n"
+            " signalling_authorized=offer_received=False\n relay_granted=t8173_still\n"
         ).body[0]
         wrapper.body.extend([node, *ast.parse("await receive_signals()\nreturn answer_task").body])
         ast.fix_missing_locations(wrapper)
@@ -218,7 +221,91 @@ def test_recording_and_t8173_still_consume_trickle_candidates_while_local_ice_ga
         await asyncio.wait_for(answer_task, 2)
         assert received == [early, bundled, late]
         assert offers == [("local-answer", True)]
+        assert relay_policy == ([True] if snapshot else [])
 
+    asyncio.run(exercise())
+
+
+def test_t8173_relay_policy_on_actual_aiortc_disables_unrelayed_candidates():
+    aiortc = pytest.importorskip("aiortc")
+    aioice = pytest.importorskip("aioice")
+
+    async def exercise():
+        peer = aiortc.RTCPeerConnection(aiortc.RTCConfiguration(iceServers=[]))
+        try:
+            peer.createDataChannel("snapshot")
+            ns = namespace()
+            ns["TransportPolicy"] = aioice.TransportPolicy
+            ns["require_local_relay"](peer)
+            await peer.setLocalDescription(await peer.createOffer())
+            assert peer.sctp.transport.transport.iceGatherer.getLocalCandidates() == []
+            assert ns["selected_datachannel_pair"](peer) == (0, 0)
+        finally:
+            await peer.close()
+
+    asyncio.run(exercise())
+
+
+def test_selected_datachannel_pair_uses_only_nominated_types():
+    select = namespace()["selected_datachannel_pair"]
+    nominated = {}
+    gatherer = SimpleNamespace(_connection=SimpleNamespace(_nominated=nominated))
+    dtls = SimpleNamespace(transport=SimpleNamespace(iceGatherer=gatherer))
+    peer = SimpleNamespace(sctp=SimpleNamespace(transport=dtls))
+    assert select(peer) == (0, 0)
+    nominated[1] = SimpleNamespace(
+        local_candidate=SimpleNamespace(type="relay", address="PRIVATE"),
+        remote_candidate=SimpleNamespace(type="host", address="PRIVATE"),
+    )
+    assert select(peer) == (4, 1)
+    nominated[1].remote_candidate.type = "not-an-ice-type"
+    assert select(peer) == (4, 0)
+
+
+@pytest.mark.parametrize("start_sent, local_type, changed, expected", [
+    (False, 4, {}, True),
+    (True, 4, {}, False),
+    (False, 1, {}, False),
+    (False, 0, {}, False),
+    (False, 4, {"dtls_failed": 0}, False),
+    (False, 4, {"dtls_role_client": 0}, False),
+    (False, 4, {"dtls_fatal_alert_read": 40}, False),
+    (False, 4, {"dtls_fingerprint_rejected": 1}, False),
+])
+def test_still_dtls_retry_is_exactly_a_relay_client_decode_alert(start_sent, local_type, changed, expected):
+    allowed = namespace()["snapshot_dtls_retry_allowed"]
+    counts = {"dtls_failed": 1, "dtls_role_client": 1, "dtls_fatal_alert_read": 50, "dtls_fingerprint_rejected": 0}
+    assert allowed(start_sent, local_type, {**counts, **changed}) is expected
+
+
+@pytest.mark.parametrize("use_tcp_first", [False, True])
+@pytest.mark.parametrize("retry_fails", [False, True])
+def test_still_dtls_retry_keeps_the_same_route_and_is_bounded(use_tcp_first, retry_fails):
+    async def exercise():
+        calls = []
+        async def run(config, *, signalling_mode):
+            calls.append((signalling_mode, bool(config.get("_c31TcpRelay")), ns["_pro_dtls12"].get()))
+            if len(calls) == 1 and use_tcp_first:
+                raise ns["C31ConnectionUnavailable"]("initial offer timed out")
+            if not ns["_pro_dtls12"].get() or retry_fails:
+                raise ns["SnapshotDtlsDecodeRejected"]("decode alert")
+            return {"snapshot": "verified"}
+
+        async def delay(seconds):
+            assert seconds == 1
+
+        ns = {"run": run, "asyncio": SimpleNamespace(sleep=delay), "_pro_dtls12": ContextVar("test", default=False)}
+        names = {"run_c31_snapshot", "C31ConnectionUnavailable", "SnapshotDtlsDecodeRejected"}
+        nodes = [node for node in TREE.body if getattr(node, "name", None) in names]
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PATH), "exec"), ns)
+        if retry_fails:
+            with pytest.raises(ns["SnapshotDtlsDecodeRejected"]):
+                await ns["run_c31_snapshot"]({"cameraModel": "T8173"}, "scall")
+        else:
+            assert await ns["run_c31_snapshot"]({"cameraModel": "T8173"}, "scall") == {"snapshot": "verified"}
+        assert calls == ([("scall", False, False), ("call", True, False), ("call", True, True)]
+                         if use_tcp_first else [("scall", False, False), ("scall", False, True)])
+        assert not ns["_pro_dtls12"].get()
     asyncio.run(exercise())
 
 
@@ -245,7 +332,7 @@ def test_c31_retry_switches_exchange_only_before_dispatch():
             assert seconds == 1
 
         ns = {"run": run, "asyncio": SimpleNamespace(sleep=recover_delay)}
-        names = {"run_c31_snapshot", "C31ConnectionUnavailable"}
+        names = {"run_c31_snapshot", "C31ConnectionUnavailable", "SnapshotDtlsDecodeRejected"}
         nodes = [node for node in TREE.body if getattr(node, "name", None) in names]
         exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PATH), "exec"), ns)
         assert await ns["run_c31_snapshot"]({}, "call") == {"snapshot": "verified"}
@@ -421,11 +508,11 @@ def test_saved_relay_policy_is_set_before_the_control_peer_gathers():
 
     transport = Dtls()
     peer = SimpleNamespace(getTransceivers=lambda: [], sctp=SimpleNamespace(transport=transport))
-    ns["require_recording_local_relay"](peer)
+    ns["require_local_relay"](peer)
     assert transport.transport.iceGatherer._connection._transport_policy == "relay"
     transport.transport.iceGatherer.state = "gathering"
     with pytest.raises(RuntimeError, match="relay-only"):
-        ns["require_recording_local_relay"](peer)
+        ns["require_local_relay"](peer)
 
 
 def test_saved_local_answer_is_sent_without_waiting_for_candidate_gathering():
@@ -577,7 +664,7 @@ def test_late_channel_open_cannot_dispatch_after_still_recovery_deadline():
     run = next(node for node in TREE.body if getattr(node, "name", "") == "run")
     callback = next(node for node in run.body if getattr(node, "name", "") == "maybe_start")
     wrapper = ast.parse("""
-def make_callback(collector):
+def make_callback(collector, t8173_still=False):
     started = False
     capture_keepalive = None
     connected = command_open = True
@@ -588,7 +675,9 @@ def make_callback(collector):
         coro.close()
 
     ns = {"SnapshotCollector": Still, "RecordingCollector": type("Recording", (), {}),
-          "asyncio": SimpleNamespace(create_task=discard_keepalive)}
+          "asyncio": SimpleNamespace(create_task=discard_keepalive),
+          "ICE_CANDIDATE_TYPE": {"relay": 4}, "peer": object(),
+          "selected_datachannel_pair": lambda _: (1, 1)}
     exec(compile(wrapper, str(PATH), "exec"), ns)
     expired = Still()
     expired.done.set()
@@ -600,3 +689,13 @@ def make_callback(collector):
     on_open()
     on_open()
     assert active.starts == 1
+
+    rejected = Still()
+    ns["make_callback"](rejected, t8173_still=True)()
+    assert rejected.starts == 0 and rejected.done.is_set()
+    assert isinstance(rejected.error, RuntimeError)
+
+    ns["selected_datachannel_pair"] = lambda _: (4, 1)
+    relayed = Still()
+    ns["make_callback"](relayed, t8173_still=True)()
+    assert relayed.starts == 1

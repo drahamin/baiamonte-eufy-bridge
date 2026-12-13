@@ -1,3 +1,8 @@
+## 1.6.195 — Require the HomeBase Pro relay for T8173 stills
+
+- Require a local TURN relay for T8173 stills and report nominated pair types as numeric categories (0 unknown, 1 host, 2 server-reflexive, 3 peer-reflexive, 4 relay).
+- Retry once on the same relay transport with DTLS 1.2 for a peer decode alert before capture dispatch. Keep fingerprint checks and the existing alternate TCP setup path.
+
 ## 1.6.194 — Keep T8173 still offers and trickle ICE in step
 
 - Preserve inline candidates in compact T8173 still offers and send the SDP answer before local TURN gathering completes.
