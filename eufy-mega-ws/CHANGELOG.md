@@ -1,3 +1,7 @@
+## 1.6.197 — Measure saved playback reassembly
+
+- Report bounded recording input and reassembled byte counts, numeric link and command counts, and receiver timer status in saved playback failure diagnostics.
+
 ## 1.6.196 — Match HomeBase Pro portal signalling for T8173 stills
 
 - Answer T8173 still calls with full SDP for call and compact JSON for scall, regardless of the incoming offer format.
