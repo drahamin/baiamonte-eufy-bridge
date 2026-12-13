@@ -201,6 +201,34 @@ describe("bounded Pro worker lifetime", () => {
     await expect(result).rejects.not.toThrow(/PRIVATE|999|remote_inline_candidates/);
   });
 
+  it("logs the nominated pair and conditional DTLS retry on a successful T8173 still", async () => {
+    const info = jest.spyOn(rootHTTPLogger, "info").mockImplementation(() => undefined);
+    try {
+      const p = child();
+      const result = runProRtcHelper("python", "helper", { mode: "snapshot", cameraModel: "T8173" });
+      const attempts = [
+        { snapshot_relay_only: 1, selected_local_candidate_type: 0 },
+        { selected_local_candidate_type: 4, dtls_fatal_alert_read: 50, snapshot_dtls12_only: 0 },
+        { selected_local_candidate_type: 4, selected_remote_candidate_type: 1,
+          snapshot_dtls12_only: 1, candidate_address: "PRIVATE" },
+      ];
+      p.stderr.emit("data", Buffer.from(attempts.map(counts =>
+        "Pro snapshot diagnostics: " + JSON.stringify({ phase: "snapshot", counts }) + "\n").join("")));
+      p.stdout.emit("data", Buffer.from('{"data":{"snapshot":{"data":"PRIVATE_IMAGE"}}}'));
+      p.emit("close", 0);
+      await expect(result).resolves.toEqual({ data: { snapshot: { data: "PRIVATE_IMAGE" } } });
+      expect(info).toHaveBeenCalledWith("HomeBase Pro T8173 still completed", {
+        summary: expect.stringContaining('"alternate_dtls_fatal_alert_read":50'),
+      });
+      const encoded = JSON.stringify(info.mock.calls);
+      expect(encoded).toContain('selected_local_candidate_type');
+      expect(encoded).toContain('selected_remote_candidate_type');
+      expect(encoded).not.toMatch(/PRIVATE|candidate_address/);
+    } finally {
+      info.mockRestore();
+    }
+  });
+
   it("preserves bounded playback refusal and media profile diagnostics without private stderr", async () => {
     const p = child();
     const result = runProRtcHelper("python", "helper", { mode: "recording" });

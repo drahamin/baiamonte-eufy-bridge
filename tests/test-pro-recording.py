@@ -193,7 +193,7 @@ def recording_recovery_functions(**extra):
     nodes=[n for n in tree.body if isinstance(n,(ast.ClassDef,ast.FunctionDef,ast.AsyncFunctionDef)) and n.name in names]
     from contextvars import ContextVar
     ns={'asyncio':asyncio,'os':__import__('os'),'log':lambda text:None,
-        '_recording_dtls12':ContextVar('recording_dtls12_fixture', default=False),**extra}
+        '_pro_dtls12':ContextVar('recording_dtls12_fixture', default=False),**extra}
     exec(compile(ast.Module(body=nodes,type_ignores=[]),str(helper),'exec'),ns)
     return ns
 
@@ -303,7 +303,7 @@ def test_dtls_failure_retries_the_connected_ice_route_with_gathered_answer(monke
     ns = recording_recovery_functions()
 
     async def run(config, *, signalling_mode):
-        calls.append((config, signalling_mode, ns["_recording_dtls12"].get()))
+        calls.append((config, signalling_mode, ns["_pro_dtls12"].get()))
         if len(calls) == 1:
             raise ns["RecordingDtlsUnavailable"]("closed before dispatch", retry_dtls12=retry_dtls12)
         return {"data": {"clip": "fixture"}}
@@ -314,7 +314,7 @@ def test_dtls_failure_retries_the_connected_ice_route_with_gathered_answer(monke
     ns.update(run=run, asyncio=SimpleNamespace(sleep=sleep))
     result = asyncio.run(ns["run_recording_with_recovery"]({}))
     assert calls == [({}, "scall", False), ({"_recordingGatheredAnswer": True}, "scall", retry_dtls12)]
-    assert not ns["_recording_dtls12"].get()
+    assert not ns["_pro_dtls12"].get()
     assert result["recordingConnectionRetries"] == 1
 
 

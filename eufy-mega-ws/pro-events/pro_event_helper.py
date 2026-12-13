@@ -40,7 +40,7 @@ from OpenSSL import SSL, crypto
 # HomeBase Pro presents an RSA certificate. aiortc defaults to ECDSA-only
 # suites, so add the current browser-compatible RSA suites as well.
 _original_ssl_context = RTCCertificate._create_ssl_context
-_recording_dtls12 = ContextVar("recording_dtls12", default=False)
+_pro_dtls12 = ContextVar("pro_dtls12", default=False)
 _web_recording_deadline: ContextVar[asyncio.Timeout | None] = ContextVar("web_recording_deadline", default=None)
 WEB_RECORDING_TRANSPORT_SECONDS = 150
 WEB_RECORDING_VALIDATION_SECONDS = 62
@@ -67,7 +67,7 @@ def _compatible_ssl_context(self, srtp_profiles):
         b"ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES128-SHA:"
         b"ECDHE-ECDSA-AES256-SHA:ECDHE-RSA-AES256-SHA"
     )
-    if _recording_dtls12.get():
+    if _pro_dtls12.get():
         context.set_min_proto_version(DTLS_1_2)
         context.set_max_proto_version(DTLS_1_2)
     context.set_info_callback(_record_dtls_alert)
@@ -533,7 +533,7 @@ def recording_relay_sdp(sdp: str, counts: dict[str, int]) -> str:
     )
 
 
-def require_recording_local_relay(peer) -> None:
+def require_local_relay(peer) -> None:
     """Set aioice's relay policy before the pinned aiortc release gathers candidates."""
     dtls = {transceiver.receiver.transport for transceiver in peer.getTransceivers()}
     if peer.sctp is not None:
@@ -544,6 +544,22 @@ def require_recording_local_relay(peer) -> None:
         if gatherer.state != "new" or not hasattr(connection, "_transport_policy"):
             raise RuntimeError("HomeBase Pro relay-only ICE policy unavailable")
         connection._transport_policy = TransportPolicy.RELAY
+
+
+# Stable numeric categories for the redacted worker summary.
+ICE_CANDIDATE_TYPE = {"host": 1, "srflx": 2, "prflx": 3, "relay": 4}
+
+
+def selected_datachannel_pair(peer) -> tuple[int, int]:
+    """Report type categories only from the nominated SCTP data-channel pair."""
+    if peer.sctp is None:
+        return 0, 0
+    connection = peer.sctp.transport.transport.iceGatherer._connection
+    pair = getattr(connection, "_nominated", {}).get(1)
+    if pair is None:
+        return 0, 0
+    return (ICE_CANDIDATE_TYPE.get(pair.local_candidate.type, 0),
+            ICE_CANDIDATE_TYPE.get(pair.remote_candidate.type, 0))
 
 
 def recording_transport_counts(peer) -> dict[str, int]:
@@ -1421,6 +1437,16 @@ class C31ConnectionUnavailable(RuntimeError):
     """The relay was granted, but the RTC command could not be dispatched."""
 
 
+class SnapshotDtlsDecodeRejected(RuntimeError):
+    """An authenticated still relay failed at DTLS before capture dispatch."""
+
+
+def snapshot_dtls_retry_allowed(start_sent: bool, local_type: int, counts: dict[str, int]) -> bool:
+    return (not start_sent and local_type == ICE_CANDIDATE_TYPE["relay"]
+            and counts["dtls_role_client"] == 1 and counts["dtls_failed"] == 1
+            and counts["dtls_fingerprint_rejected"] == 0 and counts["dtls_fatal_alert_read"] == 50)
+
+
 async def wait_for_c31_connection(collector, has_offer, has_relay) -> None:
     try:
         await asyncio.wait_for(collector.done.wait(), timeout=12)
@@ -1435,16 +1461,24 @@ async def wait_for_c31_connection(collector, has_offer, has_relay) -> None:
 
 
 async def run_c31_snapshot(config, signalling_mode):
-    try:
-        return await run(config, signalling_mode=signalling_mode)
-    except C31ConnectionUnavailable:
-        # The prior worker has released its own signed call in run()'s finally.
-        # Dispatch of a live command prohibits retry, even without a reply.
-        await asyncio.sleep(1)
-        return await run(
-            {**config, "_c31TcpRelay": True},
-            signalling_mode="scall" if signalling_mode == "call" else "call",
-        )
+    for attempt in range(2):
+        try:
+            return await run(config, signalling_mode=signalling_mode)
+        except SnapshotDtlsDecodeRejected:
+            # The owned call is closed and no capture was sent. Keep the
+            # signalling mode and relay transport that reached the handshake.
+            await asyncio.sleep(1)
+            token = _pro_dtls12.set(True)
+            try:
+                return await run(config, signalling_mode=signalling_mode)
+            finally:
+                _pro_dtls12.reset(token)
+        except C31ConnectionUnavailable:
+            if attempt:
+                raise
+            await asyncio.sleep(1)
+            config = {**config, "_c31TcpRelay": True}
+            signalling_mode = "scall" if signalling_mode == "call" else "call"
 
 
 def recording_deadline_error(ice_connected: bool, counts):
@@ -1494,11 +1528,11 @@ async def run_recording_with_recovery(config):
         if isinstance(exc, RecordingDtlsUnavailable):
             # Keep the ICE route that connected. The older saved reader sent a
             # complete gathered answer and an explicit scall acknowledgement.
-            token = _recording_dtls12.set(exc.retry_dtls12)
+            token = _pro_dtls12.set(exc.retry_dtls12)
             try:
                 result = await run({**config, "_recordingGatheredAnswer": True}, signalling_mode=signalling_mode)
             finally:
-                _recording_dtls12.reset(token)
+                _pro_dtls12.reset(token)
         else:
             result = await run(
                 {**config, "_recordingTcpRelay": True},
@@ -1696,6 +1730,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
     remote_candidate = candidate_rejected = 0
     remote_inline_candidates = local_candidates = local_relay_candidates = 0
     ice_established = False
+    selected_local_type = selected_remote_type = 0
     t8173_still = isinstance(collector, SnapshotCollector) and config.get("cameraModel") == "T8173"
     remote_hangup = False
     recording_remote_counts = {
@@ -1712,6 +1747,10 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
     def maybe_start() -> None:
         nonlocal started, capture_keepalive
         if connected and command_open and not started and not collector.done.is_set():
+            if t8173_still and selected_datachannel_pair(peer)[0] != ICE_CANDIDATE_TYPE["relay"]:
+                collector.error = RuntimeError("HomeBase Pro still did not select its mandatory local relay")
+                collector.done.set()
+                return
             started = True
             if isinstance(collector, (SnapshotCollector, RecordingCollector)):
                 collector.send_initial()
@@ -1772,9 +1811,11 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
 
     @peer.on("iceconnectionstatechange")
     def ice_connection_changed() -> None:
-        nonlocal ice_established
+        nonlocal ice_established, selected_local_type, selected_remote_type
         if peer.iceConnectionState in {"connected", "completed"}:
             ice_established = True
+            if t8173_still:
+                selected_local_type, selected_remote_type = selected_datachannel_pair(peer)
 
     @peer.on("connectionstatechange")
     async def connection_changed() -> None:
@@ -1785,7 +1826,11 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
             maybe_start()
         elif peer.connectionState in {"failed", "closed"} and not collector.done.is_set():
             collector.error = RuntimeError("HomeBase Pro WebRTC connection closed")
-            if isinstance(collector, RecordingCollector) and not collector.start_sent:
+            if t8173_still and snapshot_dtls_retry_allowed(
+                collector.start_sent, selected_datachannel_pair(peer)[0], recording_transport_counts(peer),
+            ):
+                collector.error = SnapshotDtlsDecodeRejected("HomeBase Pro relay rejected the still DTLS handshake")
+            elif isinstance(collector, RecordingCollector) and not collector.start_sent:
                 counts = recording_transport_counts(peer)
                 if counts["dtls_fingerprint_rejected"]:
                     collector.error = RuntimeError("HomeBase Pro DTLS fingerprint mismatch")
@@ -1879,7 +1924,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 if value in seen_candidates or len(seen_candidates) >= 128:
                     return
                 seen_candidates.add(value)
-                if prefer_tcp_relay and isinstance(collector, RecordingCollector):
+                if t8173_still or (prefer_tcp_relay and isinstance(collector, RecordingCollector)):
                     candidate = recording_relay_remote(value, recording_remote_counts, "trickle")
                     if candidate is None:
                         candidate_rejected += 1
@@ -2014,17 +2059,18 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                                 offer, preserve_setup=isinstance(collector, RecordingCollector),
                                 keep_inline_candidates=t8173_still,
                             )
-                            relay_only = prefer_tcp_relay and isinstance(collector, RecordingCollector)
+                            relay_only = t8173_still or (prefer_tcp_relay and isinstance(collector, RecordingCollector))
                             if relay_only:
                                 if not relay_granted:
-                                    raise RuntimeError("HomeBase Pro did not grant a saved-playback relay")
+                                    operation = "T8173 still" if t8173_still else "saved-playback"
+                                    raise RuntimeError(f"HomeBase Pro did not grant a {operation} relay")
                                 remote_sdp = recording_relay_sdp(remote_sdp, recording_remote_counts)
                             remote_inline_candidates = len(re.findall(r"(?m)^a=candidate:", remote_sdp))
                             mid, mline_index = pro_application_section(remote_sdp)
                             remote_description.update(mid=mid, index=mline_index)
                             await peer.setRemoteDescription(RTCSessionDescription(sdp=remote_sdp, type="offer"))
                             if relay_only:
-                                require_recording_local_relay(peer)
+                                require_local_relay(peer)
                             for label in ("WebrtcDataChannel", "audio", "idr", "video", "notify", "download"):
                                 channels[label] = peer.createDataChannel(label)
                                 attach(channels[label])
@@ -2099,10 +2145,18 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
             except (BrokenPipeError, ConnectionError, RuntimeError):
                 pass
             if isinstance(collector, SnapshotCollector):
+                if t8173_still:
+                    local_type, remote_type = selected_datachannel_pair(peer)
+                    if local_type:
+                        selected_local_type, selected_remote_type = local_type, remote_type
                 log("Pro snapshot diagnostics: " + json.dumps({"phase": "snapshot", "counts": {
                     "signalling_authorized": int(signalling_authorized),
                     "relay_granted": int(relay_granted),
                     "relay_tcp_preferred": int(prefer_tcp_relay),
+                    "snapshot_relay_only": int(t8173_still),
+                    "snapshot_dtls12_only": int(t8173_still and _pro_dtls12.get()),
+                    "selected_local_candidate_type": selected_local_type,
+                    "selected_remote_candidate_type": selected_remote_type,
                     "offer_received": int(offer_received),
                     "answer_sent": int(answer_sent),
                     "ice_connected": int(ice_established),
@@ -2165,7 +2219,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 "remote_candidate": remote_candidate, "candidate_rejected": candidate_rejected,
                 "remote_hangup": int(remote_hangup),
                 "recording_gathered_answer": int(config.get("_recordingGatheredAnswer") is True),
-                "recording_dtls12_only": int(_recording_dtls12.get()),
+                "recording_dtls12_only": int(_pro_dtls12.get()),
                 **recording_remote_counts,
                 **({"media_link": profile[0], "media_version": profile[1], "media_sign": profile[3],
                     "media_codec": profile[4], "media_width": profile[5], "media_height": profile[6]}
