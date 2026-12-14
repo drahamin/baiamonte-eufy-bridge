@@ -76,6 +76,14 @@ async def async_setup_entry(
     platform.async_register_entity_service(
         "stop_p2p_livestream", {}, "_stop_livestream"
     )
+    async def start_homebase_pro_live_once(entity: EufySecurityCamera, call: ServiceCall) -> None:
+        await _require_admin(hass, call)
+        await entity._start_livestream(single_attempt=True)
+
+    platform.async_register_entity_service(
+        "start_homebase_pro_live_once", {}, start_homebase_pro_live_once
+    )
+
     async def start_owned_preview(entity: EufySecurityCamera, call: ServiceCall) -> None:
         await _require_admin(hass, call)
         await entity._start_owned_preview(call.context.user_id, call.data["attempt_id"])
@@ -714,7 +722,9 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
             if self._owned_preview is owner:
                 self._owned_preview = None
 
-    async def _start_livestream(self, *, attempt_id: str | None = None) -> None:
+    async def _start_livestream(
+        self, *, attempt_id: str | None = None, single_attempt: bool = False
+    ) -> None:
         """Start a user source independently of scheduled capture ownership."""
         owner = self._current_owned_preview() if getattr(self, "_owned_preview", None) else None
         if owner is not None and owner[0][1] != attempt_id:
@@ -762,6 +772,19 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
                 stage = "device"
                 await locks.enter_async_context(self._scheduled_snapshot_lock)
                 stage = "product"
+                if single_attempt:
+                    parent_serial = self.product.properties.get("stationSerialNumber")
+                    parent = self.coordinator.stations.get(parent_serial)
+                    if (
+                        self.product.model != "T8417"
+                        or not isinstance(parent_serial, str)
+                        or not parent_serial.startswith("T9000")
+                        or str(getattr(parent, "model", "")).upper() != "T9000"
+                        or not self.coordinator.available
+                    ):
+                        raise ServiceValidationError("A connected T8417 bound to HomeBase Pro is required")
+                    if self.product.stream_status != StreamStatus.IDLE:
+                        raise ServiceValidationError("Camera must be idle for a single-attempt livestream")
                 if self.is_streaming:
                     if bounded:
                         on_admitted()
@@ -774,6 +797,10 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
                             started = await self.product.start_livestream(on_admitted=on_admitted)
                         else:
                             started = await self.product.start_livestream(on_admitted=on_admitted, attempt_id=attempt_id)
+                    elif single_attempt:
+                        started = await self.product.start_livestream(single_attempt=True)
+                        if started:
+                            started = await self.product.wait_for_live_relay()
                     else:
                         started = await self.product.start_livestream()
                     if not started:

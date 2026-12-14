@@ -540,12 +540,14 @@ class ApiClient:
         return result[MessageField.CONNECTED.value]
 
     async def start_livestream(
-        self, product_type: ProductType, serial_no: str, *, start_attempt: str | None = None
+        self, product_type: ProductType, serial_no: str, *, start_attempt: str | None = None,
+        exclusive: bool = False,
     ) -> None:
-        """Start a legacy or request-owned P2P livestream."""
+        """Start a legacy, exclusive or request-owned P2P livestream."""
         await self._send_message_get_response(
             OutgoingMessage(
-                OutgoingMessageType.start_livestream, serial_no=serial_no, start_attempt=start_attempt
+                OutgoingMessageType.start_livestream, serial_no=serial_no, start_attempt=start_attempt,
+                exclusive=exclusive or None,
             )
         )
 

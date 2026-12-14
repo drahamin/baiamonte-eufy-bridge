@@ -28,6 +28,7 @@ class MessageField(Enum):
     DUMMY = "dummy"
     MESSAGE_ID = "messageId"
     START_ATTEMPT = "startAttempt"
+    EXCLUSIVE = "exclusive"
     ERROR_CODE = "errorCode"
     DOMAIN = "domain"
     COMMAND = "command"

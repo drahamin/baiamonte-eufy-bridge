@@ -1,3 +1,7 @@
+## 9.6.93 — Single-attempt T8417 HomeBase Pro preview
+
+- Add an administrator action that starts an exclusive T8417 HomeBase Pro stream, waits for local go2rtc readiness and retires relay failures without reopening the source.
+
 ## 9.6.83 — Preserve saved recording playback across panel refresh
 
 - Keep playback requests and their result attached to the saved event across refreshed rows.
