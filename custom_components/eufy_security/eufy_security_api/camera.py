@@ -291,7 +291,7 @@ class Camera(Device):
                 }
             )
 
-    async def _initiate_start_stream(self, stream_type) -> bool:
+    async def _initiate_start_stream(self, stream_type, *, exclusive: bool = False) -> bool:
         self.set_stream_provider(stream_type)
         self.stream_status = StreamStatus.PREPARING
         self._p2p_start_attempt = None
@@ -301,10 +301,8 @@ class Camera(Device):
         if stream_type == StreamProvider.P2P:
             event = self.p2p_started_event
             event.clear()
-            if (
-                await self.api.start_livestream(self.product_type, self.serial_no)
-                is False
-            ):
+            options = {"exclusive": True} if exclusive else {}
+            if await self.api.start_livestream(self.product_type, self.serial_no, **options) is False:
                 return False
         else:
             event = self.rtsp_started_event
@@ -374,6 +372,7 @@ class Camera(Device):
 
     async def start_livestream(
         self, *, on_admitted: Callable[[], None] | None = None, attempt_id: str | None = None,
+        single_attempt: bool = False,
     ) -> bool:
         """Start P2P after this request acquires the product lock."""
         async with self._stream_start_lock:
@@ -388,6 +387,8 @@ class Camera(Device):
                     started = await self._initiate_queued_c31_start(attempt_id)
                 elif on_admitted is not None and self.api.queued_c31_livestream:
                     started = await self._initiate_queued_c31_start()
+                elif single_attempt:
+                    started = await self._initiate_start_stream(StreamProvider.P2P, exclusive=True)
                 else:
                     started = await self._initiate_start_stream(StreamProvider.P2P)
             except BaseException as exc:
@@ -405,7 +406,7 @@ class Camera(Device):
                 # The authorized HTTP reader owns the only encoder for this start.
                 self._live_relay_start = None
                 self.stream_future = self.stream_checker = None
-            elif on_admitted is not None:
+            elif on_admitted is not None or single_attempt:
                 configured = asyncio.Event()
                 self._live_relay_start = (generation, configured)
                 self.stream_future = asyncio.create_task(self.p2p_streamer.start(configured))

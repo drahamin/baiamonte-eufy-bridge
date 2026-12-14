@@ -1223,3 +1223,67 @@ def test_owned_start_accepts_only_correlated_media_and_disconnect_retires_input(
         queue.feed.assert_called_once()
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(
+    ("model", "station_model", "ready", "expected_starts"),
+    [("T8417", "T9000", True, 1), ("T8417", "T9000", False, 1),
+     ("T8417", "T8030", True, 0), ("T8423", "T9000", True, 0)],
+)
+def test_single_attempt_live_requires_t8417_and_homebase_pro(model, station_model, ready, expected_starts):
+    async def exercise():
+        idle = SimpleNamespace(IDLE="idle")
+        start = method(
+            "custom_components/eufy_security/camera.py", "_start_livestream",
+            dict(asyncio=asyncio, contextlib=contextlib, ServiceValidationError=ValueError,
+                 StreamStatus=idle, _C31_LIVE_ADMISSION_SECONDS=5),
+        )
+        product = SimpleNamespace(
+            model=model, properties={"stationSerialNumber": "T9000fixture"}, stream_status=idle.IDLE,
+            start_livestream=AsyncMock(return_value=True),
+            wait_for_live_relay=AsyncMock(return_value=ready),
+        )
+        entity = SimpleNamespace(
+            product=product, coordinator=SimpleNamespace(
+                available=True, stations={"T9000fixture": SimpleNamespace(model=station_model)},
+                _snapshot_session_lock=asyncio.Lock(),
+            ),
+            _scheduled_snapshot_lock=asyncio.Lock(), _cancel_pending_stream_stop=Mock(),
+            _retire_failed_stream_start=AsyncMock(), async_write_ha_state=Mock(),
+            is_streaming=False,
+        )
+        if ready and expected_starts:
+            await start(entity, single_attempt=True)
+        else:
+            with pytest.raises(ValueError):
+                await start(entity, single_attempt=True)
+        if expected_starts:
+            product.start_livestream.assert_awaited_once_with(single_attempt=True)
+            product.wait_for_live_relay.assert_awaited_once()
+        else:
+            product.start_livestream.assert_not_awaited()
+            product.wait_for_live_relay.assert_not_awaited()
+        assert entity._retire_failed_stream_start.await_count == int(expected_starts and not ready)
+
+    asyncio.run(exercise())
+
+
+def test_single_attempt_product_start_uses_exclusive_p2p_and_disables_reopen():
+    async def exercise():
+        start = method(
+            "custom_components/eufy_security/eufy_security_api/camera.py", "start_livestream",
+            dict(asyncio=asyncio, StreamProvider=SimpleNamespace(P2P="p2p"),
+                 StreamStatus=SimpleNamespace(STREAMING="streaming")),
+        )
+        product = SimpleNamespace(
+            _stream_start_lock=asyncio.Lock(), _stream_generation=1,
+            _initiate_start_stream=AsyncMock(return_value=True),
+            p2p_streamer=SimpleNamespace(start=AsyncMock()), _check_live_stream=AsyncMock(),
+        )
+        assert await start(product, single_attempt=True)
+        await asyncio.gather(product.stream_future, product.stream_checker)
+        product._initiate_start_stream.assert_awaited_once_with("p2p", exclusive=True)
+        product._check_live_stream.assert_awaited_once_with(restart_on_relay_error=False)
+        assert product._live_relay_start[0] == 1
+
+    asyncio.run(exercise())

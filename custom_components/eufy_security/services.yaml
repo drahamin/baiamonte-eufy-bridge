@@ -283,6 +283,14 @@ start_p2p_livestream:
       domain: camera
       integration: eufy_security
 
+start_homebase_pro_live_once:
+  name: Start T8417 HomeBase Pro live stream once
+  description: Start one exclusive P2P stream for a T8417 paired to HomeBase Pro and wait for local relay video.
+  target:
+    entity:
+      domain: camera
+      integration: eufy_security
+
 start_rtsp_livestream:
   name: Start Live Stream over RTSP
   description: Send start live stream command to camera
