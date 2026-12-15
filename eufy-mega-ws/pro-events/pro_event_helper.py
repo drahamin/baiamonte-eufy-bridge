@@ -1459,8 +1459,8 @@ class C31ConnectionUnavailable(RuntimeError):
     """The relay was granted, but the RTC command could not be dispatched."""
 
 
-class SnapshotDtlsDecodeRejected(RuntimeError):
-    """An authenticated still relay failed at DTLS before capture dispatch."""
+class SnapshotDtlsUnavailable(RuntimeError):
+    """The nominated still relay could not finish DTLS before capture dispatch."""
 
 
 def snapshot_dtls_retry_allowed(start_sent: bool, local_type: int, counts: dict[str, int]) -> bool:
@@ -1469,7 +1469,20 @@ def snapshot_dtls_retry_allowed(start_sent: bool, local_type: int, counts: dict[
             and counts["dtls_fingerprint_rejected"] == 0 and counts["dtls_fatal_alert_read"] == 50)
 
 
-async def wait_for_c31_connection(collector, has_offer, has_relay) -> None:
+def snapshot_deadline_error(ice_established: bool, local_type: int, counts: dict[str, int]) -> RuntimeError:
+    if counts["dtls_fingerprint_rejected"]:
+        return RuntimeError("HomeBase Pro still DTLS fingerprint mismatch")
+    if not ice_established:
+        return C31ConnectionUnavailable("HomeBase Pro still ICE did not connect")
+    if (local_type == ICE_CANDIDATE_TYPE["relay"] and counts["dtls_role_client"]
+            and counts["dtls_connecting"] and not counts["dtls_fatal_alert_read"]):
+        return SnapshotDtlsUnavailable("HomeBase Pro still relay DTLS did not finish")
+    return RuntimeError("HomeBase Pro still command channel did not open after ICE connected")
+
+
+async def wait_for_c31_connection(
+    collector, has_offer, has_relay, *, deadline_error: Callable[[], RuntimeError] | None = None,
+) -> None:
     try:
         await asyncio.wait_for(collector.done.wait(), timeout=12)
     except asyncio.TimeoutError:
@@ -1477,6 +1490,8 @@ async def wait_for_c31_connection(collector, has_offer, has_relay) -> None:
             # Close dispatch before awaiting cleanup of this attempt. A late
             # channel-open may arrive while the owned call is being released.
             collector.done.set()
+            if has_offer() and deadline_error is not None:
+                raise deadline_error() from None
             reason = "command channel did not open" if has_offer() else "session offer did not arrive"
             raise C31ConnectionUnavailable(f"HomeBase Pro RTC {reason}") from None
         await collector.done.wait()
@@ -1486,9 +1501,11 @@ async def run_c31_snapshot(config, signalling_mode):
     for attempt in range(2):
         try:
             return await run(config, signalling_mode=signalling_mode)
-        except SnapshotDtlsDecodeRejected:
+        except SnapshotDtlsUnavailable:
             # The owned call is closed and no capture was sent. Keep the
             # signalling mode and relay transport that reached the handshake.
+            if _pro_dtls12.get():
+                raise
             await asyncio.sleep(1)
             token = _pro_dtls12.set(True)
             try:
@@ -1853,10 +1870,13 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
             maybe_start()
         elif peer.connectionState in {"failed", "closed"} and not collector.done.is_set():
             collector.error = RuntimeError("HomeBase Pro WebRTC connection closed")
-            if t8173_still and snapshot_dtls_retry_allowed(
-                collector.start_sent, selected_datachannel_pair(peer)[0], recording_transport_counts(peer),
-            ):
-                collector.error = SnapshotDtlsDecodeRejected("HomeBase Pro relay rejected the still DTLS handshake")
+            if t8173_still and not collector.start_sent:
+                counts = recording_transport_counts(peer)
+                if snapshot_dtls_retry_allowed(collector.start_sent, selected_datachannel_pair(peer)[0], counts):
+                    collector.error = SnapshotDtlsUnavailable("HomeBase Pro relay rejected the still DTLS handshake")
+                elif (relay_granted and offer_received and not ice_established
+                      and peer.iceConnectionState == "failed" and not counts["dtls_fingerprint_rejected"]):
+                    collector.error = C31ConnectionUnavailable("HomeBase Pro still ICE failed before connecting")
             elif isinstance(collector, RecordingCollector) and not collector.start_sent:
                 counts = recording_transport_counts(peer)
                 if counts["dtls_fingerprint_rejected"]:
@@ -2151,7 +2171,15 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 elif isinstance(collector, LiveCollector):
                     await wait_for_live_view(collector, lambda: offer_received, lambda: relay_granted)
                 elif config.get("c31OfferRecovery") is True and isinstance(collector, SnapshotCollector):
-                    await wait_for_c31_connection(collector, lambda: offer_received, lambda: relay_granted)
+                    def still_startup_error() -> RuntimeError:
+                        return snapshot_deadline_error(
+                            ice_established, selected_datachannel_pair(peer)[0], recording_transport_counts(peer),
+                        )
+
+                    await wait_for_c31_connection(
+                        collector, lambda: offer_received, lambda: relay_granted,
+                        deadline_error=still_startup_error if t8173_still else None,
+                    )
                 else:
                     await collector.done.wait()
             finally:
