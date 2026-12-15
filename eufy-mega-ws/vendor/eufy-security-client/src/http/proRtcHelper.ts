@@ -20,7 +20,7 @@ const snapshotSetupCounters = [
   "dtls_role_client", "dtls_role_server", "dtls_fatal_alert_read", "dtls_fatal_alert_write",
 ];
 const snapshotCounts = new Set([
-  ...snapshotSetupCounters, "signalling_authorized", "relay_granted", "relay_tcp_preferred", "offer_received", "answer_sent", "ice_connected",
+  ...snapshotSetupCounters, "signalling_authorized", "relay_granted", "relay_tcp_preferred", "live_dtls12_only", "offer_received", "answer_sent", "ice_connected",
   "command_open", "start_sent", "start_accepted", "start_refused", "media_packets",
   "frames_consumed", "decoded_frames", "stop_sent", "remote_hangup",
 ]);
@@ -58,7 +58,7 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
     // Never copy arbitrary worker stderr (which can contain station data) into
     // public errors. Preserve only a bounded enum/numeric diagnostic summary.
     const snapshotAttemptCounters = [
-      ...snapshotSetupCounters, "relay_granted", "relay_tcp_preferred", "offer_received", "answer_sent",
+      ...snapshotSetupCounters, "relay_granted", "relay_tcp_preferred", "live_dtls12_only", "offer_received", "answer_sent",
       "command_open", "start_sent",
     ];
     const snapshotMarker = "Pro snapshot diagnostics: ";
@@ -90,7 +90,7 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
       let firstWebAttempt: Record<string, unknown> | undefined;
       const previousSnapshotAttempts: Record<string, number>[] = [];
       const savedMilestones = [
-        "relay_tcp_preferred", "offer_received", "answer_sent", "ice_connected", "peer_connected",
+        "relay_tcp_preferred", "live_dtls12_only", "offer_received", "answer_sent", "ice_connected", "peer_connected",
         "dtls_connecting", "dtls_connected", "dtls_failed", "dtls_fingerprint_rejected",
         "dtls_role_client", "dtls_role_server", "dtls_fatal_alert_read", "dtls_fatal_alert_write", "recording_gathered_answer", "recording_dtls12_only",
         "sctp_connected", "command_open", "startup_deadline",

@@ -719,9 +719,10 @@ def make_callback(collector, portal_relay=False):
 def test_t8417_live_failure_does_not_start_another_transport():
     async def exercise():
         calls = []
+        dtls12 = ContextVar("test_live_dtls12", default=False)
 
-        async def run(config, *, signalling_mode, force_turn_tcp):
-            calls.append((config, signalling_mode, force_turn_tcp))
+        async def run(config, *, signalling_mode):
+            calls.append((config, signalling_mode, dtls12.get()))
             raise TimeoutError("fixture")
 
         async def unexpected(*args, **kwargs):
@@ -729,7 +730,7 @@ def test_t8417_live_failure_does_not_start_another_transport():
 
         namespace = dict(
             Any=object, os=SimpleNamespace(environ={}), run=run,
-            run_c31_snapshot=unexpected, load_native_runner=unexpected,
+            run_c31_snapshot=unexpected, load_native_runner=unexpected, _pro_dtls12=dtls12,
         )
         entry = next(node for node in TREE.body if getattr(node, "name", "") == "run_with_native")
         exec(compile(ast.Module(body=[entry], type_ignores=[]), str(PATH), "exec"), namespace)
@@ -737,5 +738,6 @@ def test_t8417_live_failure_does_not_start_another_transport():
         with pytest.raises(TimeoutError, match="fixture"):
             await namespace["run_with_native"](config)
         assert calls == [(config, "scall", True)]
+        assert dtls12.get() is False
 
     asyncio.run(exercise())
