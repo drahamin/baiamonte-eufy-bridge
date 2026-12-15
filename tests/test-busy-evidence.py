@@ -4,7 +4,7 @@ import ast
 import asyncio
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 import pytest
 ROOT=Path(__file__).parents[1]
 class Failed(Exception):
@@ -13,22 +13,75 @@ class Disconnected(Exception):pass
 class HTTPError(Exception):
     status=0
     def __init__(self,*,text="",headers=None):self.text=text;self.headers=headers or {};super().__init__(text)
-web=SimpleNamespace(**{name:type(name,(HTTPError,),{"status":status}) for name,status in [("HTTPConflict",409),("HTTPServiceUnavailable",503),("HTTPBadRequest",400),("HTTPBadGateway",502),("HTTPNotFound",404)]},Request=object,Response=object)
+web=SimpleNamespace(**{name:type(name,(HTTPError,),{"status":status}) for name,status in [("HTTPConflict",409),("HTTPServiceUnavailable",503),("HTTPBadRequest",400),("HTTPBadGateway",502),("HTTPNotFound",404)]},Request=object,Response=lambda **kwargs: SimpleNamespace(**kwargs))
 tree=ast.parse((ROOT/"custom_components/eufy_security/http.py").read_text())
-nodes=[n for n in tree.body if isinstance(n,(ast.FunctionDef,ast.ClassDef)) and (getattr(n,"name","")=="bridge_media_error" or getattr(n,"name","") in {"EvidenceThumbnailView","EvidenceAIImageView","EvidenceRecognitionImageView","EvidenceVideoView"})]
+nodes=[n for n in tree.body if isinstance(n,(ast.FunctionDef,ast.ClassDef)) and (getattr(n,"name","")=="bridge_media_error" or getattr(n,"name","") in {"EvidenceThumbnailView","EvidenceAIImageView","EvidenceRecognitionImageView","EvidenceVideoView","EvidenceCachedVideoView"})]
 ns=dict(web=web,FailedCommandException=Failed,WebSocketConnectionException=Disconnected,HomeAssistantView=object,HomeAssistant=object,KEY_HASS="hass",asyncio=asyncio,aiohttp=SimpleNamespace(ClientError=OSError))
 exec(compile(ast.fix_missing_locations(ast.Module(body=[ast.ImportFrom(module="__future__",names=[ast.alias(name="annotations")],level=0),*nodes],type_ignores=[])),"media-errors","exec"),ns)
 @pytest.mark.parametrize("kind,method",[("EvidenceThumbnailView","evidence_thumbnail"),("EvidenceAIImageView","evidence_ai_image"),("EvidenceRecognitionImageView","evidence_recognition_image"),("EvidenceVideoView","evidence_video")])
 @pytest.mark.parametrize("error,status",[(Failed("station_busy"),409),(Disconnected(),503),(Failed("device_not_supported"),400)])
 def test_media_views_return_typed_failures_without_exposing_transport_payloads(kind,method,error,status):
     view=ns[kind](lambda hass:SimpleNamespace(**{method:AsyncMock(side_effect=error)}))
-    request=SimpleNamespace(app={"hass":object()})
+    request=SimpleNamespace(app={"hass":object()}, query={})
     args=(request,"opaque-event","0") if kind=="EvidenceAIImageView" else (request,"opaque-event")
     with pytest.raises(HTTPError) as result:asyncio.run(view.get(*args))
     assert result.value.status==status
     assert "private" not in result.value.text
     assert view.requires_auth is True
     if status==409:assert result.value.headers["Retry-After"]=="5"
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_cache_only_recordings_never_admit_a_station_request(cached):
+    media = b"bounded previously remuxed clip"
+    coordinator = SimpleNamespace(
+        cached_evidence_video=Mock(return_value=media) if cached else Mock(side_effect=KeyError),
+        evidence_video=AsyncMock(side_effect=AssertionError("cache-only must not start playback")),
+    )
+    view = ns["EvidenceCachedVideoView"](lambda hass: coordinator)
+    request = SimpleNamespace(app={"hass": object()}, query={}, headers={})
+    if cached:
+        response = asyncio.run(view.get(request, "exact-event"))
+        assert response.body == media
+        assert response.content_type == "video/mp4"
+        assert response.headers["Cache-Control"] == "private, no-store"
+    else:
+        with pytest.raises(HTTPError) as result:
+            asyncio.run(view.get(request, "exact-event"))
+        assert result.value.status == 404
+    assert view.requires_auth is True
+    assert view.url == "/api/baiamonte_eufy/evidence/{event_id}/video/cached"
+    assert view.url != ns["EvidenceVideoView"].url
+    coordinator.cached_evidence_video.assert_called_once_with("exact-event")
+    coordinator.evidence_video.assert_not_awaited()
+
+
+def test_cached_video_supports_byte_ranges_without_opening_a_station():
+    coordinator = SimpleNamespace(
+        cached_evidence_video=Mock(return_value=b"012345"),
+        evidence_video=AsyncMock(side_effect=AssertionError("cache-only must not start playback")),
+    )
+    view = ns["EvidenceCachedVideoView"](lambda hass: coordinator)
+    request = SimpleNamespace(
+        app={"hass": object()}, query={},
+        headers={"Range": "bytes=1-3"},
+    )
+    response = asyncio.run(view.get(request, "exact-event"))
+    assert response.status == 206
+    assert response.headers["Content-Range"] == "bytes 1-3/6"
+    assert response.body == b"123"
+    coordinator.evidence_video.assert_not_awaited()
+
+
+@pytest.mark.parametrize("value", ["", "0", "1"])
+def test_obsolete_cache_option_cannot_fall_back_to_camera(value):
+    coordinator = Mock()
+    view = ns["EvidenceVideoView"](coordinator)
+    query = {"cache_only": value}
+    with pytest.raises(HTTPError) as result:
+        asyncio.run(view.get(SimpleNamespace(query=query), "exact-event"))
+    assert result.value.status == 400
+    coordinator.assert_not_called()
+
 
 def test_other_bridge_failures_remain_visible_as_bad_gateway():
     result=ns["bridge_media_error"](Failed("unexpected_command_failure"))

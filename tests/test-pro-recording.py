@@ -397,7 +397,7 @@ def coordinator_method(name, **extra):
     import asyncio
     helper=ROOT/'custom_components/eufy_security/coordinator.py'
     tree=ast.parse(helper.read_text())
-    node=next(n for n in ast.walk(tree) if isinstance(n,ast.AsyncFunctionDef) and n.name==name)
+    node=next(n for n in ast.walk(tree) if isinstance(n,(ast.AsyncFunctionDef,ast.FunctionDef)) and n.name==name)
     evidence_spec = importlib.util.spec_from_file_location("recording_evidence", ROOT/'custom_components/eufy_security/evidence.py')
     evidence = importlib.util.module_from_spec(evidence_spec)
     evidence_spec.loader.exec_module(evidence)
@@ -425,6 +425,16 @@ def test_concurrent_recording_readers_share_one_bound_transfer():
         assert await asyncio.gather(read(fake,'event'),read(fake,'event'))==[b'mp4',b'mp4']
     asyncio.run(exercise())
     assert downloads==[('pro-recording:42:26391:397',None)]
+
+
+def test_cached_read_uses_only_the_exact_remuxed_event():
+    from types import SimpleNamespace
+
+    get_cached = coordinator_method("cached_evidence_video")
+    coordinator = SimpleNamespace(_evidence_video_cache={"saved-event": b"validated-mp4"})
+    assert get_cached(coordinator, "saved-event") == b"validated-mp4"
+    with pytest.raises(KeyError):
+        get_cached(coordinator, "other-event")
 
 
 @pytest.mark.parametrize('frames',[True,None,1,3601])

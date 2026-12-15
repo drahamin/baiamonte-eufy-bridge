@@ -629,6 +629,8 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                 event["thumbnail_url"] = f"/api/baiamonte_eufy/evidence/{event_id}/thumbnail"
             if event.get("has_video"):
                 event["video_url"] = f"/api/baiamonte_eufy/evidence/{event_id}/video"
+                if event_id in self._evidence_video_cache:
+                    event["cached_video_url"] = event["video_url"] + "/cached"
             if event.get("has_thumbnail") or event.get("has_video"):
                 event["recognition_image_url"] = (
                     f"/api/baiamonte_eufy/evidence/{event_id}/recognition-image"
@@ -1623,6 +1625,10 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             if len(data) > 10 * 1024 * 1024:
                 raise ValueError("AI face image exceeds 10 MB limit")
             return data, response.content_type or "application/octet-stream"
+
+    def cached_evidence_video(self, event_id: str) -> bytes:
+        """Read remuxed exact-event media without admitting a recording operation."""
+        return self._evidence_video_cache[event_id]
 
     async def evidence_video(self, event_id: str) -> bytes:
         """Download and remux an encrypted HomeBase recording for browser playback."""
