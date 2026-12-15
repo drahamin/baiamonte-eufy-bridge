@@ -50,7 +50,7 @@ jobs:
 
       - name: Companion and Pro evidence regression tests
         run: |
-          python -m pip install pytest Pillow av==17.1.0
+          python -m pip install pytest Pillow av==17.1.0 aiortc==1.17.2
           python -m pytest -q tests/ --override-ini='python_files=test*.py'
           python -m compileall -q eufy-mega-ws/pro-events/pro_event_helper.py
 
