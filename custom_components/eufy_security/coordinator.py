@@ -630,7 +630,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             if event.get("has_video"):
                 event["video_url"] = f"/api/baiamonte_eufy/evidence/{event_id}/video"
                 if event_id in self._evidence_video_cache:
-                    event["cached_video_url"] = event["video_url"] + "?cache_only=1"
+                    event["cached_video_url"] = event["video_url"] + "/cached"
             if event.get("has_thumbnail") or event.get("has_video"):
                 event["recognition_image_url"] = (
                     f"/api/baiamonte_eufy/evidence/{event_id}/recognition-image"

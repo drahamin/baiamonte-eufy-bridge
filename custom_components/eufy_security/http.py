@@ -66,23 +66,22 @@ class EvidenceVideoView(HomeAssistantView):
     url = "/api/baiamonte_eufy/evidence/{event_id}/video"
     name = "api:baiamonte_eufy:evidence:video"
     requires_auth = True
+    cache_only = False
 
     def __init__(self, coordinator_getter) -> None:
         self._coordinator_getter = coordinator_getter
 
     async def get(self, request: web.Request, event_id: str) -> web.Response:
-        cache_options = request.query.getall("cache_only", [])
-        if cache_options not in ([], ["1"]):
-            raise web.HTTPBadRequest(text="Use cache_only=1 for retained video")
-        cache_only = bool(cache_options)
+        if "cache_only" in request.query:
+            raise web.HTTPBadRequest(text="Use the cached video route for retained video")
         coordinator = self._coordinator_getter(request.app[KEY_HASS])
         try:
-            if cache_only:
+            if self.cache_only:
                 content = coordinator.cached_evidence_video(event_id)
             else:
                 content = await coordinator.evidence_video(event_id)
         except KeyError as exc:
-            message = "No validated saved clip is cached" if cache_only else "Search for the event again"
+            message = "No validated saved clip is cached" if self.cache_only else "Search for the event again"
             raise web.HTTPNotFound(text=message) from exc
         except (FailedCommandException, WebSocketConnectionException) as exc:
             raise bridge_media_error(exc) from exc
@@ -92,7 +91,7 @@ class EvidenceVideoView(HomeAssistantView):
             raise web.HTTPBadRequest(text=str(exc)) from exc
         headers = {
             "Accept-Ranges": "bytes",
-            "Cache-Control": "private, no-store" if cache_only else "private, max-age=300",
+            "Cache-Control": "private, no-store" if self.cache_only else "private, max-age=300",
             "Content-Disposition": 'inline; filename="eufy-event.mp4"',
             "X-Content-Type-Options": "nosniff",
         }
@@ -115,6 +114,14 @@ class EvidenceVideoView(HomeAssistantView):
                 headers=headers,
             )
         return web.Response(body=content, content_type="video/mp4", headers=headers)
+
+
+class EvidenceCachedVideoView(EvidenceVideoView):
+    """Serve only already validated media, including when other callers miss the cache."""
+
+    url = "/api/baiamonte_eufy/evidence/{event_id}/video/cached"
+    name = "api:baiamonte_eufy:evidence:cached_video"
+    cache_only = True
 
 
 class EvidenceRecognitionImageView(HomeAssistantView):
@@ -333,6 +340,7 @@ def register_evidence_views(hass: HomeAssistant, coordinator_getter) -> None:
     hass.http.register_view(OwnedPreviewView())
     hass.http.register_view(EvidenceThumbnailView(coordinator_getter))
     hass.http.register_view(EvidenceVideoView(coordinator_getter))
+    hass.http.register_view(EvidenceCachedVideoView(coordinator_getter))
     hass.http.register_view(EvidenceRecognitionImageView(coordinator_getter))
     hass.http.register_view(EvidenceAIImageView(coordinator_getter))
     hass.http.register_view(SnapshotRefreshDiagnosticsView(coordinator_getter))
