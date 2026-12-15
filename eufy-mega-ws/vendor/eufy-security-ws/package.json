@@ -78,7 +78,8 @@
   "overrides": {
     "handlebars": "4.7.10",
     "ip-address": "10.7.4",
-    "protobufjs": "8.8.1"
+    "protobufjs": "8.8.1",
+    "got": "14.6.6"
   },
   "type": "module"
 }
