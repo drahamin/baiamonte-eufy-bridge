@@ -427,6 +427,16 @@ def test_concurrent_recording_readers_share_one_bound_transfer():
     assert downloads==[('pro-recording:42:26391:397',None)]
 
 
+def test_cached_read_uses_only_the_exact_remuxed_event():
+    from types import SimpleNamespace
+
+    get_cached = coordinator_method("cached_evidence_video")
+    coordinator = SimpleNamespace(_evidence_video_cache={"saved-event": b"validated-mp4"})
+    assert get_cached(coordinator, "saved-event") == b"validated-mp4"
+    with pytest.raises(KeyError):
+        get_cached(coordinator, "other-event")
+
+
 @pytest.mark.parametrize('frames',[True,None,1,3601])
 def test_missing_or_forged_retained_frame_bounds_never_reach_the_camera(frames):
     import asyncio

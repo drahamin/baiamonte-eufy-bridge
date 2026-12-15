@@ -71,12 +71,19 @@ class EvidenceVideoView(HomeAssistantView):
         self._coordinator_getter = coordinator_getter
 
     async def get(self, request: web.Request, event_id: str) -> web.Response:
+        cache_options = request.query.getall("cache_only", [])
+        if cache_options not in ([], ["1"]):
+            raise web.HTTPBadRequest(text="Use cache_only=1 for retained video")
+        cache_only = bool(cache_options)
+        coordinator = self._coordinator_getter(request.app[KEY_HASS])
         try:
-            content = await self._coordinator_getter(
-                request.app[KEY_HASS]
-            ).evidence_video(event_id)
+            if cache_only:
+                content = coordinator.cached_evidence_video(event_id)
+            else:
+                content = await coordinator.evidence_video(event_id)
         except KeyError as exc:
-            raise web.HTTPNotFound(text="Search for the event again") from exc
+            message = "No validated saved clip is cached" if cache_only else "Search for the event again"
+            raise web.HTTPNotFound(text=message) from exc
         except (FailedCommandException, WebSocketConnectionException) as exc:
             raise bridge_media_error(exc) from exc
         except RuntimeError as exc:
@@ -85,7 +92,7 @@ class EvidenceVideoView(HomeAssistantView):
             raise web.HTTPBadRequest(text=str(exc)) from exc
         headers = {
             "Accept-Ranges": "bytes",
-            "Cache-Control": "private, max-age=300",
+            "Cache-Control": "private, no-store" if cache_only else "private, max-age=300",
             "Content-Disposition": 'inline; filename="eufy-event.mp4"',
             "X-Content-Type-Options": "nosniff",
         }
