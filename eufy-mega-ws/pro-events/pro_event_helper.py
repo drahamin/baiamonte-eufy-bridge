@@ -1698,9 +1698,7 @@ async def sign_token(url: str, headers: dict[str, str]) -> str:
             return token
 
 
-async def run(
-    config: dict[str, Any], *, signalling_mode: str | None = None, force_turn_tcp: bool = False,
-) -> dict[str, Any]:
+async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> dict[str, Any]:
     signalling_mode = signalling_mode or os.environ.get("BAIAMONTE_PRO_SIGNALING_MODE", "scall")
     if signalling_mode not in {"scall", "call"}:
         raise ValueError("Unsupported Pro signalling mode")
@@ -1766,7 +1764,7 @@ async def run(
         for source in ("inline", "trickle")
         for kind in ("received", "rejected", *RECORDING_REMOTE_TYPES)
     }
-    prefer_tcp_relay = force_turn_tcp or (
+    prefer_tcp_relay = (
         isinstance(collector, SnapshotCollector) and config.get("_c31TcpRelay") is True
     ) or (
         isinstance(collector, RecordingCollector) and config.get("_recordingTcpRelay") is True
@@ -2195,6 +2193,7 @@ async def run(
                     "relay_tcp_preferred": int(prefer_tcp_relay),
                     "snapshot_relay_only": int(portal_relay),
                     "snapshot_dtls12_only": int(t8173_still and _pro_dtls12.get()),
+                    "live_dtls12_only": int(phase == "live" and _pro_dtls12.get()),
                     "selected_local_candidate_type": selected_local_type,
                     "selected_remote_candidate_type": selected_remote_type,
                     "offer_received": int(offer_received),
@@ -2364,9 +2363,13 @@ async def run_with_native(config: dict[str, Any]) -> dict[str, Any]:
         import sys
         return await load_native_runner(still=True)(config, sys.modules[__name__])
     if config.get("mode") == "live" and config.get("cameraModel") == "T8417":
-        # aiortc uses a single TURN transport. Try TCP for this explicit live
-        # path after the UDP relay nominated successfully but stalled at DTLS.
-        return await run(config, signalling_mode="scall", force_turn_tcp=True)
+        # UDP nominated a relay pair, but the default ClientHello did not
+        # complete DTLS. Use the smaller 1.2 handshake on this one live call.
+        token = _pro_dtls12.set(True)
+        try:
+            return await run(config, signalling_mode="scall")
+        finally:
+            _pro_dtls12.reset(token)
     if config.get("mode") == "live" and config.get("nativeLive") is True:
         if not config.get("nativeRtc"):
             raise RuntimeError("Native RTC live route unavailable")

@@ -1,3 +1,7 @@
+## 1.6.202 — Use DTLS 1.2 for T8417 HomeBase Pro live
+
+- Restore UDP TURN for the single T8417 HomeBase Pro live attempt and start with the smaller DTLS 1.2 handshake. Preserve relay-only ICE, certificate fingerprint verification, and no camera-direct fallback.
+
 ## 1.6.201 — Use TCP TURN for T8417 HomeBase Pro live
 
 - Prefer TCP for the single authorized T8417 live call after relay ICE over UDP connected without completing DTLS. Keep certificate verification, relay-only ICE, and the existing no-fallback behavior.
