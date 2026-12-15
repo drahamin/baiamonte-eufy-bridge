@@ -279,6 +279,8 @@ export interface PushMessage {
   file_path?: string;
   pic_url?: string;
   push_count?: number;
+  /** Presence of a compact timestamp-shaped reference on an isolated Guest push. */
+  guest_compact_recording_stamp?: boolean;
   notification_style?: number;
   tfcard_status?: number;
   alarm_delay_type?: number;

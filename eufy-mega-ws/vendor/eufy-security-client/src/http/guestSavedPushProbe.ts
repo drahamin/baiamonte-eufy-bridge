@@ -86,6 +86,14 @@ export function guestSavedPushNotice(message: PushMessage, scope: SavedPushScope
   const pathChannelMatch = filePathForm !== "s380_absolute" ? "unavailable" :
     homeBase3RecordingPath(scope.channel, filePath) !== undefined ? "match" : "mismatch";
   const stationPath = hubMatch === "match" && noticeChannelMatch === "match" && pathChannelMatch === "match";
+  const structure = guestSavedPushPathStructure(filePath, message.channel);
+  // This classifies a provider reference. It does not make the path downloadable.
+  const alternateVolumeRecordingReference =
+    (storageType === StorageType.LOCAL || storageType === StorageType.LOCAL_AND_CLOUD) &&
+    hubMatch === "match" && noticeChannelMatch === "match" &&
+    structure?.referenceRoot === "zx" && structure.referenceVolume === "other_hdd" &&
+    structure.recordingLayoutMatches && structure.cameraFolderMatchesNotice &&
+    structure.monthMatchesStamp && structure.filenameMatchesStamp && structure.zxvideoExtension;
   return {
     notificationArrived: true,
     filePathPresent: filePath.length > 0,
@@ -96,7 +104,9 @@ export function guestSavedPushNotice(message: PushMessage, scope: SavedPushScope
     hubMatch,
     noticeChannelMatch,
     pathChannelMatch,
-    ...guestSavedPushPathStructure(filePath, message.channel),
+    ...(message.guest_compact_recording_stamp === true ? { compactRecordingStampReported: true } : {}),
+    ...(alternateVolumeRecordingReference ? { alternateVolumeRecordingReference: true } : {}),
+    ...structure,
   };
 }
 

@@ -58,6 +58,31 @@ test("accepts only a fresh, exact Guest camera, hub, channel, and local recordin
   }, scope, now, acceptsCover)).toEqual({ clipPathReported: false, thumbnailReported: false });
 });
 
+test("classifies an alternate HDD reference without exposing it or admitting a download path", () => {
+  const now = Date.now();
+  const exact = message(now);
+  const path = exact.file_path!.replace("/hdd_data0/", "/hdd_data123/");
+  const alternate = { ...exact, file_path: path, guest_compact_recording_stamp: true };
+  const notice = guestSavedPushNotice(alternate, scope, acceptsCover);
+  expect(notice).toMatchObject({
+    compactRecordingStampReported: true,
+    alternateVolumeRecordingReference: true,
+    supportedRecordingRoot: false,
+    filePathSource: "unclassified",
+  });
+  expect(JSON.stringify(notice)).not.toContain(path);
+  expect(guestSavedPushFields(alternate, scope, now, acceptsCover)?.clipPathReported).toBe(false);
+  for (const changed of [
+    { station_sn: "other" }, { channel: 3 }, { storage_type: StorageType.CLOUD },
+    { file_path: path.replace("/202612/", "/202611/") },
+    { file_path: path.replace("Camera02", "Camera03") },
+    { file_path: path.replace("/zx/", "/media/") },
+  ]) {
+    expect(guestSavedPushNotice({ ...alternate, ...changed }, scope, acceptsCover))
+      .not.toHaveProperty("alternateVolumeRecordingReference");
+  }
+});
+
 test("registers once on the isolated Guest client and returns only field presence", async () => {
   jest.useFakeTimers();
   try {
