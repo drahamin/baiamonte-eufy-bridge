@@ -1,3 +1,7 @@
+## 1.6.200 — Align T8417 live negotiation with the HomeBase Pro portal
+
+- Use relay-only ICE and send the portal answer while candidates gather for T8417 live video through HomeBase Pro. Acknowledge only the accepted call and retain sanitized web live counters.
+
 ## 1.6.199 — Route T8417 HomeBase Pro live video through portal WebRTC
 
 - Start the T8417 attached to a T9000 through one station portal call without using the direct-camera, C31-native or legacy P2P video paths.

@@ -151,8 +151,9 @@ def test_recording_call_releases_only_its_own_hangup_before_dispatch(matching):
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize("snapshot", [False, True])
-def test_recording_and_t8173_still_consume_trickle_candidates_while_local_ice_gathers(snapshot):
+@pytest.mark.parametrize("mode", ["recording", "T8173", "T8417"])
+def test_portal_media_consumes_trickle_candidates_while_local_ice_gathers(mode):
+    portal_relay = mode != "recording"
     async def exercise():
         gathering = asyncio.Event()
         remote_trickled = asyncio.Event()
@@ -198,14 +199,19 @@ def test_recording_and_t8173_still_consume_trickle_candidates_while_local_ice_ga
         class SnapshotCollector:
             pass
 
+        class LiveCollector(SnapshotCollector):
+            pass
+
+        collectors = {"recording": RecordingCollector, "T8173": SnapshotCollector, "T8417": LiveCollector}
         ns = namespace()
         ns.update(
             websocket=messages(), parse_signal=lambda raw: raw, signalling_mode="call",
             log=lambda _: None, peer=Peer(), remote_description={}, pending_candidates=[],
             channels={}, attach=lambda _: None, RTCSessionDescription=SimpleNamespace,
             RecordingCollector=RecordingCollector, SnapshotCollector=SnapshotCollector,
-            collector=SnapshotCollector() if snapshot else RecordingCollector(), prefer_tcp_relay=False,
-            t8173_still=snapshot, recording_remote_counts={}, require_local_relay=lambda _: relay_policy.append(True),
+            collector=collectors[mode](), prefer_tcp_relay=False, LiveCollector=LiveCollector,
+            t8173_still=mode == "T8173", portal_relay=portal_relay,
+            recording_remote_counts={}, require_local_relay=lambda _: relay_policy.append(True),
             asyncio=asyncio, add_candidate=add_candidate, complete_answer=complete_answer,
             answer_finished=lambda _: None,
         )
@@ -214,7 +220,7 @@ def test_recording_and_t8173_still_consume_trickle_candidates_while_local_ice_ga
         wrapper = ast.parse(
             "async def receiver_scope():\n"
             " answered=remote_hangup=False\n answer_task=None\n remote_inline_candidates=0\n offer_full_sdp=False\n"
-            " signalling_authorized=offer_received=False\n relay_granted=t8173_still\n"
+            " signalling_authorized=offer_received=False\n relay_granted=portal_relay\n"
         ).body[0]
         wrapper.body.extend([node, *ast.parse("await receive_signals()\nreturn answer_task").body])
         ast.fix_missing_locations(wrapper)
@@ -223,7 +229,7 @@ def test_recording_and_t8173_still_consume_trickle_candidates_while_local_ice_ga
         await asyncio.wait_for(answer_task, 2)
         assert received == [early, bundled, late]
         assert offers == [("local-answer", True)]
-        assert relay_policy == ([True] if snapshot else [])
+        assert relay_policy == ([True] if portal_relay else [])
 
     asyncio.run(exercise())
 
@@ -596,7 +602,7 @@ def test_t8173_uses_portal_answer_format_and_signals_end_of_candidates(mode, off
 
         ns = {
             "asyncio": asyncio, "time": SimpleNamespace(time=lambda: 0),
-            "t8173_still": True, "config": {}, "signalling_mode": mode,
+            "portal_relay": True, "config": {}, "signalling_mode": mode,
             "peer": Peer(), "signal": Signal(), "collector": SnapshotCollector(),
             "RecordingCollector": RecordingCollector,
             "local_ice": lambda sdp: ("user", "password", "fingerprint", [candidate] if sdp == gathered else []),
@@ -673,7 +679,7 @@ def test_late_channel_open_cannot_dispatch_after_still_recovery_deadline():
     run = next(node for node in TREE.body if getattr(node, "name", "") == "run")
     callback = next(node for node in run.body if getattr(node, "name", "") == "maybe_start")
     wrapper = ast.parse("""
-def make_callback(collector, t8173_still=False):
+def make_callback(collector, portal_relay=False):
     started = False
     capture_keepalive = None
     connected = command_open = True
@@ -700,13 +706,13 @@ def make_callback(collector, t8173_still=False):
     assert active.starts == 1
 
     rejected = Still()
-    ns["make_callback"](rejected, t8173_still=True)()
+    ns["make_callback"](rejected, portal_relay=True)()
     assert rejected.starts == 0 and rejected.done.is_set()
     assert isinstance(rejected.error, RuntimeError)
 
     ns["selected_datachannel_pair"] = lambda _: (4, 1)
     relayed = Still()
-    ns["make_callback"](relayed, t8173_still=True)()
+    ns["make_callback"](relayed, portal_relay=True)()
     assert relayed.starts == 1
 
 

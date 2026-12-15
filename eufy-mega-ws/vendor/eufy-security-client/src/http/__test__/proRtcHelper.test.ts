@@ -1,6 +1,6 @@
 import { EventEmitter } from "events";
 import { spawn } from "child_process";
-import { runProRtcHelper } from "../proRtcHelper";
+import { proWebLiveDiagnostics, runProRtcHelper } from "../proRtcHelper";
 import { rootHTTPLogger } from "../../logging";
 jest.mock("child_process", () => ({ spawn: jest.fn() }));
 function child() {
@@ -283,4 +283,15 @@ describe("bounded Pro worker lifetime", () => {
     await expect(result).rejects.not.toThrow("private_marker");
   });
 
+});
+
+it("retains only allowlisted numeric T8417 negotiation evidence", () => {
+  const stderr = [
+    "PRIVATE unstructured worker text",
+    'Pro web live diagnostics: {"phase":"live","counts":{"ice_connected":1,"remote_hangup":1,"start_sent":0,"media_packets":-1,"frames_consumed":1000001,"decoded_frames":"1","serial":12345}}',
+    'Pro web live diagnostics: {"phase":"live","counts":',
+  ].join("\n");
+  expect(JSON.parse(proWebLiveDiagnostics(stderr) ?? "")).toEqual({
+    phase: "live", counts: { ice_connected: 1, remote_hangup: 1, start_sent: 0 },
+  });
 });

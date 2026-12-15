@@ -11,6 +11,41 @@ type ProWorkerFailure =
   | "invalid_json"
   | "request_write";
 
+const snapshotSetupCounters = [
+  "ice_connected", "peer_connected", "local_candidates", "local_relay_candidates",
+  "remote_inline_candidates", "remote_trickle_candidates", "remote_trickle_rejected",
+  "selected_local_candidate_type", "selected_remote_candidate_type", "snapshot_relay_only", "snapshot_dtls12_only",
+  "offer_full_sdp", "answer_full_sdp", "local_trickle_complete",
+  "dtls_connecting", "dtls_connected", "dtls_failed", "dtls_fingerprint_rejected", "sctp_connected",
+  "dtls_role_client", "dtls_role_server", "dtls_fatal_alert_read", "dtls_fatal_alert_write",
+];
+const snapshotCounts = new Set([
+  ...snapshotSetupCounters, "signalling_authorized", "relay_granted", "relay_tcp_preferred", "offer_received", "answer_sent", "ice_connected",
+  "command_open", "start_sent", "start_accepted", "start_refused", "media_packets",
+  "frames_consumed", "decoded_frames", "stop_sent", "remote_hangup",
+]);
+
+function selectWebRtcCounters(counts: Record<string, unknown>): Record<string, number> {
+  return Object.fromEntries(Object.entries(counts).filter(([key, count]) =>
+    snapshotCounts.has(key) && typeof count === "number" &&
+    Number.isInteger(count) && count >= 0 && count <= 1_000_000)) as Record<string, number>;
+}
+
+export function proWebLiveDiagnostics(stderr: string): string | undefined {
+  const marker = "Pro web live diagnostics: ";
+  for (const line of stderr.split("\n").reverse()) {
+    const at = line.indexOf(marker);
+    if (at < 0) continue;
+    try {
+      const value = JSON.parse(line.slice(at + marker.length));
+      if (value.phase !== "live" || !value.counts || typeof value.counts !== "object") continue;
+      const counts = selectWebRtcCounters(value.counts);
+      if (Object.keys(counts).length) return JSON.stringify({ phase: "live", counts });
+    } catch { /* Ignore incomplete or unrelated worker output. */ }
+  }
+  return undefined;
+}
+
 /** Bounded RTC worker; callers stay busy until stop/DTLS cleanup has exited. */
 export function runProRtcHelper(python: string, helper: string, request: Record<string, unknown>): Promise<unknown> {
   return new Promise<unknown>((resolve, reject) => {
@@ -22,23 +57,10 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
     let stderr = "";
     // Never copy arbitrary worker stderr (which can contain station data) into
     // public errors. Preserve only a bounded enum/numeric diagnostic summary.
-    const snapshotSetupCounters = [
-      "ice_connected", "peer_connected", "local_candidates", "local_relay_candidates",
-      "remote_inline_candidates", "remote_trickle_candidates", "remote_trickle_rejected",
-      "selected_local_candidate_type", "selected_remote_candidate_type", "snapshot_relay_only", "snapshot_dtls12_only",
-      "offer_full_sdp", "answer_full_sdp", "local_trickle_complete",
-      "dtls_connecting", "dtls_connected", "dtls_failed", "dtls_fingerprint_rejected", "sctp_connected",
-      "dtls_role_client", "dtls_role_server", "dtls_fatal_alert_read", "dtls_fatal_alert_write",
-    ];
     const snapshotAttemptCounters = [
       ...snapshotSetupCounters, "relay_granted", "relay_tcp_preferred", "offer_received", "answer_sent",
       "command_open", "start_sent",
     ];
-    const snapshotCounts = new Set([
-      ...snapshotSetupCounters, "signalling_authorized", "relay_granted", "relay_tcp_preferred", "offer_received", "answer_sent", "ice_connected",
-      "command_open", "start_sent", "start_accepted", "start_refused", "media_packets",
-      "frames_consumed", "decoded_frames", "stop_sent",
-    ]);
     const snapshotMarker = "Pro snapshot diagnostics: ";
     const recordingByteLimits = new Map([
       ["oracle_receiver_bytes_unsent", 100_000_000],
@@ -66,7 +88,7 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
     const diagnosticSummary = (): string => {
       let result = "";
       let firstWebAttempt: Record<string, unknown> | undefined;
-      const previousSnapshotAttempts: Record<string, unknown>[] = [];
+      const previousSnapshotAttempts: Record<string, number>[] = [];
       const savedMilestones = [
         "relay_tcp_preferred", "offer_received", "answer_sent", "ice_connected", "peer_connected",
         "dtls_connecting", "dtls_connected", "dtls_failed", "dtls_fingerprint_rejected",
@@ -83,9 +105,7 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
           try {
             const value = JSON.parse(line.slice(at + snapshotMarker.length));
             if (value.phase !== "snapshot") continue;
-            const counts = Object.fromEntries(Object.entries(value.counts || {}).filter(([key, count]) =>
-              snapshotCounts.has(key) && typeof count === "number" &&
-              Number.isInteger(count) && count >= 0 && count <= 1000000));
+            const counts = selectWebRtcCounters(value.counts || {});
             for (const [index, attempt] of previousSnapshotAttempts.entries()) {
               const prefix = index === 0 ? "prior" : "alternate";
               for (const key of snapshotAttemptCounters) {

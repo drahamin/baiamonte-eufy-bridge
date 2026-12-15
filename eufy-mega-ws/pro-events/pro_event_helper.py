@@ -1755,6 +1755,9 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
     ice_established = False
     selected_local_type = selected_remote_type = 0
     t8173_still = isinstance(collector, SnapshotCollector) and config.get("cameraModel") == "T8173"
+    portal_relay = t8173_still or (
+        isinstance(collector, LiveCollector) and config.get("cameraModel") == "T8417"
+    )
     remote_hangup = False
     recording_remote_counts = {
         f"remote_{source}_{kind}": 0
@@ -1770,8 +1773,8 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
     def maybe_start() -> None:
         nonlocal started, capture_keepalive
         if connected and command_open and not started and not collector.done.is_set():
-            if t8173_still and selected_datachannel_pair(peer)[0] != ICE_CANDIDATE_TYPE["relay"]:
-                collector.error = RuntimeError("HomeBase Pro still did not select its mandatory local relay")
+            if portal_relay and selected_datachannel_pair(peer)[0] != ICE_CANDIDATE_TYPE["relay"]:
+                collector.error = RuntimeError("HomeBase Pro did not select its mandatory local relay")
                 collector.done.set()
                 return
             started = True
@@ -1838,7 +1841,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
         nonlocal ice_established, selected_local_type, selected_remote_type
         if peer.iceConnectionState in {"connected", "completed"}:
             ice_established = True
-            if t8173_still:
+            if portal_relay:
                 selected_local_type, selected_remote_type = selected_datachannel_pair(peer)
 
     @peer.on("connectionstatechange")
@@ -1948,7 +1951,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 if value in seen_candidates or len(seen_candidates) >= 128:
                     return
                 seen_candidates.add(value)
-                if t8173_still or (prefer_tcp_relay and isinstance(collector, RecordingCollector)):
+                if portal_relay or (prefer_tcp_relay and isinstance(collector, RecordingCollector)):
                     candidate = recording_relay_remote(value, recording_remote_counts, "trickle")
                     if candidate is None:
                         candidate_rejected += 1
@@ -1973,8 +1976,8 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 async def send_answer(sdp: str) -> None:
                     nonlocal answer_sent, answer_full_sdp
                     ufrag, password, fingerprint, _ = local_ice(sdp)
-                    full_answer = signalling_mode == "call" if t8173_still else full_offer
-                    setup = compact_answer_setup(sdp) if t8173_still or (saved_playback and not full_answer) else "active"
+                    full_answer = signalling_mode == "call" if portal_relay else full_offer
+                    setup = compact_answer_setup(sdp) if portal_relay or (saved_playback and not full_answer) else "active"
                     await signal.action(
                         "info",
                         {
@@ -1996,7 +1999,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                     answer_sent = True
                     answer_full_sdp = full_answer
 
-                if t8173_still or (saved_playback and config.get("_recordingGatheredAnswer") is not True):
+                if portal_relay or (saved_playback and config.get("_recordingGatheredAnswer") is not True):
                     # The portal sends the generated answer before local ICE completes.
                     # A CALL 200 already received its own signalling acknowledgement.
                     await send_answer_while_gathering(peer, answer, send_answer)
@@ -2014,7 +2017,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                     )
                     local_candidates += 1
                     local_relay_candidates += int(" typ relay" in candidate)
-                if t8173_still:
+                if portal_relay:
                     await signal.action("info", {
                         "timestamp": int(time.time()), "account": signal.account(), "candidate": "",
                     })
@@ -2087,13 +2090,15 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                             answered = True
                             remote_sdp, full_offer = pro_offer_sdp(
                                 offer, preserve_setup=isinstance(collector, RecordingCollector),
-                                portal_still=t8173_still,
+                                portal_still=portal_relay,
                             )
                             offer_full_sdp = full_offer
-                            relay_only = t8173_still or (prefer_tcp_relay and isinstance(collector, RecordingCollector))
+                            relay_only = portal_relay or (prefer_tcp_relay and isinstance(collector, RecordingCollector))
                             if relay_only:
                                 if not relay_granted:
-                                    operation = "T8173 still" if t8173_still else "saved-playback"
+                                    operation = "T8417 live" if isinstance(collector, LiveCollector) else (
+                                        "T8173 still" if t8173_still else "saved-playback"
+                                    )
                                     raise RuntimeError(f"HomeBase Pro did not grant a {operation} relay")
                                 remote_sdp = recording_relay_sdp(remote_sdp, recording_remote_counts)
                             remote_inline_candidates = len(re.findall(r"(?m)^a=candidate:", remote_sdp))
@@ -2106,7 +2111,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                                 channels[label] = peer.createDataChannel(label)
                                 attach(channels[label])
                             answer = await peer.createAnswer()
-                            if isinstance(collector, RecordingCollector) or t8173_still:
+                            if isinstance(collector, RecordingCollector) or portal_relay:
                                 # Gathering local TURN candidates can block setLocalDescription.
                                 # Keep consuming remote trickle candidates on this same signed call.
                                 answer_task = asyncio.create_task(complete_answer(answer, full_offer))
@@ -2176,15 +2181,17 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
             except (BrokenPipeError, ConnectionError, RuntimeError):
                 pass
             if isinstance(collector, SnapshotCollector):
-                if t8173_still:
+                if portal_relay:
                     local_type, remote_type = selected_datachannel_pair(peer)
                     if local_type:
                         selected_local_type, selected_remote_type = local_type, remote_type
-                log("Pro snapshot diagnostics: " + json.dumps({"phase": "snapshot", "counts": {
+                phase = "live" if isinstance(collector, LiveCollector) and config.get("cameraModel") == "T8417" else "snapshot"
+                marker = "Pro web live diagnostics: " if phase == "live" else "Pro snapshot diagnostics: "
+                log(marker + json.dumps({"phase": phase, "counts": {
                     "signalling_authorized": int(signalling_authorized),
                     "relay_granted": int(relay_granted),
                     "relay_tcp_preferred": int(prefer_tcp_relay),
-                    "snapshot_relay_only": int(t8173_still),
+                    "snapshot_relay_only": int(portal_relay),
                     "snapshot_dtls12_only": int(t8173_still and _pro_dtls12.get()),
                     "selected_local_candidate_type": selected_local_type,
                     "selected_remote_candidate_type": selected_remote_type,
@@ -2202,6 +2209,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                     "remote_trickle_rejected": candidate_rejected,
                     **recording_transport_counts(peer),
                     "command_open": int(command_open),
+                    "remote_hangup": int(remote_hangup),
                     "start_sent": int(collector.start_sent),
                     "start_accepted": int(collector.start_accepted),
                     "start_refused": int(collector.start_refused),
