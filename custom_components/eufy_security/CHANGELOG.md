@@ -1,3 +1,7 @@
+## 9.6.94 — Play already cached event recordings
+
+- Offer a separate cache-only request mode for validated saved MP4s. Cached playback never starts a station recording request, and a missing exact event returns unavailable.
+
 ## 9.6.93 — Single-attempt T8417 HomeBase Pro preview
 
 - Add an administrator action that starts an exclusive T8417 HomeBase Pro stream, waits for local go2rtc readiness and retires relay failures without reopening the source.

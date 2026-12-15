@@ -397,7 +397,7 @@ def coordinator_method(name, **extra):
     import asyncio
     helper=ROOT/'custom_components/eufy_security/coordinator.py'
     tree=ast.parse(helper.read_text())
-    node=next(n for n in ast.walk(tree) if isinstance(n,ast.AsyncFunctionDef) and n.name==name)
+    node=next(n for n in ast.walk(tree) if isinstance(n,(ast.AsyncFunctionDef,ast.FunctionDef)) and n.name==name)
     evidence_spec = importlib.util.spec_from_file_location("recording_evidence", ROOT/'custom_components/eufy_security/evidence.py')
     evidence = importlib.util.module_from_spec(evidence_spec)
     evidence_spec.loader.exec_module(evidence)
