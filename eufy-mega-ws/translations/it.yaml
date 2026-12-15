@@ -26,6 +26,9 @@ configuration:
   guest_s380_date_catalog_minute:
     name: Minuto del catalogo S380 ospite
     description: Minuto dell’evento salvato in formato ISO 8601 con fuso orario. Lasciare vuoto per disattivare la diagnostica di sola lettura.
+  guest_s380_saved_download_probe:
+    name: Prova singola di download ospite S380
+    description: Tenta di leggere una registrazione indicata da una notifica ospite recente. Richiede la sessione e il ricevitore ospite esistenti. Riporta solo i contatori.
   guest_saved_push_probe_minutes:
     name: Durata dell’osservazione ospite
     description: Minuti di ascolto per la telecamera selezionata, da 10 a 960. Il valore predefinito è 10.
