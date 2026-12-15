@@ -108,6 +108,39 @@ test("registers once on the isolated Guest client and returns only field presenc
   }
 });
 
+test("forwards only a fresh thumbnail on the registered Guest camera, hub and channel", async () => {
+  const { push, mega } = fixture();
+  const controller = new AbortController();
+  const onCover = jest.fn();
+  const onNotification = jest.fn();
+  const result = observeGuestSavedPush(mega, scope, acceptsCover, controller.signal, {
+    minutes: 10, onCover, onNotification,
+  });
+  try {
+    const now = Date.now();
+    const exact = message(now);
+    await Promise.resolve();
+    push.emit("message", exact);
+    push.emit("connect", "fixture-push-token");
+    await Promise.resolve();
+    for (const rejected of [
+      { device_sn: "other" }, { station_sn: "other" }, { channel: 3 },
+      { event_time: now - 16 * 60_000 }, { pic_url: undefined },
+      { pic_url: "https://other.invalid/thumbnail" }, { storage_type: StorageType.CLOUD },
+    ]) push.emit("message", { ...exact, ...rejected });
+    expect(onCover).not.toHaveBeenCalled();
+    push.emit("message", exact);
+    expect(onCover.mock.calls).toEqual([[{ path: cover, time: Math.trunc(now / 1000) }]]);
+    expect(JSON.stringify(onNotification.mock.calls)).not.toContain(cover);
+    controller.abort();
+    push.emit("message", exact);
+    expect(onCover).toHaveBeenCalledTimes(1);
+  } finally {
+    controller.abort();
+    await result;
+  }
+});
+
 test("cancels a pending startup without sending a later registration", async () => {
   const { push, mega, registerGuestSavedPushToken } = fixture();
   let completeOpen: (value: object) => void = () => undefined;

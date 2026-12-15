@@ -360,6 +360,7 @@ export class MegaTransition {
   private guestRegionalHistoryProbeAttempted = false;
   private guestPushProbe?: {
     binding: string; camera: string; station: string; channel: number; abort: AbortController;
+    cover?: NativeMegaDashboardCover;
   };
   private readonly host: MegaTransitionHost;
   private readonly guestProfile?: GuestDiscoveryProfile;
@@ -586,7 +587,16 @@ export class MegaTransition {
       cover_path: "", cover_time: 0,
     };
     rootMainLogger.info("Separate Guest camera discovery", { status: "discovered" });
-    if (profile.savedPushProbe || profile.catalogMinute) return [...primary, guest];
+    if (profile.savedPushProbe) {
+      const active = this.guestPushProbe;
+      const cover = active?.cover;
+      if (active?.camera === guest.device_sn && cover && profile.client.hasValidSession()) {
+        guest.cover_path = cover.path;
+        guest.cover_time = cover.time;
+      }
+      return [...primary, guest];
+    }
+    if (profile.catalogMinute) return [...primary, guest];
     if (profile.classicVideoProbe) {
       if (!this.guestClassicVideoProbeAttempted) {
         this.guestClassicVideoProbeAttempted = true;
@@ -892,6 +902,10 @@ export class MegaTransition {
                   registrationCompleted: true,
                 }),
                 onNotification: report => rootMainLogger.info("Separate Guest saved push observation", report),
+                onCover: cover => {
+                  const probe = this.guestPushProbe;
+                  if (probe?.abort === abort && cover.time > (probe.cover?.time ?? 0)) probe.cover = cover;
+                },
               }).then(result => {
               rootMainLogger.info("Separate Guest saved push probe", {
                 registrationCompleted: result.registrationCompleted,

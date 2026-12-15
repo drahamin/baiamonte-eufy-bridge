@@ -114,6 +114,7 @@ interface ObservationOptions {
   minutes: number;
   onRegistered?: () => void;
   onNotification?: (report: NonNullable<ReturnType<typeof guestSavedPushNotice>>) => void;
+  onCover?: (cover: { path: string; time: number }) => void;
 }
 
 /** One passive observation window with a new, independent push registration. */
@@ -194,6 +195,9 @@ export async function observeGuestSavedPush(mega: MegaHTTPApi, scope: SavedPushS
       if (!fields) return;
       clipPathReported ||= fields.clipPathReported;
       thumbnailReported ||= fields.thumbnailReported;
+      if (fields.thumbnailReported && typeof message.pic_url === "string" && mega.hasValidSession()) {
+        options.onCover?.({ path: message.pic_url, time: Math.trunc(message.event_time / 1000) });
+      }
     });
     void push.open().then(credentials => {
       if (!credentials) finish("push_client_unavailable");

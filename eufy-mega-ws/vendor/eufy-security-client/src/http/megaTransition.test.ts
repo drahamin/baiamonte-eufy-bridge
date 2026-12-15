@@ -1,4 +1,4 @@
-import { extractNativeMegaDashboardCovers } from "./megaTransition";
+import { extractNativeMegaDashboardCovers, MegaTransition } from "./megaTransition";
 
 describe("native Mega dashboard covers", () => {
   it("maps app covers to stable camera serials across field-name variants", () => {
@@ -66,4 +66,27 @@ describe("native Mega dashboard covers", () => {
       time: 500,
     });
   });
+});
+
+test("Guest discovery publishes a push cover only for the active profile and camera", async () => {
+  const cover = { path: "https://fixture.invalid/guest.jpg", time: 1797240600 };
+  const profile = { savedPushProbe: { binding: "guest-a" }, client: { hasValidSession: () => true } };
+  const inventory = jest.fn().mockResolvedValue([{ device_sn: "camera-a", cover_path: "unverified", cover_time: 1 }]);
+  const transition: MegaTransition = Object.assign(Object.create(MegaTransition.prototype), {
+    guestProfile: { getClient: async () => profile },
+    readSharedGuestCameras: inventory,
+    guestPushProbe: { binding: "guest-a", camera: "camera-a", cover, abort: new AbortController() },
+  });
+
+  await expect(transition.getSharedGuestCameras()).resolves.toMatchObject([
+    { device_sn: "camera-a", cover_path: cover.path, cover_time: cover.time },
+  ]);
+  inventory.mockResolvedValueOnce([{ device_sn: "camera-b" }]);
+  await expect(transition.getSharedGuestCameras()).resolves.toMatchObject([
+    { device_sn: "camera-b", cover_path: "", cover_time: 0 },
+  ]);
+  profile.savedPushProbe.binding = "guest-b";
+  await expect(transition.getSharedGuestCameras()).resolves.toMatchObject([
+    { device_sn: "camera-a", cover_path: "", cover_time: 0 },
+  ]);
 });
