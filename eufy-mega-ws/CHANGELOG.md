@@ -1,3 +1,7 @@
+## 1.6.204 — Select T8173 HomeBase Pro still recovery from the connection stage
+
+- Keep the nominated relay transport for a pre-capture DTLS client stall and retry with DTLS 1.2. Use the existing alternate relay if ICE fails before connecting. Preserve fingerprint validation, native JPEG size and single capture dispatch.
+
 ## 1.6.203 — Preserve whole DTLS records in HomeBase Pro handshakes
 
 - Upgrade the packaged aiortc to 1.17.2 so the UDP writer sends complete DTLS records in MTU-sized datagrams. Keep the T8417 live DTLS 1.2 profile, fingerprint checks and existing station routing.

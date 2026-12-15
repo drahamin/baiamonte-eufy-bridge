@@ -7,6 +7,7 @@ import json
 import re
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Callable
 import pytest
 
 PATH = Path(__file__).parents[1] / "eufy-mega-ws/pro-events/pro_event_helper.py"
@@ -288,7 +289,8 @@ def test_still_dtls_retry_is_exactly_a_relay_client_decode_alert(start_sent, loc
 
 @pytest.mark.parametrize("use_tcp_first", [False, True])
 @pytest.mark.parametrize("retry_fails", [False, True])
-def test_still_dtls_retry_keeps_the_same_route_and_is_bounded(use_tcp_first, retry_fails):
+@pytest.mark.parametrize("dtls_reason", ["decode alert", "relay DTLS did not finish"])
+def test_still_dtls_retry_keeps_the_same_route_and_is_bounded(use_tcp_first, retry_fails, dtls_reason):
     async def exercise():
         calls = []
         async def run(config, *, signalling_mode):
@@ -296,18 +298,18 @@ def test_still_dtls_retry_keeps_the_same_route_and_is_bounded(use_tcp_first, ret
             if len(calls) == 1 and use_tcp_first:
                 raise ns["C31ConnectionUnavailable"]("initial offer timed out")
             if not ns["_pro_dtls12"].get() or retry_fails:
-                raise ns["SnapshotDtlsDecodeRejected"]("decode alert")
+                raise ns["SnapshotDtlsUnavailable"](dtls_reason)
             return {"snapshot": "verified"}
 
         async def delay(seconds):
             assert seconds == 1
 
         ns = {"run": run, "asyncio": SimpleNamespace(sleep=delay), "_pro_dtls12": ContextVar("test", default=False)}
-        names = {"run_c31_snapshot", "C31ConnectionUnavailable", "SnapshotDtlsDecodeRejected"}
+        names = {"run_c31_snapshot", "C31ConnectionUnavailable", "SnapshotDtlsUnavailable"}
         nodes = [node for node in TREE.body if getattr(node, "name", None) in names]
         exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PATH), "exec"), ns)
         if retry_fails:
-            with pytest.raises(ns["SnapshotDtlsDecodeRejected"]):
+            with pytest.raises(ns["SnapshotDtlsUnavailable"]):
                 await ns["run_c31_snapshot"]({"cameraModel": "T8173"}, "scall")
         else:
             assert await ns["run_c31_snapshot"]({"cameraModel": "T8173"}, "scall") == {"snapshot": "verified"}
@@ -340,7 +342,7 @@ def test_c31_retry_switches_exchange_only_before_dispatch():
             assert seconds == 1
 
         ns = {"run": run, "asyncio": SimpleNamespace(sleep=recover_delay)}
-        names = {"run_c31_snapshot", "C31ConnectionUnavailable", "SnapshotDtlsDecodeRejected"}
+        names = {"run_c31_snapshot", "C31ConnectionUnavailable", "SnapshotDtlsUnavailable"}
         nodes = [node for node in TREE.body if getattr(node, "name", None) in names]
         exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PATH), "exec"), ns)
         assert await ns["run_c31_snapshot"]({}, "call") == {"snapshot": "verified"}
@@ -364,7 +366,7 @@ def test_relay_timeout_without_dispatch_can_retry_both_connection_stages(has_off
             assert timeout == 12
             awaitable.close()
             raise asyncio.TimeoutError
-        ns = {"asyncio": SimpleNamespace(wait_for=expire, TimeoutError=asyncio.TimeoutError)}
+        ns = {"asyncio": SimpleNamespace(wait_for=expire, TimeoutError=asyncio.TimeoutError), "Callable": Callable}
         names = {"wait_for_c31_connection", "C31ConnectionUnavailable"}
         nodes = [node for node in TREE.body if getattr(node, "name", None) in names]
         exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PATH), "exec"), ns)
@@ -377,6 +379,42 @@ def test_relay_timeout_without_dispatch_can_retry_both_connection_stages(has_off
         collector.start_sent = True
         done.set()
         await ns["wait_for_c31_connection"](collector, lambda: has_offer, lambda: True)
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("ice,local_type,changes,expected", [
+    (False, 0, {}, "C31ConnectionUnavailable"),
+    (True, 4, {}, "SnapshotDtlsUnavailable"),
+    (True, 1, {}, "RuntimeError"),
+    (True, 4, {"dtls_role_client": 0}, "RuntimeError"),
+    (True, 4, {"dtls_connecting": 0, "dtls_connected": 1}, "RuntimeError"),
+    (True, 4, {"dtls_fatal_alert_read": 40}, "RuntimeError"),
+    (True, 4, {"dtls_fingerprint_rejected": 1}, "RuntimeError"),
+    (False, 0, {"dtls_fingerprint_rejected": 1}, "RuntimeError"),
+])
+def test_still_timeout_chooses_recovery_from_observed_connection_stage(ice, local_type, changes, expected):
+    async def exercise():
+        async def expire(awaitable, *, timeout):
+            assert timeout == 12
+            awaitable.close()
+            raise asyncio.TimeoutError
+
+        ns = namespace()
+        ns.update(asyncio=SimpleNamespace(wait_for=expire, TimeoutError=asyncio.TimeoutError), Callable=Callable)
+        names = {"snapshot_deadline_error", "wait_for_c31_connection", "C31ConnectionUnavailable", "SnapshotDtlsUnavailable"}
+        nodes = [node for node in TREE.body if getattr(node, "name", None) in names]
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(PATH), "exec"), ns)
+        counts = {"dtls_fingerprint_rejected": 0, "dtls_connecting": 1,
+                  "dtls_role_client": 1, "dtls_fatal_alert_read": 0, **changes}
+        collector = SimpleNamespace(done=asyncio.Event(), start_sent=False)
+        def error():
+            assert collector.done.is_set()
+            return ns["snapshot_deadline_error"](ice, local_type, counts)
+
+        with pytest.raises(ns.get(expected, RuntimeError)) as raised:
+            await ns["wait_for_c31_connection"](collector, lambda: True, lambda: True, deadline_error=error)
+        assert type(raised.value).__name__ == expected
+
     asyncio.run(exercise())
 
 
