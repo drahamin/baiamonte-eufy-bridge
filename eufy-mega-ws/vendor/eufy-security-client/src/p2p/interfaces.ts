@@ -31,6 +31,7 @@ export interface P2PClientProtocolEvents {
   command: (result: CommandResult) => void;
   "download started": (channel: number, metadata: StreamMetadata, videoStream: Readable, audioStream: Readable) => void;
   "download finished": (channel: number) => void;
+  "guest saved download end": () => void;
   "livestream started": (
     channel: number,
     metadata: StreamMetadata,

@@ -1,4 +1,4 @@
-import { homeBase3RecordingPath } from "../p2p/recording";
+import { guestS380SavedPath, homeBase3RecordingPath } from "../p2p/recording";
 import { PushNotificationService } from "../push/service";
 import type { PushMessage } from "../push/models";
 import type { MegaHTTPApi } from "./megaApi";
@@ -86,6 +86,14 @@ export function guestSavedPushNotice(message: PushMessage, scope: SavedPushScope
   const pathChannelMatch = filePathForm !== "s380_absolute" ? "unavailable" :
     homeBase3RecordingPath(scope.channel, filePath) !== undefined ? "match" : "mismatch";
   const stationPath = hubMatch === "match" && noticeChannelMatch === "match" && pathChannelMatch === "match";
+  const structure = guestSavedPushPathStructure(filePath, message.channel);
+  // This classifies a provider reference. It does not make the path downloadable.
+  const alternateVolumeRecordingReference =
+    (storageType === StorageType.LOCAL || storageType === StorageType.LOCAL_AND_CLOUD) &&
+    hubMatch === "match" && noticeChannelMatch === "match" &&
+    structure?.referenceRoot === "zx" && structure.referenceVolume === "other_hdd" &&
+    structure.recordingLayoutMatches && structure.cameraFolderMatchesNotice &&
+    structure.monthMatchesStamp && structure.filenameMatchesStamp && structure.zxvideoExtension;
   return {
     notificationArrived: true,
     filePathPresent: filePath.length > 0,
@@ -96,7 +104,9 @@ export function guestSavedPushNotice(message: PushMessage, scope: SavedPushScope
     hubMatch,
     noticeChannelMatch,
     pathChannelMatch,
-    ...guestSavedPushPathStructure(filePath, message.channel),
+    ...(message.guest_compact_recording_stamp === true ? { compactRecordingStampReported: true } : {}),
+    ...(alternateVolumeRecordingReference ? { alternateVolumeRecordingReference: true } : {}),
+    ...structure,
   };
 }
 
@@ -104,6 +114,8 @@ interface ObservationOptions {
   minutes: number;
   onRegistered?: () => void;
   onNotification?: (report: NonNullable<ReturnType<typeof guestSavedPushNotice>>) => void;
+  onCover?: (cover: { path: string; time: number }) => void;
+  onRecording?: (recording: { path: string; eventTime: number }) => void;
 }
 
 /** One passive observation window with a new, independent push registration. */
@@ -177,13 +189,22 @@ export async function observeGuestSavedPush(mega: MegaHTTPApi, scope: SavedPushS
     push.on("message", message => {
       if (closed || !registered || message.device_sn !== scope.camera) return;
       cameraNoticeCount++;
-      const fields = guestSavedPushFields(message, scope, Date.now(), acceptsCover);
+      const now = Date.now();
+      const fields = guestSavedPushFields(message, scope, now, acceptsCover);
       if (fields) matchingNoticeCount++;
       const notice = guestSavedPushNotice(message, scope, acceptsCover);
       if (notice) options.onNotification?.(notice);
       if (!fields) return;
       clipPathReported ||= fields.clipPathReported;
       thumbnailReported ||= fields.thumbnailReported;
+      if (fields.thumbnailReported && typeof message.pic_url === "string" && mega.hasValidSession()) {
+        options.onCover?.({ path: message.pic_url, time: Math.trunc(message.event_time / 1000) });
+      }
+      const recordingPath = typeof message.file_path === "string" && guestS380SavedPath(scope.channel, message.file_path);
+      if (recordingPath && message.event_time >= now - 120_000 && message.event_time <= now &&
+          mega.hasValidSession()) {
+        options.onRecording?.({ path: recordingPath, eventTime: message.event_time });
+      }
     });
     void push.open().then(credentials => {
       if (!credentials) finish("push_client_unavailable");

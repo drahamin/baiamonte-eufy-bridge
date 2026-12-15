@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { Readable } from "node:stream";
 import { P2PClientProtocol } from "../../p2p/session";
 import { CommandType } from "../../p2p/types";
 import { probeGuestS380Catalog } from "../guestS380Catalog";
@@ -34,6 +35,34 @@ const client = () => ({
 });
 
 beforeEach(() => jest.clearAllMocks());
+
+it.each([0, -104])("observes one saved-file request and reports the exact command result %i", async (code) => {
+  const path = "/zx/hdd_data9/Camera02/202612/20261215103211/20261215103211.zxvideo";
+  const send = jest.fn((request, customData) => {
+    session.emit("command", { command_type: request.commandType, channel: request.channel, return_code: code, customData });
+    if (code !== 0) return;
+    session.emit("download started", target.channel, {}, Readable.from([Buffer.alloc(24)]), Readable.from([]));
+    session.emit("guest saved download end");
+  });
+  const session = Object.assign(new EventEmitter(), {
+    getGuestCatalogConnectionProgress: () => ({ cloudRouteCount: 1 }),
+    connect: jest.fn(), isConnected: () => true, hasAuthenticatedGuestCatalogSession: () => true,
+    dispose: jest.fn(), sendCommandWithString: send, sendCommandWithStringPayload: jest.fn(),
+  });
+  jest.mocked(P2PClientProtocol).mockImplementationOnce(() => session as unknown as P2PClientProtocol);
+  const result = await probeGuestS380Catalog(client() as unknown as MegaHTTPApi, target, undefined,
+    { path, signal: new AbortController().signal });
+  expect(result.saved).toEqual(code === 0
+    ? { outcome: "media_and_end_marker", commandCode: 0, videoBytes: 24, endMarker: true }
+    : { outcome: "command_rejected", commandCode: code, videoBytes: 0, endMarker: false });
+  expect(JSON.stringify(result)).not.toContain(path);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledWith({
+    commandType: CommandType.CMD_DOWNLOAD_VIDEO, channel: target.channel, strValue: path, strValueSub: target.memberUserId,
+  }, expect.any(Object));
+  expect(session.sendCommandWithStringPayload).not.toHaveBeenCalled();
+  expect(session.dispose).toHaveBeenCalledTimes(1);
+});
 
 it("asks only for the exact station key and stops on a missing key or unverified station membership", async () => {
   const mega = client();

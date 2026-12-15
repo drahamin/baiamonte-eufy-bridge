@@ -1,3 +1,8 @@
+## 1.6.205 — Observe one guest S380 saved-file download
+
+- Add an opt-in, single-use saved-file observation using a fresh, exact Guest push and verified station membership. Preserve the provider's HDD path and report acceptance, video bytes, and the station end marker without writing partial media.
+- Publish validated Guest push thumbnails through the existing saved-image path when the provider supplies one.
+
 ## 1.6.204 — Select T8173 HomeBase Pro still recovery from the connection stage
 
 - Keep the nominated relay transport for a pre-capture DTLS client stall and retry with DTLS 1.2. Use the existing alternate relay if ICE fails before connecting. Preserve fingerprint validation, native JPEG size and single capture dispatch.

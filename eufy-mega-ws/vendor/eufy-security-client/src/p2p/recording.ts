@@ -17,3 +17,11 @@ export function homeBase3RecordingPayload(frame: Buffer): Buffer | undefined {
   if (!size || size > 400_000 || frame.length !== 22 + size) return undefined;
   return frame.subarray(22);
 }
+
+/** A full, provider-supplied S380 reference. Keep the volume exactly as reported. */
+export function guestS380SavedPath(channel: number, path: string): string | undefined {
+  if (!Number.isInteger(channel) || channel < 0 || channel > 99) return undefined;
+  const match = /^\/zx\/(?:emmcdata|hdd_data[0-9]{1,3})\/Camera([0-9]{2})\/([0-9]{6})\/([0-9]{14})\/\3\.zxvideo$/.exec(path);
+  if (match?.[0] === path && Number(match[1]) === channel && match[3].slice(0, 6) === match[2]) return path;
+  return undefined;
+}

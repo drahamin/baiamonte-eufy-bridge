@@ -26,6 +26,9 @@ configuration:
   guest_s380_date_catalog_minute:
     name: Minuut voor de S380-gastcatalogus
     description: Minuut van de opname in ISO 8601 met tijdzone. Laat leeg om deze alleen-lezen-diagnose uit te schakelen.
+  guest_s380_saved_download_probe:
+    name: Eenmalige S380-downloadtest voor gasten
+    description: Probeert één opname te lezen die in een recente gastmelding staat. Vereist de bestaande gastsessie en ontvanger. Rapporteert alleen tellers.
   guest_saved_push_probe_minutes:
     name: Duur van de gastobservatie
     description: Aantal luisterminuten voor de geselecteerde camera, van 10 tot 960. De standaard is 10.

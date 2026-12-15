@@ -87,6 +87,30 @@ it("enforces the verified list and exact dates on a Guest date query", () => {
   expect(p.sendQueuedMessage).toHaveBeenCalledTimes(1);
 });
 
+it("permits only one exact saved-file request on the isolated Guest session", () => {
+  const p = protocol();
+  const path = "/zx/hdd_data9/Camera02/202612/20261215103211/20261215103211.zxvideo";
+  Object.assign(p, {
+    guestCatalogConnection: {
+      camera: "attached-camera", expires: Date.now() + 60_000, savedRecording: { path, channel: 2 },
+    },
+    sendQueue: [], sendQueuedMessage: jest.fn(), connected: true, gatewayNegotiations: 0,
+    encryption: EncryptionType.LEVEL_2,
+  });
+  const sendSaved = (overrides = {}) => p.sendCommandWithString({
+    commandType: CommandType.CMD_DOWNLOAD_VIDEO, channel: 2, strValue: path, strValueSub: "account", ...overrides,
+  });
+  expect(() => sendSaved({ channel: 3 })).toThrow("exact authorized attempt");
+  expect(() => sendSaved({ strValueSub: "owner" })).toThrow("exact authorized attempt");
+  expect(() => sendSaved({ strValue: path.replace("hdd_data9", "emmcdata") })).toThrow("exact authorized attempt");
+  expect(() => p.sendCommandWithoutData(CommandType.CMD_START_REALTIME_MEDIA, 2)).toThrow("exact authorized attempt");
+  expect(() => p.sendCommandWithoutData(CommandType.CMD_DATABASE, 2)).toThrow("exact authorized attempt");
+  expect(p.sendQueuedMessage).not.toHaveBeenCalled();
+  sendSaved();
+  expect(() => sendSaved()).toThrow("exact authorized attempt");
+  expect(p.sendQueuedMessage).toHaveBeenCalledTimes(1);
+});
+
 describe("negotiated cipher-0 stored-image reads", () => {
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => {

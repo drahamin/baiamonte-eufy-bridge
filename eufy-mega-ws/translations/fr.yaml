@@ -26,6 +26,9 @@ configuration:
   guest_s380_date_catalog_minute:
     name: Minute du catalogue S380 invité
     description: Minute de l’événement enregistré au format ISO 8601 avec fuseau horaire. Laisser vide pour désactiver ce diagnostic en lecture seule.
+  guest_s380_saved_download_probe:
+    name: Test unique de téléchargement invité du S380
+    description: Tente de lire un enregistrement indiqué par une alerte invitée récente. Nécessite la session et le récepteur invités existants. Seuls les compteurs sont rapportés.
   guest_saved_push_probe_minutes:
     name: Durée de l’observation des notifications invité
     description: Minutes d’écoute pour la caméra sélectionnée, de 10 à 960. La valeur par défaut est 10.

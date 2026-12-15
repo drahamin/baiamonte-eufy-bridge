@@ -97,7 +97,7 @@ import {
   SmartLockFunctionType,
 } from "./types";
 import { AlarmMode, DeviceType } from "../http/types";
-import { homeBase3RecordingPayload } from "./recording";
+import { guestS380SavedPath, homeBase3RecordingPayload } from "./recording";
 import {
   P2PDataMessage,
   P2PDataMessageAudio,
@@ -381,6 +381,7 @@ type GuestCatalogConnection = {
   expires: number;
   camera: string;
   dateScope?: { cameras: readonly string[]; startDate: string; endDate: string; stationOffset?: string };
+  savedRecording?: { channel: number; path: string };
 };
 type P2PStationInfo = Pick<StationListResponse, "station_sn" | "device_type" | "devices" | "p2p_did" | "app_conn"> & {
   member: Pick<StationListResponse["member"], "admin_user_id">;
@@ -784,6 +785,10 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
   private async sendMessage(errorSubject: string, address: Address, msgID: Buffer, payload?: Buffer): Promise<void> {
     await sendMessage(this.socket, address, msgID, payload).catch((err) => {
       const error = ensureError(err);
+      if (this.guestCatalogConnection?.savedRecording) {
+        rootP2PLogger.warn("Guest saved-file transport send failed");
+        return;
+      }
       rootP2PLogger.error(`${errorSubject} - Error`, {
         error: getError(error),
         stationSN: this.rawStation.station_sn,
@@ -1225,6 +1230,26 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
     this.closeEnergySavingDevice();
   }
 
+  private guestSavedDownloadSent = false;
+  private guestSavedDownloadCancelSent = false;
+
+  private validateGuestSavedDownloadCommand(command: P2PCommand, recording: { channel: number; path: string }): void {
+    if (this.hasAuthenticatedGuestCatalogSession() && command.channel === recording.channel &&
+        command.strValueSub === this.rawStation.member.admin_user_id) {
+      if (command.commandType === CommandType.CMD_DOWNLOAD_VIDEO && !this.guestSavedDownloadSent &&
+          command.strValue === recording.path && guestS380SavedPath(recording.channel, recording.path)) {
+        this.guestSavedDownloadSent = true;
+        return;
+      }
+      if (command.commandType === CommandType.CMD_DOWNLOAD_CANCEL && this.guestSavedDownloadSent &&
+          !this.guestSavedDownloadCancelSent && command.value === recording.channel) {
+        this.guestSavedDownloadCancelSent = true;
+        return;
+      }
+    }
+    throw new Error("Guest saved-file session only allows the exact authorized attempt");
+  }
+
   private sendCommand(
     p2pcommand: P2PCommand,
     p2pcommandType: InternalP2PCommandType,
@@ -1232,7 +1257,11 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
     customData?: CustomData,
     nested_commandType2?: number
   ): void {
-    if (this.guestCatalogConnection && p2pcommand.commandType !== CommandType.CMD_GATEWAYINFO &&
+    const guestSavedRecording = this.guestCatalogConnection?.savedRecording;
+    if (guestSavedRecording && p2pcommand.commandType !== CommandType.CMD_GATEWAYINFO &&
+        p2pcommand.commandType !== CommandType.CMD_PING) {
+      this.validateGuestSavedDownloadCommand(p2pcommand, guestSavedRecording);
+    } else if (this.guestCatalogConnection && p2pcommand.commandType !== CommandType.CMD_GATEWAYINFO &&
         p2pcommand.commandType !== CommandType.CMD_PING) {
       const scope = this.guestCatalogConnection;
       const channel = scope.dateScope ? S380_GUEST_DATE_CHANNEL : S380_GUEST_CATALOG_CHANNEL;
@@ -3182,6 +3211,10 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
             message.channel === this.currentMessageState[P2PDataType.BINARY].p2pStreamChannel ||
             (this.rawStation.device_type === DeviceType.HB3 ? message.channel === 255 : message.channel === 0)
           ) {
+            if (this.guestCatalogConnection?.savedRecording && this.guestSavedDownloadSent &&
+                this.currentMessageState[P2PDataType.BINARY].p2pStreamChannel === this.guestCatalogConnection.savedRecording.channel) {
+              this.emit("guest saved download end");
+            }
             this.endStream(P2PDataType.BINARY);
           }
           break;

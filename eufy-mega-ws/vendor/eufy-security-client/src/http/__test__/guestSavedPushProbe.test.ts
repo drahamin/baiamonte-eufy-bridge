@@ -58,6 +58,31 @@ test("accepts only a fresh, exact Guest camera, hub, channel, and local recordin
   }, scope, now, acceptsCover)).toEqual({ clipPathReported: false, thumbnailReported: false });
 });
 
+test("classifies an alternate HDD reference without exposing it or admitting a download path", () => {
+  const now = Date.now();
+  const exact = message(now);
+  const path = exact.file_path!.replace("/hdd_data0/", "/hdd_data123/");
+  const alternate = { ...exact, file_path: path, guest_compact_recording_stamp: true };
+  const notice = guestSavedPushNotice(alternate, scope, acceptsCover);
+  expect(notice).toMatchObject({
+    compactRecordingStampReported: true,
+    alternateVolumeRecordingReference: true,
+    supportedRecordingRoot: false,
+    filePathSource: "unclassified",
+  });
+  expect(JSON.stringify(notice)).not.toContain(path);
+  expect(guestSavedPushFields(alternate, scope, now, acceptsCover)?.clipPathReported).toBe(false);
+  for (const changed of [
+    { station_sn: "other" }, { channel: 3 }, { storage_type: StorageType.CLOUD },
+    { file_path: path.replace("/202612/", "/202611/") },
+    { file_path: path.replace("Camera02", "Camera03") },
+    { file_path: path.replace("/zx/", "/media/") },
+  ]) {
+    expect(guestSavedPushNotice({ ...alternate, ...changed }, scope, acceptsCover))
+      .not.toHaveProperty("alternateVolumeRecordingReference");
+  }
+});
+
 test("registers once on the isolated Guest client and returns only field presence", async () => {
   jest.useFakeTimers();
   try {
@@ -80,6 +105,41 @@ test("registers once on the isolated Guest client and returns only field presenc
     expect(push.close).toHaveBeenCalled();
   } finally {
     jest.useRealTimers();
+  }
+});
+
+test("forwards only a fresh thumbnail on the registered Guest camera, hub and channel", async () => {
+  const { push, mega } = fixture();
+  const controller = new AbortController();
+  const onCover = jest.fn();
+  const onNotification = jest.fn();
+  const onRecording = jest.fn();
+  const result = observeGuestSavedPush(mega, scope, acceptsCover, controller.signal, {
+    minutes: 10, onCover, onNotification, onRecording,
+  });
+  try {
+    const now = Date.now();
+    const exact = message(now);
+    await Promise.resolve();
+    push.emit("message", exact);
+    push.emit("connect", "fixture-push-token");
+    await Promise.resolve();
+    for (const rejected of [
+      { device_sn: "other" }, { station_sn: "other" }, { channel: 3 },
+      { event_time: now - 16 * 60_000 }, { pic_url: undefined },
+      { pic_url: "https://other.invalid/thumbnail" }, { storage_type: StorageType.CLOUD },
+    ]) push.emit("message", { ...exact, ...rejected });
+    expect(onCover).not.toHaveBeenCalled();
+    push.emit("message", exact);
+    expect(onCover.mock.calls).toEqual([[{ path: cover, time: Math.trunc(now / 1000) }]]);
+    expect(onRecording.mock.calls.at(-1)).toEqual([{ path: exact.file_path, eventTime: now }]);
+    expect(JSON.stringify(onNotification.mock.calls)).not.toContain(cover);
+    controller.abort();
+    push.emit("message", exact);
+    expect(onCover).toHaveBeenCalledTimes(1);
+  } finally {
+    controller.abort();
+    await result;
   }
 });
 

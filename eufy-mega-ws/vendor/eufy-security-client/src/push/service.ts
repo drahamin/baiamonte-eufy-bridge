@@ -842,9 +842,14 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
     }
     if (this.isolated) {
       // The Guest diagnostic reports vendor fields before normal push defaults and path expansion.
-      const reported = message.payload.payload as { file_path?: unknown; pic_url?: unknown; storage_type?: unknown } | undefined;
+      const reported = message.payload.payload as {
+        file_path?: unknown; pic_url?: unknown; storage_type?: unknown; p?: unknown;
+      } | undefined;
       normalizedMessage.file_path = typeof reported?.file_path === "string" ? reported.file_path : undefined;
       normalizedMessage.pic_url = typeof reported?.pic_url === "string" ? reported.pic_url : undefined;
+      const compact = reported?.p;
+      normalizedMessage.guest_compact_recording_stamp =
+        typeof compact === "string" && compact.length === 14 && /^[0-9]{14}$/.test(compact);
       const storage = reported?.storage_type;
       normalizedMessage.storage_type = typeof storage === "number" ? storage
         : typeof storage === "string" && /^\d{1,3}$/.test(storage) ? Number(storage) : undefined;

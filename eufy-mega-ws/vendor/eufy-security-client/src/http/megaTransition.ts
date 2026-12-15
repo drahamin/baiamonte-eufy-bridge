@@ -18,6 +18,7 @@ import { formatCapabilitySummary } from "./cloudCapabilities";
 import { summarizeE10OtaRecords } from "./otaDiagnostics";
 import { GuestDiscoveryProfile } from "./guestProfile";
 import { observeGuestSavedPush } from "./guestSavedPushProbe";
+import { setTimeout as wait } from "node:timers/promises";
 import type { GuestCatalogMinute, GuestPushProbeOptions } from "./guestProfile";
 import { probeGuestS380Catalog } from "./guestS380Catalog";
 
@@ -360,6 +361,7 @@ export class MegaTransition {
   private guestRegionalHistoryProbeAttempted = false;
   private guestPushProbe?: {
     binding: string; camera: string; station: string; channel: number; abort: AbortController;
+    cover?: NativeMegaDashboardCover;
   };
   private readonly host: MegaTransitionHost;
   private readonly guestProfile?: GuestDiscoveryProfile;
@@ -586,7 +588,16 @@ export class MegaTransition {
       cover_path: "", cover_time: 0,
     };
     rootMainLogger.info("Separate Guest camera discovery", { status: "discovered" });
-    if (profile.savedPushProbe || profile.catalogMinute) return [...primary, guest];
+    if (profile.savedPushProbe) {
+      const active = this.guestPushProbe;
+      const cover = active?.cover;
+      if (active?.camera === guest.device_sn && cover && profile.client.hasValidSession()) {
+        guest.cover_path = cover.path;
+        guest.cover_time = cover.time;
+      }
+      return [...primary, guest];
+    }
+    if (profile.catalogMinute) return [...primary, guest];
     if (profile.classicVideoProbe) {
       if (!this.guestClassicVideoProbeAttempted) {
         this.guestClassicVideoProbeAttempted = true;
@@ -715,7 +726,7 @@ export class MegaTransition {
               route: [row.app_conn, row.p2p_conn].flatMap(value =>
                 typeof value === "string" && value.length <= 4096 && value.trim() ? [value.trim()] : []
               )[0] ?? "",
-              ...(catalogMinute ? {
+              ...(catalogMinute || savedPushProbe?.claimSavedDownload ? {
                 category: typeof row.category === "string" && /^eufy_[a-z_]{1,32}$/.test(row.category)
                   ? row.category : undefined,
                 stationMembers: [recordOf(row.member), recordOf(outer.member)],
@@ -812,6 +823,16 @@ export class MegaTransition {
         const routes = inScope.filter(row => row.type === DeviceType.HB3 && row.p2pDid && row.route);
         const selected = routes[0];
         const [channel] = reportedChannels;
+        const stationMembers = inScope.flatMap(row => row.stationMembers ?? []);
+        const guestMembers = stationMembers.filter(member => member.member_type === 0 &&
+          mega.isAuthenticatedMember(member.member_user_id));
+        const conflictingMembers = stationMembers.some(member => (member.member_type !== undefined && member.member_type !== 0) ||
+          (member.member_user_id !== undefined && member.member_user_id !== "" &&
+            !mega.isAuthenticatedMember(member.member_user_id)));
+        const selectors = new Set(guestMembers.flatMap(member => typeof member.admin_user_id === "string" &&
+          /^[A-Za-z0-9_-]{1,128}$/.test(member.admin_user_id) ? [member.admin_user_id] : []));
+        const categories = new Set(routes.flatMap(row => row.category ? [row.category] : []));
+        const conflictingRoutes = selected && routes.some(row => row.p2pDid !== selected.p2pDid || row.route !== selected.route);
         // Report metadata presence only. An inventory row grants no archive access.
         rootMainLogger.info("Separate Guest S380 archive inventory", {
           parentType: station,
@@ -851,17 +872,8 @@ export class MegaTransition {
             }
           }
           if (cameras.some(serial => conflictingCameraRoles.has(serial))) scopeUnconfirmed = true;
-          const attributes = inScope.flatMap(row => row.stationMembers ?? []);
-          const guestMembers = attributes.filter(member => member.member_type === 0 &&
-            mega.isAuthenticatedMember(member.member_user_id));
-          const conflict = attributes.some(member => (member.member_type !== undefined && member.member_type !== 0) ||
-            (member.member_user_id !== undefined && member.member_user_id !== "" &&
-              !mega.isAuthenticatedMember(member.member_user_id)));
-          const selectors = new Set(guestMembers.flatMap(member => typeof member.admin_user_id === "string" &&
-            /^[A-Za-z0-9_-]{1,128}$/.test(member.admin_user_id) ? [member.admin_user_id] : []));
-          const categories = new Set(routes.flatMap(row => row.category ? [row.category] : []));
-          if (scopeUnconfirmed || conflict || !guestMembers.length || selectors.size !== 1 || categories.size > 1 ||
-              routes.some(row => row.p2pDid !== selected.p2pDid || row.route !== selected.route)) {
+          if (scopeUnconfirmed || conflictingMembers || !guestMembers.length || selectors.size !== 1 || categories.size > 1 ||
+              conflictingRoutes) {
             rootMainLogger.info("Separate Guest S380 date catalog", { outcome: "scope_unconfirmed", cameras: cameras.length });
           } else {
             void probeGuestS380Catalog(mega, {
@@ -885,6 +897,14 @@ export class MegaTransition {
             this.guestPushProbeAttempted = true;
             const abort = new AbortController();
             this.guestPushProbe = { binding: savedPushProbe.binding, camera: device.device_sn, station: parent, channel, abort };
+            const claimDownload = savedPushProbe.claimSavedDownload;
+            const member = guestMembers[0];
+            const canTestDownload = claimDownload && !guestInventoryTruncated && selected && member &&
+              !conflictingMembers && !conflictingRoutes && selectors.size === 1 && categories.size <= 1;
+            if (claimDownload && !canTestDownload) {
+              rootMainLogger.info("Separate Guest S380 saved download", { outcome: "station_scope_unconfirmed" });
+            }
+            let requestedDownload = false;
             void observeGuestSavedPush(mega, { camera: device.device_sn, station: parent, channel },
               isSharedCloudCover, abort.signal, {
                 minutes: savedPushProbe.minutes,
@@ -892,6 +912,33 @@ export class MegaTransition {
                   registrationCompleted: true,
                 }),
                 onNotification: report => rootMainLogger.info("Separate Guest saved push observation", report),
+                onCover: cover => {
+                  const probe = this.guestPushProbe;
+                  if (probe?.abort === abort && cover.time > (probe.cover?.time ?? 0)) probe.cover = cover;
+                },
+                onRecording: ({ path, eventTime }) => {
+                  if (!claimDownload || !canTestDownload || requestedDownload || abort.signal.aborted) return;
+                  requestedDownload = true;
+                  const run = async () => {
+                    await wait(Math.max(0, eventTime + 45_000 - Date.now()), undefined, { signal: abort.signal });
+                    if (abort.signal.aborted || !mega.isAuthenticatedMember(member.member_user_id)) return;
+                    if (!await claimDownload()) {
+                      rootMainLogger.info("Separate Guest S380 saved download", { outcome: "attempt_unavailable" });
+                      return;
+                    }
+                    const { key, catalog, saved } = await probeGuestS380Catalog(mega, {
+                      stationSerial: parent, cameraSerial: device.device_sn, channel,
+                      p2pDid: selected.p2pDid, cloudRoute: selected.route, category: [...categories][0],
+                      memberType: 0, memberUserId: member.member_user_id, cipherSelector: [...selectors][0],
+                    }, undefined, { path, signal: abort.signal });
+                    rootMainLogger.info("Separate Guest S380 saved download", {
+                      cloudResult: key, outcome: catalog, ...saved,
+                    });
+                  };
+                  void run().catch(() => rootMainLogger.info("Separate Guest S380 saved download", {
+                    outcome: abort.signal.aborted ? "cancelled" : "probe_failed",
+                  }));
+                },
               }).then(result => {
               rootMainLogger.info("Separate Guest saved push probe", {
                 registrationCompleted: result.registrationCompleted,

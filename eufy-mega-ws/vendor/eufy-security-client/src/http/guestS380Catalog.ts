@@ -1,10 +1,11 @@
 import { P2PClientProtocol, P2P_CONNECTION_TIMEOUT_MS, S380_GUEST_CATALOG_CHANNEL, S380_GUEST_DATE_CHANNEL } from "../p2p/session";
 import type { DatabaseQueryByDate, DatabaseQueryLocal, P2PCloseReason } from "../p2p/interfaces";
 import type { CommandResult, CustomData } from "../p2p/models";
-import { homeBase3RecordingPath } from "../p2p/recording";
+import { guestS380SavedPath, homeBase3RecordingPath } from "../p2p/recording";
 import { CommandType, DatabaseReturnCode, FilterStorageType } from "../p2p/types";
 import type { MegaHTTPApi } from "./megaApi";
 import { DeviceType } from "./types";
+import type { Readable } from "node:stream";
 
 export interface GuestS380CatalogTarget {
   stationSerial: string;
@@ -33,12 +34,24 @@ interface CatalogProbeResult extends Partial<CatalogResult> {
     cipherLookup?: string;
     cipherCode?: number;
   };
+  saved?: SavedDownloadObservation;
+}
+
+interface SavedDownloadObservation {
+  outcome: string;
+  commandCode?: number;
+  videoBytes: number;
+  endMarker: boolean;
 }
 
 export async function probeGuestS380Catalog(mega: MegaHTTPApi, target: GuestS380CatalogTarget,
-                                            dateScope?: GuestS380DateScope): Promise<CatalogProbeResult> {
+                                            dateScope?: GuestS380DateScope,
+                                            saved?: { path: string; signal: AbortSignal }): Promise<CatalogProbeResult> {
   if (!/^[A-Z0-9]{8,32}$/.test(target.cameraSerial) || target.cameraSerial === target.stationSerial ||
       !Number.isInteger(target.channel) || target.channel < 0 || target.channel > 99) return { key: "invalid_camera_scope" };
+  if (saved && (dateScope || saved.signal.aborted || !guestS380SavedPath(target.channel, saved.path))) {
+    return { key: "invalid_recording_scope" };
+  }
   if (dateScope) {
     const { cameras, startDate, endDate, targetMinute } = dateScope;
     const from = calendarDate(startDate);
@@ -60,6 +73,7 @@ export async function probeGuestS380Catalog(mega: MegaHTTPApi, target: GuestS380
     const response = error instanceof Error ? /^\/app\/devicerelation\/get_dsk_keys failed: (-?\d{1,6})(?:\s|$)/.exec(error.message) : null;
     return { key: "request_failed", vendorCode: response ? Number(response[1]) : undefined };
   }
+  if (saved?.signal.aborted) return { key: "cancelled" };
   if (!key) return { key: "not_issued" };
   // The connection key is an invitation to connect, not permission to read the archive.
   // Require an explicit membership for this account on the independently returned station.
@@ -105,23 +119,27 @@ export async function probeGuestS380Catalog(mega: MegaHTTPApi, target: GuestS380
       }
       return { cipher_id: id, user_id: user, private_key: "" };
     },
-  }, undefined, 0, "", false, { ...key, camera: target.cameraSerial, dateScope });
+  }, undefined, 0, "", false, {
+    ...key, camera: target.cameraSerial, dateScope,
+    ...(saved ? { savedRecording: { channel: target.channel, path: saved.path } } : {}),
+  });
 
   try {
+    if (saved?.signal.aborted) return { key: "cancelled" };
     if (!session.getGuestCatalogConnectionProgress().cloudRouteCount) {
       return { key: "issued", catalog: "no_cloud_route" };
     }
     await session.connect();
     const poll = () => new Promise<void>(resolve => setTimeout(resolve, 200));
     const peerDeadline = Date.now() + P2P_CONNECTION_TIMEOUT_MS;
-    while (!session.isConnected() && session.isConnecting() && Date.now() < peerDeadline) {
+    while (!saved?.signal.aborted && !session.isConnected() && session.isConnecting() && Date.now() < peerDeadline) {
       await poll();
     }
     if (!session.isConnected()) {
       return { key: "issued", catalog: "peer_connection_failed", progress: session.getGuestCatalogConnectionProgress() };
     }
     const gatewayDeadline = Date.now() + 15_000;
-    while (!session.hasAuthenticatedGuestCatalogSession() && session.isConnected() && Date.now() < gatewayDeadline) {
+    while (!saved?.signal.aborted && !session.hasAuthenticatedGuestCatalogSession() && session.isConnected() && Date.now() < gatewayDeadline) {
       await poll();
     }
     if (!session.hasAuthenticatedGuestCatalogSession() || !mega.isAuthenticatedMember(user)) {
@@ -130,6 +148,7 @@ export async function probeGuestS380Catalog(mega: MegaHTTPApi, target: GuestS380
         progress: { ...session.getGuestCatalogConnectionProgress(), cipherLookup, cipherCode },
       };
     }
+    if (saved) return { key: "issued", saved: await observeGuestDownload(session, target.channel, user, saved) };
     const result = dateScope
       ? await readGuestS380DateCatalog(session, target, user, dateScope)
       : await readGuestS380Catalog(session, target, user);
@@ -137,6 +156,67 @@ export async function probeGuestS380Catalog(mega: MegaHTTPApi, target: GuestS380
   } finally {
     await session.dispose();
   }
+}
+
+/** Observe one saved-file transfer. Raw bytes and recording references never leave this probe. */
+function observeGuestDownload(session: P2PClientProtocol, channel: number, user: string,
+                              saved: { path: string; signal: AbortSignal }): Promise<SavedDownloadObservation> {
+  return new Promise(resolve => {
+    const request: CustomData = {};
+    let videoBytes = 0;
+    let commandCode: number | undefined;
+    let endMarker = false;
+    let video: Readable | undefined;
+    let done = false;
+
+    const finish = (outcome: string) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      saved.signal.removeEventListener("abort", cancelled);
+      session.off("command", command);
+      session.off("close", closed);
+      session.off("download started", started);
+      session.off("guest saved download end", ended);
+      video?.off("data", count);
+      video?.off("end", drained);
+      resolve({ outcome, commandCode, videoBytes, endMarker });
+    };
+    const cancelled = () => finish("cancelled");
+    const closed = () => finish("peer_closed");
+    const ended = () => { endMarker = true; };
+    const drained = () => finish(endMarker && videoBytes > 0 ? "media_and_end_marker" : "incomplete_media");
+    const count = (chunk: Buffer) => {
+      videoBytes += chunk.length;
+      if (videoBytes > 48 * 1024 * 1024) finish("media_limit");
+    };
+    const started = (sourceChannel: number, _metadata: unknown, videoStream: Readable, audioStream: Readable) => {
+      if (sourceChannel !== channel || video) return finish("unexpected_stream");
+      video = videoStream;
+      video.on("data", count).once("end", drained);
+      audioStream.resume();
+    };
+    const command = (result: CommandResult) => {
+      if (result.customData !== request || result.channel !== channel ||
+          result.command_type !== CommandType.CMD_DOWNLOAD_VIDEO || !Number.isSafeInteger(result.return_code)) return;
+      commandCode = result.return_code;
+      if (commandCode !== 0) finish("command_rejected");
+    };
+    const timer = setTimeout(() => finish("timeout"), 60_000);
+    if (saved.signal.aborted) return cancelled();
+    saved.signal.addEventListener("abort", cancelled, { once: true });
+    session.on("command", command);
+    session.on("close", closed);
+    session.on("download started", started);
+    session.on("guest saved download end", ended);
+    try {
+      session.sendCommandWithString({
+        commandType: CommandType.CMD_DOWNLOAD_VIDEO, channel, strValue: saved.path, strValueSub: user,
+      }, request);
+    } catch {
+      finish("command_not_sent");
+    }
+  });
 }
 
 interface CatalogResult {
