@@ -29,6 +29,9 @@ configuration:
   guest_s380_saved_download_probe:
     name: Teste único de download de convidado no S380
     description: Tenta ler uma gravação indicada por um alerta recente de convidado. Requer a sessão e o receptor de convidado existentes. Relata apenas contadores.
+  guest_saved_push_continuous:
+    name: Manter conectadas as notificações de convidado
+    description: Mantém o receptor de convidado ativo até ser desativado e reconecta após perder a conexão.
   guest_saved_push_probe_minutes:
     name: Duração da observação de convidado
     description: Minutos de escuta para a câmera selecionada, de 10 a 960. O padrão é 10.

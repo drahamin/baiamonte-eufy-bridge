@@ -29,6 +29,9 @@ configuration:
   guest_s380_saved_download_probe:
     name: Test unique de téléchargement invité du S380
     description: Tente de lire un enregistrement indiqué par une alerte invitée récente. Nécessite la session et le récepteur invités existants. Seuls les compteurs sont rapportés.
+  guest_saved_push_continuous:
+    name: Maintenir les notifications invitées connectées
+    description: Garde le récepteur invité actif jusqu’à sa désactivation et le reconnecte après une coupure.
   guest_saved_push_probe_minutes:
     name: Durée de l’observation des notifications invité
     description: Minutes d’écoute pour la caméra sélectionnée, de 10 à 960. La valeur par défaut est 10.

@@ -43,6 +43,7 @@ export function guestOptions(value: unknown, primaryUsername: string): GuestOpti
 export interface GuestPushProbeOptions {
   binding: string;
   minutes: number;
+  continuous?: true;
   claimSavedDownload?: () => Promise<boolean>;
 }
 
@@ -123,7 +124,10 @@ export class GuestDiscoveryProfile {
       if (raw.guest_saved_push_probe === true) {
         const minutes = raw.guest_saved_push_probe_minutes ?? 10;
         if (typeof minutes === "number" && Number.isSafeInteger(minutes) && minutes >= 10 && minutes <= 960) {
-          ready.savedPushProbe = { binding, minutes };
+          ready.savedPushProbe = {
+            binding, minutes,
+            ...(raw.guest_saved_push_continuous === true ? { continuous: true } : {}),
+          };
         }
       }
       if (state?.session) mega.restoreSession(state.session);

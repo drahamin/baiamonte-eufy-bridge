@@ -362,6 +362,7 @@ export class MegaTransition {
   private guestPushProbe?: {
     binding: string; camera: string; station: string; channel: number; abort: AbortController;
     cover?: NativeMegaDashboardCover;
+    continuous?: true;
   };
   private readonly host: MegaTransitionHost;
   private readonly guestProfile?: GuestDiscoveryProfile;
@@ -572,7 +573,8 @@ export class MegaTransition {
     const primary = this.megaLoggedIn
       ? await this.getMegaApi().then(mega => this.readSharedGuestCameras(mega)).catch(() => []) : [];
     const profile = await this.guestProfile?.getClient();
-    if (this.guestPushProbe && this.guestPushProbe.binding !== profile?.savedPushProbe?.binding) this.closeGuestPushProbe();
+    if (this.guestPushProbe && (this.guestPushProbe.binding !== profile?.savedPushProbe?.binding ||
+        this.guestPushProbe.continuous !== profile?.savedPushProbe?.continuous)) this.closeGuestPushProbe();
     if (!profile) return primary;
     const regionalParent: { serial?: string } | undefined = profile.regionalHistoryProbe ? {} : undefined;
     const guests = await this.readSharedGuestCameras(
@@ -893,10 +895,13 @@ export class MegaTransition {
           if (active && (active.binding !== savedPushProbe.binding || active.camera !== device.device_sn ||
                          active.station !== parent || active.channel !== channel)) this.closeGuestPushProbe();
           pushScopeVerified = true;
-          if (!this.guestPushProbeAttempted) {
+          if (!this.guestPushProbeAttempted || (savedPushProbe.continuous && !this.guestPushProbe)) {
             this.guestPushProbeAttempted = true;
             const abort = new AbortController();
-            this.guestPushProbe = { binding: savedPushProbe.binding, camera: device.device_sn, station: parent, channel, abort };
+            this.guestPushProbe = {
+              binding: savedPushProbe.binding, camera: device.device_sn, station: parent, channel, abort,
+              continuous: savedPushProbe.continuous,
+            };
             const claimDownload = savedPushProbe.claimSavedDownload;
             const member = guestMembers[0];
             const canTestDownload = claimDownload && !guestInventoryTruncated && selected && member &&
@@ -905,9 +910,10 @@ export class MegaTransition {
               rootMainLogger.info("Separate Guest S380 saved download", { outcome: "station_scope_unconfirmed" });
             }
             let requestedDownload = false;
-            void observeGuestSavedPush(mega, { camera: device.device_sn, station: parent, channel },
+            const observe = () => observeGuestSavedPush(mega, { camera: device.device_sn, station: parent, channel },
               isSharedCloudCover, abort.signal, {
                 minutes: savedPushProbe.minutes,
+                continuous: savedPushProbe.continuous,
                 onRegistered: () => rootMainLogger.info("Separate Guest saved push probe listening", {
                   registrationCompleted: true,
                 }),
@@ -939,15 +945,28 @@ export class MegaTransition {
                     outcome: abort.signal.aborted ? "cancelled" : "probe_failed",
                   }));
                 },
-              }).then(result => {
-              rootMainLogger.info("Separate Guest saved push probe", {
-                registrationCompleted: result.registrationCompleted,
-                listenerStayedConnected: result.listenerStayedConnected,
-                notificationArrived: result.notificationArrived,
               });
-            }).catch(() => rootMainLogger.info("Separate Guest saved push probe", {
-              registrationCompleted: false, listenerStayedConnected: false, notificationArrived: false,
-            }));
+            const follow = async () => {
+              let retryDelay = 15_000;
+              do {
+                const result = await observe().catch(() => undefined);
+                rootMainLogger.info("Separate Guest saved push probe", {
+                  registrationCompleted: result?.registrationCompleted ?? false,
+                  listenerStayedConnected: result?.listenerStayedConnected ?? false,
+                  notificationArrived: result?.notificationArrived ?? false,
+                  status: result?.status ?? "unavailable",
+                });
+                if (!savedPushProbe.continuous || abort.signal.aborted || !mega.hasValidSession()) break;
+                if (result?.registrationCompleted) retryDelay = 15_000;
+                await wait(retryDelay, undefined, { signal: abort.signal });
+                retryDelay = Math.min(retryDelay * 2, 300_000);
+              } while (!abort.signal.aborted && mega.hasValidSession());
+            };
+            void follow().catch(() => {
+              if (!abort.signal.aborted) rootMainLogger.info("Separate Guest saved push probe restart unavailable");
+            }).finally(() => {
+              if (savedPushProbe.continuous && this.guestPushProbe?.abort === abort) this.closeGuestPushProbe();
+            });
           }
         }
       }

@@ -112,6 +112,7 @@ export function guestSavedPushNotice(message: PushMessage, scope: SavedPushScope
 
 interface ObservationOptions {
   minutes: number;
+  continuous?: true;
   onRegistered?: () => void;
   onNotification?: (report: NonNullable<ReturnType<typeof guestSavedPushNotice>>) => void;
   onCover?: (cover: { path: string; time: number }) => void;
@@ -140,6 +141,8 @@ export async function observeGuestSavedPush(mega: MegaHTTPApi, scope: SavedPushS
     let registered = false;
     let registrationStage: "mega_register" | "security_register" | "security_check" | undefined;
     const registration = new AbortController();
+    let registrationToken: string | undefined;
+    let registering = false;
     let cameraNoticeCount = 0;
     let matchingNoticeCount = 0;
     let clipPathReported = false;
@@ -171,21 +174,40 @@ export async function observeGuestSavedPush(mega: MegaHTTPApi, scope: SavedPushS
     let timer = setTimeout(() => finish(registered ? "observation_window_ended" : "registration_timeout"), 10 * 60_000);
     signal.addEventListener("abort", cancel, { once: true });
     push.once("credential", () => { pushSetupReady = true; });
-    push.on("close", () => { if (pushSocketReady) socketClosed = true; });
-    push.once("connect", (token: string) => {
+    push.on("close", () => {
+      if (pushSocketReady) {
+        socketClosed = true;
+        if (options.continuous) finish("listener_disconnected");
+      }
+    });
+    const register = (token: string) => {
       pushSocketReady = true;
       if (closed || signal.aborted || !mega.hasValidSession()) return finish("guest_session_unavailable");
+      if (token === registrationToken) return;
+      if (registering) return finish("registration_changed");
+      registrationToken = token;
+      registering = true;
+      registered = false;
+      if (options.continuous) {
+        clearTimeout(timer);
+        timer = setTimeout(() => finish("registration_timeout"), 10 * 60_000);
+      }
       registrationRequested = true;
       void mega.registerGuestSavedPushToken(token, registration.signal).then(result => {
         if (closed) return;
+        registering = false;
         registrationStage = result.stage;
         if (result.status !== "registered") return finish(result.status, result.vendorCode);
         registered = true;
         clearTimeout(timer);
-        timer = setTimeout(() => finish("observation_window_ended"), Math.max(0, observationDeadline - Date.now()));
+        if (!options.continuous) {
+          timer = setTimeout(() => finish("observation_window_ended"), Math.max(0, observationDeadline - Date.now()));
+        }
         options.onRegistered?.();
       }).catch(() => finish("registration_failed"));
-    });
+    };
+    if (options.continuous) push.on("connect", register);
+    else push.once("connect", register);
     push.on("message", message => {
       if (closed || !registered || message.device_sn !== scope.camera) return;
       cameraNoticeCount++;
