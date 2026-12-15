@@ -1,3 +1,7 @@
+## 1.6.198 — Prevent HTTP retry crash during bridge startup
+
+- Use Got 14.6.6 in the packaged bridge so a late network retry cannot reopen a settled request and terminate the add-on.
+
 ## 1.6.197 — Measure saved playback reassembly
 
 - Report bounded recording input and reassembled byte counts, numeric link and command counts, and receiver timer status in saved playback failure diagnostics.
