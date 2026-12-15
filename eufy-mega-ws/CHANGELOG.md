@@ -1,3 +1,7 @@
+## 1.6.201 — Use TCP TURN for T8417 HomeBase Pro live
+
+- Prefer TCP for the single authorized T8417 live call after relay ICE over UDP connected without completing DTLS. Keep certificate verification, relay-only ICE, and the existing no-fallback behavior.
+
 ## 1.6.200 — Align T8417 live negotiation with the HomeBase Pro portal
 
 - Use relay-only ICE and send the portal answer while candidates gather for T8417 live video through HomeBase Pro. Acknowledge only the accepted call and retain sanitized web live counters.
