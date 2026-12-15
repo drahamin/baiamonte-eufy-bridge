@@ -708,3 +708,28 @@ def make_callback(collector, t8173_still=False):
     relayed = Still()
     ns["make_callback"](relayed, t8173_still=True)()
     assert relayed.starts == 1
+
+
+def test_t8417_live_failure_does_not_start_another_transport():
+    async def exercise():
+        calls = []
+
+        async def run(config, *, signalling_mode):
+            calls.append((config, signalling_mode))
+            raise TimeoutError("fixture")
+
+        async def unexpected(*args, **kwargs):
+            pytest.fail("T8417 live attempted a fallback")
+
+        namespace = dict(
+            Any=object, os=SimpleNamespace(environ={}), run=run,
+            run_c31_snapshot=unexpected, load_native_runner=unexpected,
+        )
+        entry = next(node for node in TREE.body if getattr(node, "name", "") == "run_with_native")
+        exec(compile(ast.Module(body=[entry], type_ignores=[]), str(PATH), "exec"), namespace)
+        config = {"mode": "live", "cameraModel": "T8417", "nativeLive": True}
+        with pytest.raises(TimeoutError, match="fixture"):
+            await namespace["run_with_native"](config)
+        assert calls == [(config, "scall")]
+
+    asyncio.run(exercise())

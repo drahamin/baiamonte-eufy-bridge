@@ -1,3 +1,7 @@
+## 1.6.199 — Route T8417 HomeBase Pro live video through portal WebRTC
+
+- Start the T8417 attached to a T9000 through one station portal call without using the direct-camera, C31-native or legacy P2P video paths.
+
 ## 1.6.198 — Prevent HTTP retry crash during bridge startup
 
 - Use Got 14.6.6 in the packaged bridge so a late network retry cannot reopen a settled request and terminate the add-on.
