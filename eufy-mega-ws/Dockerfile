@@ -60,7 +60,7 @@ FROM ghcr.io/home-assistant/base:3.23 AS runtime-deps
 RUN apk add --no-cache jq nodejs python3 py3-pip curl ffmpeg
 RUN python3 -m venv /opt/baiamonte-pro-events/venv \
     && /opt/baiamonte-pro-events/venv/bin/pip install --no-cache-dir \
-        aiortc==1.15.0 av==17.1.0 websockets==17.3 aiohttp==3.14.5 truststore==0.10.5
+        aiortc==1.17.2 av==17.1.0 websockets==17.3 aiohttp==3.14.5 truststore==0.10.5
 
 FROM runtime-deps
 

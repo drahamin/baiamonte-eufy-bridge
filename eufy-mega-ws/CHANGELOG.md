@@ -1,3 +1,7 @@
+## 1.6.203 — Preserve whole DTLS records in HomeBase Pro handshakes
+
+- Upgrade the packaged aiortc to 1.17.2 so the UDP writer sends complete DTLS records in MTU-sized datagrams. Keep the T8417 live DTLS 1.2 profile, fingerprint checks and existing station routing.
+
 ## 1.6.202 — Use DTLS 1.2 for T8417 HomeBase Pro live
 
 - Restore UDP TURN for the single T8417 HomeBase Pro live attempt and start with the smaller DTLS 1.2 handshake. Preserve relay-only ICE, certificate fingerprint verification, and no camera-direct fallback.
