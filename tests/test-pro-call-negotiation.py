@@ -720,8 +720,8 @@ def test_t8417_live_failure_does_not_start_another_transport():
     async def exercise():
         calls = []
 
-        async def run(config, *, signalling_mode):
-            calls.append((config, signalling_mode))
+        async def run(config, *, signalling_mode, force_turn_tcp):
+            calls.append((config, signalling_mode, force_turn_tcp))
             raise TimeoutError("fixture")
 
         async def unexpected(*args, **kwargs):
@@ -736,6 +736,6 @@ def test_t8417_live_failure_does_not_start_another_transport():
         config = {"mode": "live", "cameraModel": "T8417", "nativeLive": True}
         with pytest.raises(TimeoutError, match="fixture"):
             await namespace["run_with_native"](config)
-        assert calls == [(config, "scall")]
+        assert calls == [(config, "scall", True)]
 
     asyncio.run(exercise())
