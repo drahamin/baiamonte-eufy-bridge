@@ -1,4 +1,4 @@
-import { homeBase3RecordingPath } from "../p2p/recording";
+import { guestS380SavedPath, homeBase3RecordingPath } from "../p2p/recording";
 import { PushNotificationService } from "../push/service";
 import type { PushMessage } from "../push/models";
 import type { MegaHTTPApi } from "./megaApi";
@@ -115,6 +115,7 @@ interface ObservationOptions {
   onRegistered?: () => void;
   onNotification?: (report: NonNullable<ReturnType<typeof guestSavedPushNotice>>) => void;
   onCover?: (cover: { path: string; time: number }) => void;
+  onRecording?: (recording: { path: string; eventTime: number }) => void;
 }
 
 /** One passive observation window with a new, independent push registration. */
@@ -188,7 +189,8 @@ export async function observeGuestSavedPush(mega: MegaHTTPApi, scope: SavedPushS
     push.on("message", message => {
       if (closed || !registered || message.device_sn !== scope.camera) return;
       cameraNoticeCount++;
-      const fields = guestSavedPushFields(message, scope, Date.now(), acceptsCover);
+      const now = Date.now();
+      const fields = guestSavedPushFields(message, scope, now, acceptsCover);
       if (fields) matchingNoticeCount++;
       const notice = guestSavedPushNotice(message, scope, acceptsCover);
       if (notice) options.onNotification?.(notice);
@@ -197,6 +199,11 @@ export async function observeGuestSavedPush(mega: MegaHTTPApi, scope: SavedPushS
       thumbnailReported ||= fields.thumbnailReported;
       if (fields.thumbnailReported && typeof message.pic_url === "string" && mega.hasValidSession()) {
         options.onCover?.({ path: message.pic_url, time: Math.trunc(message.event_time / 1000) });
+      }
+      const recordingPath = typeof message.file_path === "string" && guestS380SavedPath(scope.channel, message.file_path);
+      if (recordingPath && message.event_time >= now - 120_000 && message.event_time <= now &&
+          mega.hasValidSession()) {
+        options.onRecording?.({ path: recordingPath, eventTime: message.event_time });
       }
     });
     void push.open().then(credentials => {

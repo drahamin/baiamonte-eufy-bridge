@@ -32,6 +32,9 @@ configuration:
   guest_saved_push_probe:
     name: Guest saved-event push check
     description: Register a separate Guest notification listener once per bridge run. Leave off outside the diagnostic window.
+  guest_s380_saved_download_probe:
+    name: Guest S380 single saved download check
+    description: Attempt one stored recording named by a fresh Guest alert. Requires the existing Guest session and listener. Reports counters only.
   guest_regional_history_probe:
     name: Guest regional history check
     description: Queries cloud history once for one shared camera using a restored Guest session. Reports metadata only.

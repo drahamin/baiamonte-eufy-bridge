@@ -113,8 +113,9 @@ test("forwards only a fresh thumbnail on the registered Guest camera, hub and ch
   const controller = new AbortController();
   const onCover = jest.fn();
   const onNotification = jest.fn();
+  const onRecording = jest.fn();
   const result = observeGuestSavedPush(mega, scope, acceptsCover, controller.signal, {
-    minutes: 10, onCover, onNotification,
+    minutes: 10, onCover, onNotification, onRecording,
   });
   try {
     const now = Date.now();
@@ -131,6 +132,7 @@ test("forwards only a fresh thumbnail on the registered Guest camera, hub and ch
     expect(onCover).not.toHaveBeenCalled();
     push.emit("message", exact);
     expect(onCover.mock.calls).toEqual([[{ path: cover, time: Math.trunc(now / 1000) }]]);
+    expect(onRecording.mock.calls.at(-1)).toEqual([{ path: exact.file_path, eventTime: now }]);
     expect(JSON.stringify(onNotification.mock.calls)).not.toContain(cover);
     controller.abort();
     push.emit("message", exact);
