@@ -29,6 +29,9 @@ configuration:
   guest_s380_saved_download_probe:
     name: Einmaliger Gast-Test für gespeicherte S380-Aufnahme
     description: Versucht einmal, eine durch eine frische Gastmeldung benannte Aufnahme zu lesen. Benötigt die vorhandene Gast-Sitzung und den Listener. Meldet nur Zähler.
+  guest_saved_push_continuous:
+    name: Gastbenachrichtigungen verbunden halten
+    description: Hält den Gast-Listener bis zur Deaktivierung aktiv und verbindet ihn nach einem Verbindungsabbruch erneut.
   guest_saved_push_probe_minutes:
     name: Dauer der Gastbeobachtung
     description: Minuten für den Empfang von Meldungen der ausgewählten Kamera, von 10 bis 960. Standard ist 10.

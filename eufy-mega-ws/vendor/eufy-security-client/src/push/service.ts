@@ -60,6 +60,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
 
   private connected = false;
   private connecting = false;
+  private isolatedClosed = false;
 
   private got!: Got;
 
@@ -893,6 +894,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
   }
 
   private async _open(renew = false, forceNew = false): Promise<void> {
+    if (this.isolatedClosed) return;
     if (
       forceNew ||
       !this.credentials ||
@@ -935,6 +937,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
       });
     }
 
+    if (this.isolatedClosed) return;
     if (this.credentials) {
       this.emit("credential", this.credentials);
       this.logger?.debug("Push notification token received", {
@@ -953,6 +956,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
 
       if (this.pushClient) {
         this.pushClient.removeAllListeners();
+        if (this.isolated) this.pushClient.close();
       }
       this.logger?.debug("Init PushClient with credentials", { credentials: this.credentials });
 
@@ -960,6 +964,10 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
         androidId: this.credentials.checkinResponse.androidId,
         securityToken: this.credentials.checkinResponse.securityToken,
       }, this.isolated);
+      if (this.isolatedClosed) {
+        this.pushClient.close();
+        return;
+      }
 
       if (this.persistentIds) this.pushClient.setPersistentIds(this.persistentIds);
 
@@ -988,6 +996,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
   }
 
   public async open(): Promise<Credentials | undefined> {
+    if (this.isolatedClosed) return undefined;
     if (!this.connecting && !this.connected) {
       this.connecting = true;
       await this._open(false, true).catch((err) => {
@@ -997,6 +1006,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
           credentials: this.credentials,
         });
       });
+      if (this.isolatedClosed) return undefined;
 
       if (!this.credentials) {
         this.clearRetryTimeout();
@@ -1016,6 +1026,7 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
   }
 
   public close(): void {
+    if (this.isolated) this.isolatedClosed = true;
     this.resetRetryTimeout();
     this.clearCredentialsTimeout();
     this.pushClient?.close();

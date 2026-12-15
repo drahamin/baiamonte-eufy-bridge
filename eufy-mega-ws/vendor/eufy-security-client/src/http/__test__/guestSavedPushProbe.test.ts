@@ -143,6 +143,34 @@ test("forwards only a fresh thumbnail on the registered Guest camera, hub and ch
   }
 });
 
+test("continuous mode keeps receiving after the diagnostic window and renews a changed token", async () => {
+  jest.useFakeTimers();
+  const controller = new AbortController();
+  try {
+    const { push, mega, registerGuestSavedPushToken } = fixture();
+    const onNotification = jest.fn();
+    const result = observeGuestSavedPush(mega, scope, acceptsCover, controller.signal, {
+      minutes: 10, continuous: true, onNotification,
+    });
+    await Promise.resolve();
+    push.emit("connect", "first-token");
+    push.emit("connect", "first-token");
+    await Promise.resolve();
+    await jest.advanceTimersByTimeAsync(11 * 60_000);
+    push.emit("message", message(Date.now()));
+    expect(onNotification).toHaveBeenCalledTimes(1);
+    push.emit("connect", "renewed-token");
+    await Promise.resolve();
+    expect(registerGuestSavedPushToken.mock.calls.map(([token]) => token)).toEqual(["first-token", "renewed-token"]);
+    push.emit("close");
+    await expect(result).resolves.toMatchObject({ status: "listener_disconnected", registrationCompleted: true });
+    expect(push.close).toHaveBeenCalled();
+  } finally {
+    controller.abort();
+    jest.useRealTimers();
+  }
+});
+
 test("cancels a pending startup without sending a later registration", async () => {
   const { push, mega, registerGuestSavedPushToken } = fixture();
   let completeOpen: (value: object) => void = () => undefined;

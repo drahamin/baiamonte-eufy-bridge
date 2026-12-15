@@ -29,6 +29,9 @@ configuration:
   guest_s380_saved_download_probe:
     name: Prova singola di download ospite S380
     description: Tenta di leggere una registrazione indicata da una notifica ospite recente. Richiede la sessione e il ricevitore ospite esistenti. Riporta solo i contatori.
+  guest_saved_push_continuous:
+    name: Mantieni connesse le notifiche ospite
+    description: Mantiene attivo il ricevitore ospite fino alla disattivazione e lo riconnette in caso di interruzione.
   guest_saved_push_probe_minutes:
     name: Durata dell’osservazione ospite
     description: Minuti di ascolto per la telecamera selezionata, da 10 a 960. Il valore predefinito è 10.

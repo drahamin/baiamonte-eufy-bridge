@@ -1,3 +1,7 @@
+## 1.6.206 — Keep the Guest push listener active between updates
+
+- Add an opt-in continuous listener mode. Keep a registered connection past the diagnostic window and recover from disconnects with backoff, while preserving the one-shot saved-file test and exact Guest scope.
+
 ## 1.6.205 — Observe one guest S380 saved-file download
 
 - Add an opt-in, single-use saved-file observation using a fresh, exact Guest push and verified station membership. Preserve the provider's HDD path and report acceptance, video bytes, and the station end marker without writing partial media.
