@@ -5,7 +5,7 @@ import { DatabaseReadWatchdog } from "../p2p/databaseWatchdog";
 import { TypedEmitter } from "tiny-typed-emitter";
 import { ChildProcessWithoutNullStreams, spawn } from "child_process";
 import { PassThrough, Readable } from "stream";
-import { runProRtcHelper } from "./proRtcHelper";
+import { proWebLiveDiagnostics, runProRtcHelper } from "./proRtcHelper";
 import { bindProRecordingInterval, parseProRecordingProbe } from "./proRecordingProbe";
 const { format } = require("date-and-time");
 
@@ -8562,19 +8562,20 @@ export class Station extends TypedEmitter<StationEvents> {
       const match = line?.slice(line.indexOf(marker) + marker.length).match(
         /^\{"phase":"(inputs|login|ice|connected|unknown)","counts":\{(?:[a-z_0-9",:]+)?\}\}$/,
       );
+      const summary = model === "T8417" ? proWebLiveDiagnostics(diagnostics) : match?.[0];
       if (!announced) {
         rootHTTPLogger.warn("HomeBase Pro live worker closed without a decodable frame", {
           code,
           transport,
           stopped: stopping,
           elapsedMs: Date.now() - startedAt,
-          ...(match && { diagnostics: match[0] }),
+          ...(summary && { diagnostics: summary }),
         });
-      } else if (match) {
-        rootHTTPLogger.info("HomeBase Pro C31 native live session completed", {
-          stopped: stopping,
-          diagnostics: match[0],
-        });
+      } else if (summary) {
+        rootHTTPLogger.info(
+          model === "T8417" ? "HomeBase Pro T8417 web live session completed" : "HomeBase Pro C31 native live session completed",
+          { stopped: stopping, diagnostics: summary },
+        );
       }
       this.onStopLivestream(channel);
     });
