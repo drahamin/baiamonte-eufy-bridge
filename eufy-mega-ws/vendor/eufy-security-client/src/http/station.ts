@@ -8008,8 +8008,9 @@ export class Station extends TypedEmitter<StationEvents> {
         rootHTTPLogger.info("HomeBase Pro live request deferred by active operation", { operation: "live" });
         throw new StationBusyError();
       }
-      if (device.getModel() === "T817L") {
-        this.startProLivestream(device.getChannel(), device.getRawDevice().member);
+      const model = device.getModel();
+      if (model === "T817L" || model === "T8417") {
+        this.startProLivestream(device.getChannel(), device.getRawDevice().member, model);
         return;
       }
     }
@@ -8469,7 +8470,11 @@ export class Station extends TypedEmitter<StationEvents> {
   }
 
   /** The Pro serves one camera on an explicit RTC play slot. */
-  private startProLivestream(channel: number, player?: { admin_user_id?: string }): void {
+  private startProLivestream(
+    channel: number,
+    player?: { admin_user_id?: string },
+    model: "T817L" | "T8417" = "T817L",
+  ): void {
     const helper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
     if (!helper) throw new NotSupportedError("HomeBase Pro RTC helper is unavailable");
     const busyOperation = this.proOperation ??
@@ -8481,11 +8486,14 @@ export class Station extends TypedEmitter<StationEvents> {
       throw new StationBusyError();
     }
     const python = process.env.BAIAMONTE_PRO_EVENT_PYTHON || "python3";
-    const nativeLive = process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE === "1";
+    const nativeLive = model === "T817L" && process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE === "1";
     const nativePtz = nativeLive && process.env.BAIAMONTE_PRO_C31_NATIVE_PTZ === "1";
     const startedAt = Date.now();
     const transport = nativeLive ? "native" : "web";
-    rootHTTPLogger.info("HomeBase Pro C31 live worker requested", { transport });
+    rootHTTPLogger.info(
+      model === "T817L" ? "HomeBase Pro C31 live worker requested" : "HomeBase Pro T8417 live worker requested",
+      { transport },
+    );
     const worker: ChildProcessWithoutNullStreams = spawn(python, [helper, ...(nativePtz ? ["--native-live-control"] : [])], { stdio: "pipe" });
     const video = new PassThrough();
     let metadataHeader = Buffer.alloc(0);
@@ -8586,7 +8594,10 @@ export class Station extends TypedEmitter<StationEvents> {
         }
         chunk = chunk.subarray(take);
         announced = true;
-        rootHTTPLogger.info("HomeBase Pro C31 first live frame", { transport, elapsedMs: Date.now() - startedAt });
+        rootHTTPLogger.info(
+          model === "T817L" ? "HomeBase Pro C31 first live frame" : "HomeBase Pro T8417 first live frame",
+          { transport, elapsedMs: Date.now() - startedAt },
+        );
         this.onStartLivestream(channel, {
           videoCodec: codec === 0 ? VideoCodec.H264 : VideoCodec.H265,
           videoWidth: width,
@@ -8607,7 +8618,8 @@ export class Station extends TypedEmitter<StationEvents> {
       region: this.api.getCountry(),
       mode: "live",
       cameraChannel: channel,
-      c31OfferRecovery: true,
+      cameraModel: model,
+      ...(model === "T817L" && { c31OfferRecovery: true }),
     };
     if (!nativeLive) {
       worker.stdin.end(JSON.stringify(request));
@@ -8618,7 +8630,7 @@ export class Station extends TypedEmitter<StationEvents> {
       const cameraAdminUserId = typeof player?.admin_user_id === "string" ? player.admin_user_id : "";
       const cameraCommandAccount = player ? cameraAdminUserId : this.api.getPersistentData()?.user_id ?? request.accountId;
       const config = JSON.stringify({
-        ...request, nativeLive, nativeRtc, nativePtz, cameraModel: "T817L", cameraAdminUserId, cameraCommandAccount,
+        ...request, nativeLive, nativeRtc, nativePtz, cameraAdminUserId, cameraCommandAccount,
       });
       if (nativePtz) worker.stdin.write(config + "\n");
       else worker.stdin.end(config);

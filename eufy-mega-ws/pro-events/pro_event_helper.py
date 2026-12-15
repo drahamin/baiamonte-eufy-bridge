@@ -2353,6 +2353,9 @@ async def run_with_native(config: dict[str, Any]) -> dict[str, Any]:
             raise RuntimeError("Native RTC still route unavailable")
         import sys
         return await load_native_runner(still=True)(config, sys.modules[__name__])
+    if config.get("mode") == "live" and config.get("cameraModel") == "T8417":
+        # One station-only trial, with no native or legacy P2P fallback.
+        return await run(config, signalling_mode="scall")
     if config.get("mode") == "live" and config.get("nativeLive") is True:
         if not config.get("nativeRtc"):
             raise RuntimeError("Native RTC live route unavailable")

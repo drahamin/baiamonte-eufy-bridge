@@ -191,3 +191,49 @@ it("cancelled wait never claims the slot or releases a newer reservation", async
   second.release();
   expect(station.proLiveWaitingForRead).toBe(false);
 });
+
+it("routes a T8417 bound to HomeBase Pro through one web worker even when C31 native is enabled", () => {
+  const previousHelper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
+  const previousNative = process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE;
+  process.env.BAIAMONTE_PRO_EVENT_HELPER = "/helper.py";
+  process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE = "1";
+  const child = Object.assign(new EventEmitter(), {
+    stdout: new EventEmitter(),
+    stderr: new EventEmitter(),
+    stdin: Object.assign(new EventEmitter(), { end: jest.fn() }),
+    kill: jest.fn(),
+  });
+  jest.mocked(spawn).mockClear().mockReturnValue(child as never);
+  const station = {
+    rawStation: { devices: [], member: { admin_user_id: "fixture" } },
+    getSerial: () => "T9000FIXTURE",
+    isStationHomeBasePro: () => true,
+    api: { getCountry: () => "US", getNativeRtcRecord: jest.fn() },
+    mediaStations: new Map(),
+    onStopLivestream: jest.fn(),
+    startProLivestream: Reflect.get(Station.prototype, "startProLivestream"),
+  };
+  const camera = {
+    getStationSerial: () => "T9000FIXTURE",
+    getModel: () => "T8417",
+    getChannel: () => 4,
+    getRawDevice: () => ({ member: {} }),
+    hasCommand: () => true,
+  };
+  try {
+    Station.prototype.startLivestream.call(station as never, camera as never);
+    expect(spawn).toHaveBeenCalledTimes(1);
+    const input = JSON.parse(child.stdin.end.mock.calls[0][0]);
+    expect(input).toMatchObject({ mode: "live", stationSn: "T9000FIXTURE", cameraModel: "T8417", cameraChannel: 4 });
+    expect(input).not.toHaveProperty("c31OfferRecovery");
+    expect(station.api.getNativeRtcRecord).not.toHaveBeenCalled();
+    child.emit("close", 1);
+    expect(station.onStopLivestream).toHaveBeenCalledTimes(1);
+    expect(spawn).toHaveBeenCalledTimes(1);
+  } finally {
+    if (previousNative === undefined) delete process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE;
+    else process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE = previousNative;
+    if (previousHelper === undefined) delete process.env.BAIAMONTE_PRO_EVENT_HELPER;
+    else process.env.BAIAMONTE_PRO_EVENT_HELPER = previousHelper;
+  }
+});
