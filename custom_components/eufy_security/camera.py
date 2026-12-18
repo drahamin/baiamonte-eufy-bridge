@@ -332,6 +332,13 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         controls that the connected camera does not advertise.
         """
         commands = set(self.product.commands or [])
+        station_serial = self.product.properties.get("stationSerialNumber")
+        native_rtsp_ready = (
+            self.product.model == "T8423"
+            and station_serial in (None, "", self.product.serial_no)
+            and self.product.is_rtsp_enabled is True
+            and bool(self.product.rtsp_stream_url)
+        )
         snapshot_updated_at = self.product.image_last_updated
         snapshot_source = getattr(self.product, "snapshot_source", None)
         snapshot = product_snapshot_bytes(self.product, self._last_image)
@@ -349,16 +356,7 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
                 "received" if "push_event" in str(snapshot_source) else
                 "capture" if "live_capture" in str(snapshot_source) else "event_record"
             ),
-            "native_rtsp_live_ready": (
-                self.product.model == "T8423"
-                and (
-                    not self.product.properties.get("stationSerialNumber")
-                    or self.product.properties.get("stationSerialNumber") == self.product.serial_no
-                )
-                and self.product.is_rtsp_enabled is True
-                and bool(self.product.rtsp_stream_url)
-                and {"start_rtsp_livestream", "stop_rtsp_livestream"}.issubset(commands)
-            ),
+            "native_rtsp_live_ready": native_rtsp_ready,
             "snapshot_available": snapshot is not None,
             "snapshot_refresh_managed": bool(getattr(self.coordinator, "snapshot_refresh_managed", False)),
             "snapshot_refresh_needed": snapshot_needs_recovery(
@@ -373,7 +371,7 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
                 "streaming": bool(
                     {"start_livestream", "stop_livestream"} & commands
                 ),
-                "rtsp": bool(
+                "rtsp": native_rtsp_ready or bool(
                     {"start_rtsp_livestream", "stop_rtsp_livestream"} & commands
                 ),
                 "ptz": "pan_and_tilt" in commands,
