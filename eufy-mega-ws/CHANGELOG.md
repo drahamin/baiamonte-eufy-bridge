@@ -1,3 +1,8 @@
+## 1.6.211 — Preserve Back Patio live video through resolution changes
+
+- Keep the HomeBase Pro T8417 live stream open when packet dimensions change within the same codec.
+- Record fixed counters for resolution changes, rejected profiles, peer failures, and signaling closures.
+
 ## 1.6.210 — Add an opt-in standalone S100 saved-recording trial
 
 - Read an exact saved recording from one configured, owner-authenticated standalone S100 (T84A1).

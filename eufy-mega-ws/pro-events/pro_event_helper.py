@@ -1375,6 +1375,9 @@ class LiveCollector(SnapshotCollector):
         self.first_frame = asyncio.Event()
         self.pending = bytearray()
         self.video_profile = None
+        self.allow_resolution_change = config.get("cameraModel") == "T8417"
+        self.resolution_changed = False
+        self.profile_rejected = False
 
     async def add_media(self, frame, link):
         if self.done.is_set() or not self.start_sent:
@@ -1390,9 +1393,15 @@ class LiveCollector(SnapshotCollector):
         self.media_frames += 1
         if self.first_frame.is_set():
             if profile != self.video_profile:
-                self.error = RuntimeError("HomeBase Pro changed the live video profile")
-                self.done.set()
-                return
+                if not self.allow_resolution_change or codec != self.video_profile[0]:
+                    self.profile_rejected = True
+                    self.error = RuntimeError("HomeBase Pro changed the live video profile")
+                    self.done.set()
+                    return
+                # The relay detects dimensions from the elementary stream. The
+                # HomeBase packet dimensions are not a decoder configuration.
+                self.resolution_changed = True
+                self.video_profile = profile
             sys.stdout.buffer.write(media)
             sys.stdout.buffer.flush()
             return
@@ -2246,6 +2255,14 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                     "frames_consumed": collector.media_frames,
                     "decoded_frames": int(collector.first_frame.is_set() if isinstance(collector, LiveCollector) else collector.image is not None),
                     "stop_sent": int(collector.stop_sent),
+                    **({
+                        "live_resolution_changed": int(collector.resolution_changed),
+                        "live_profile_rejected": int(collector.profile_rejected),
+                        "live_peer_failed": int(peer.connectionState == "failed"),
+                        "live_signalling_closed": int(
+                            str(collector.error) == "HomeBase Pro signalling connection closed"
+                        ),
+                    } if phase == "live" else {}),
                 }}))
         if isinstance(collector, RecordingCollector):
             if collector.metadata_finish_task is not None:
