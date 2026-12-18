@@ -1,3 +1,8 @@
+## 1.6.207 — Report the targeted E10 firmware lookup
+
+- Report the targeted Smart Display E10 OTA result separately from the batch lookup, including available HTTP and vendor status codes and whether an exact-device package was offered.
+- Save offered full E10 firmware packages without installing them. Report the file SHA-256 and whether the vendor-provided size and MD5 matched.
+
 ## 1.6.206 — Keep the Guest push listener active between updates
 
 - Add an opt-in continuous listener mode. Keep a registered connection past the diagnostic window and recover from disconnects with backoff, while preserving the one-shot saved-file test and exact Guest scope.
