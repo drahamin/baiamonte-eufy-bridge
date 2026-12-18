@@ -192,7 +192,7 @@ it("cancelled wait never claims the slot or releases a newer reservation", async
   expect(station.proLiveWaitingForRead).toBe(false);
 });
 
-it.each(["T8417", "T8419", "T8214"])("routes a %s bound to HomeBase Pro through one web worker with C31 native enabled", (model) => {
+it.each(["T8417", "T8419", "T8214", "T8222-Z", "T8134", "T8173"])("routes a %s bound to HomeBase Pro through one web worker with C31 native enabled", (model) => {
   const previousHelper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
   const previousNative = process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE;
   process.env.BAIAMONTE_PRO_EVENT_HELPER = "/helper.py";

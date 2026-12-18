@@ -671,7 +671,7 @@ def test_t8173_uses_portal_answer_format_and_signals_end_of_candidates(mode, off
     ("snapshot", "T8173", False, True),
     ("snapshot", "T8417", False, False),
     ("snapshot", "T817L", True, True),
-    ("live", "T8173", False, True),
+    ("live", "T817L", False, True),
 ])
 def test_t8173_enables_existing_pre_dispatch_recovery_only_for_stills(
     mode, model, existing_recovery, uses_recovery,
@@ -754,7 +754,7 @@ def make_callback(collector, portal_relay=False):
     assert relayed.starts == 1
 
 
-@pytest.mark.parametrize("model", ["T8417", "T8419", "T8214"])
+@pytest.mark.parametrize("model", ["T8417", "T8419", "T8214", "T8222-Z", "T8134", "T8173"])
 def test_pro_portal_live_failure_does_not_start_another_transport(model):
     async def exercise():
         calls = []
