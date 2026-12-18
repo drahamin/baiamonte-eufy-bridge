@@ -148,6 +148,39 @@ def test_live_pipe_starts_after_decoding_and_stops_its_own_slot(monkeypatch):
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize(
+    ("model", "next_codec", "continues"),
+    [("T8417", 1, True), ("T8417", 0, False), ("T817L", 1, False)],
+)
+def test_live_dimension_change_preserves_only_t8417_same_codec(monkeypatch, model, next_codec, continues):
+    async def exercise():
+        output = io.BytesIO()
+        monkeypatch.setitem(NAMESPACE, "sys", SimpleNamespace(stdout=SimpleNamespace(buffer=output)))
+        live = NAMESPACE["LiveCollector"](
+            dict(accountId="account", cameraChannel=7, cameraModel=model), Oracle()
+        )
+        live.send_initial()
+        raw = (PATH.parent / "fixtures" / "pro-still.hevc").read_bytes()
+        parser = av.CodecContext.create("hevc", "r")
+        packets = [*parser.parse(raw), *parser.parse(b"")]
+        for packet in packets:
+            await live.add_media(video_packet(bytes(packet)), 5)
+            if live.first_frame.is_set():
+                break
+        assert live.first_frame.is_set()
+        original = output.getvalue()
+        payload = bytes(packets[-1])
+        resized = bytearray(video_packet(payload, codec=next_codec))
+        struct.pack_into("<HH", resized, 26, 128, 96)
+        await live.add_media(bytes(resized), 5)
+        assert live.done.is_set() is not continues
+        assert live.resolution_changed is continues
+        assert live.profile_rejected is not continues
+        assert output.getvalue() == (original + payload if continues else original)
+
+    asyncio.run(exercise())
+
+
 def test_build_time_codec_selftest():
     NAMESPACE['codec_selftest']()
 
