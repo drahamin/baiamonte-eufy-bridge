@@ -1,3 +1,7 @@
+## 1.6.209 — Recognize the E10 reason-only OTA reply
+
+- Treat a successful E10 reply containing only a string reason as a response without a package offer. Preserve the reason field's type for diagnostics and omit its value.
+
 ## 1.6.208 — Describe and read E10 OTA reply envelopes
 
 - Report only bounded field names and types from the decrypted targeted OTA reply. Distinguish missing response data and empty objects from unrecognized replies.

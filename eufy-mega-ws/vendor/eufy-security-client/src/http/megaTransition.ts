@@ -1154,12 +1154,16 @@ export class MegaTransition {
                 (record.device_sn == null || record.device_sn === e10Request.device_sn)
               )
               .map((record) => ({ ...record, device_type: e10Request.device_type }));
+            const replyObject = recordOf(result.data);
+            const fieldCount = Object.keys(replyObject).length;
             const emptyObject = result.data && typeof result.data === "object" &&
-              !Array.isArray(result.data) && Object.keys(result.data).length === 0;
+              !Array.isArray(result.data) && fieldCount === 0;
+            const reasonOnly = fieldCount === 1 && typeof replyObject.reason === "string";
             diagnostic = {
               ...diagnostic,
               outcome: targetedE10Records.length > 0 ? "records" :
                 result.data === undefined ? "data_missing" :
+                reasonOnly ? "no_offer_reason_only" :
                 emptyObject ? "empty_object" :
                 result.data === null || candidates?.length === 0 ? "empty" :
                 candidates === undefined ? "unexpected_reply_shape" :
