@@ -426,8 +426,8 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
       owned: camera.state !== "streaming",
       transport: camera.attributes.native_rtsp_live_ready === true ? "rtsp" : "p2p",
     };
-    if (session.owned && hass.user?.is_admin && camera.attributes.model === "T8173" &&
-        camera.attributes.station_model === "T9000") {
+    if (session.owned && hass.user?.is_admin && camera.attributes.station_model === "T9000" &&
+        ["T8173", "T817L"].includes(camera.attributes.model)) {
       session.attempt = Array.from(crypto.getRandomValues(new Uint8Array(16)),
         (byte) => byte.toString(16).padStart(2, "0")).join("");
     }
