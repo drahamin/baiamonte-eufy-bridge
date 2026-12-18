@@ -1,3 +1,7 @@
+## 1.6.214 — Extend HomeBase Pro WebRTC live coverage
+
+Route paired T8222-Z, T8134, and T8173 cameras through a single bounded HomeBase Pro WebRTC preview worker. Keep T8173 still capture on its separate negotiation path.
+
 ## 1.6.213 — Use HomeBase Pro WebRTC for T8214 live preview
 
 Route T8214 doorbells paired with HomeBase Pro through one bounded WebRTC worker for live preview. Use the existing station media-slot checks and redacted diagnostics.

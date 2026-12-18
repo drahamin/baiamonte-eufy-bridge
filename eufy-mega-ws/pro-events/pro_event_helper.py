@@ -1375,7 +1375,7 @@ class LiveCollector(SnapshotCollector):
         self.first_frame = asyncio.Event()
         self.pending = bytearray()
         self.video_profile = None
-        self.allow_resolution_change = config.get("cameraModel") in {"T8417", "T8419", "T8214"}
+        self.allow_resolution_change = config.get("cameraModel") in {"T8417", "T8419", "T8214", "T8222-Z", "T8134", "T8173"}
         self.resolution_changed = False
         self.profile_rejected = False
 
@@ -1780,8 +1780,8 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
     remote_inline_candidates = local_candidates = local_relay_candidates = 0
     ice_established = False
     selected_local_type = selected_remote_type = 0
-    t8173_still = isinstance(collector, SnapshotCollector) and config.get("cameraModel") == "T8173"
-    portal_live = isinstance(collector, LiveCollector) and config.get("cameraModel") in {"T8417", "T8419", "T8214"}
+    t8173_still = config.get("mode") == "snapshot" and config.get("cameraModel") == "T8173"
+    portal_live = isinstance(collector, LiveCollector) and config.get("cameraModel") in {"T8417", "T8419", "T8214", "T8222-Z", "T8134", "T8173"}
     portal_relay = t8173_still or portal_live
     remote_hangup = False
     recording_remote_counts = {
@@ -2406,7 +2406,7 @@ async def run_with_native(config: dict[str, Any]) -> dict[str, Any]:
             raise RuntimeError("Native RTC still route unavailable")
         import sys
         return await load_native_runner(still=True)(config, sys.modules[__name__])
-    if config.get("mode") == "live" and config.get("cameraModel") in {"T8417", "T8419", "T8214"}:
+    if config.get("mode") == "live" and config.get("cameraModel") in {"T8417", "T8419", "T8214", "T8222-Z", "T8134", "T8173"}:
         # UDP nominated a relay pair, but the default ClientHello did not
         # complete DTLS. Use the smaller 1.2 handshake on this one live call.
         token = _pro_dtls12.set(True)
