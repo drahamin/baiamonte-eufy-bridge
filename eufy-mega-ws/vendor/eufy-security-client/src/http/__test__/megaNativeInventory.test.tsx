@@ -8,7 +8,7 @@ import { join } from "node:path";
 
 import * as guestCatalog from "../guestS380Catalog";
 import { findMegaArray, latestSharedLocalEvent, MegaTransition, MegaTransitionHost, translateNativeMegaDevice, translateSharedGuestCamera } from "../megaTransition";
-import { summarizeE10OtaRecords } from "../otaDiagnostics";
+import { describeOtaReply, readOtaRecordList, summarizeE10OtaRecords } from "../otaDiagnostics";
 import { DeviceType, PropertyName } from "../types";
 import { Camera } from "../device";
 import { HTTPApi } from "../api";
@@ -159,6 +159,24 @@ describe("native Mega inventory augmentation", () => {
 });
 
 describe("E10 OTA diagnostics", () => {
+  it("describes names and types without recording values or dynamic identifier keys", () => {
+    const reply = {
+      result: { rom_versions: [{ file_path: "https://host.invalid/?token=private", file_size: 128 }, { file_size: null }] },
+      "user@example.com": "address",
+      "ffeeddccbbaa00112233445566778899": "credential",
+    };
+    expect(describeOtaReply(reply)).toEqual({
+      "$": ["object"],
+      "$.result": ["object"],
+      "$.result.rom_versions": ["array"],
+      "$.result.rom_versions[]": ["object"],
+      "$.result.rom_versions[].file_path": ["string"],
+      "$.result.rom_versions[].file_size": ["null", "number"],
+    });
+    expect(readOtaRecordList({ result: { payload: { devices: [] } } })).toEqual([]);
+    expect(readOtaRecordList({ unknown: { rom_versions: [] } })).toBeUndefined();
+  });
+
   it("passes a package from the exact targeted response to the saver even if the batch call fails", async () => {
     const transition = new MegaTransition(host);
     const fullPackage = { file_path: "https://www.eufy.com/private.zip?secret=value", file_size: 8 };
@@ -171,10 +189,10 @@ describe("E10 OTA diagnostics", () => {
     (transition as any).getMegaApi = jest.fn(async () => ({
       getRomVersionDecrypted: jest.fn().mockResolvedValue({
         outcome: "accepted", httpStatus: 200, vendorCode: 0,
-        data: { rom_versions: [
+        data: { data: { payload: { rom_versions: [
           { rom_version_name: "V2.3.00", full_package: fullPackage },
           { device_sn: "other-display", rom_version_name: "V9.0", full_package: fullPackage },
-        ] },
+        ] } } },
       }),
       getRomVersionsDecrypted: jest.fn().mockRejectedValue(new Error("private response")),
       getProductDataPointsDecrypted: jest.fn().mockResolvedValue([]),
@@ -186,6 +204,11 @@ describe("E10 OTA diagnostics", () => {
     expect((transition as any).writeMegaStatus).toHaveBeenCalledWith(expect.objectContaining({
       e10TargetedOta: { outcome: "records", httpStatus: 200, vendorCode: 0, recordCount: 1, packageOffered: true },
       ota: expect.objectContaining({ unavailable: true }),
+    }));
+    expect((transition as any).writeMegaStatus).toHaveBeenCalledWith(expect.objectContaining({
+      e10TargetedReplyFields: expect.objectContaining({
+        "$.data.payload.rom_versions[].full_package.file_path": ["string"],
+      }),
     }));
     expect(JSON.stringify((transition as any).writeMegaStatus.mock.calls)).not.toContain("secret=value");
   });

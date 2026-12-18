@@ -4,6 +4,7 @@ import md5 from "crypto-js/md5";
 
 import { rootHTTPLogger } from "../logging";
 import { encryptAPIData } from "./utils";
+import { describeOtaReply, readOtaRecordList } from "./otaDiagnostics";
 import { HOMEBASE_PRO_LTE_STATUS_PARAM, ParamType, ResponseErrorCode, StorageType } from "./types";
 import { CommandType } from "../p2p/types";
 import {
@@ -1731,7 +1732,7 @@ export class MegaHTTPApi {
 
   /** Query one model's ROM metadata and retain diagnostics without its raw response or message. */
   public async getRomVersionDecrypted(device: MegaRomVersionRequest): Promise<
-    | { outcome: "accepted"; httpStatus?: number; vendorCode: 0; data: unknown }
+    | { outcome: "accepted"; httpStatus?: number; vendorCode: 0; data: unknown; envelopeFields: Record<string, string[]> }
     | { outcome: "http_error" | "vendor_error" | "invalid_reply" | "decode_error" | "request_error"; httpStatus?: number; vendorCode?: number }
   > {
     if (!device.device_type || device.device_type.length > 128) throw new Error("invalid device_type");
@@ -1751,8 +1752,9 @@ export class MegaHTTPApi {
       if (vendorCode === undefined) return { outcome: "invalid_reply", httpStatus };
       if (vendorCode !== 0) return { outcome: "vendor_error", httpStatus, vendorCode };
       try {
-        const data = typeof result.data === "string" ? JSON.parse(this.decryptForCluster(identity, result.data)) : result.data;
-        return { outcome: "accepted", httpStatus, vendorCode, data };
+        const body = typeof result.data === "string" ? JSON.parse(this.decryptForCluster(identity, result.data)) : result.data;
+        const data = body ?? (readOtaRecordList(result) !== undefined ? result : body);
+        return { outcome: "accepted", httpStatus, vendorCode, data, envelopeFields: describeOtaReply(result, 1) };
       } catch {
         return { outcome: "decode_error", httpStatus, vendorCode };
       }

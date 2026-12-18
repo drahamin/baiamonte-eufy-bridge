@@ -15,7 +15,7 @@ import { DeviceType, ResponseErrorCode, StorageType } from "./types";
 import { ensureError } from "../error";
 import { getError } from "../utils";
 import { formatCapabilitySummary } from "./cloudCapabilities";
-import { summarizeE10OtaRecords } from "./otaDiagnostics";
+import { describeOtaReply, readOtaRecordList, summarizeE10OtaRecords } from "./otaDiagnostics";
 import { GuestDiscoveryProfile } from "./guestProfile";
 import { observeGuestSavedPush } from "./guestSavedPushProbe";
 import { setTimeout as wait } from "node:timers/promises";
@@ -127,19 +127,8 @@ const findMegaArrayOrUndefined = (value: unknown, key: string, depth = 0): unkno
 export const findMegaArray = (value: unknown, key: string): unknown[] =>
   findMegaArrayOrUndefined(value, key) ?? [];
 
-const romRecords = (value: unknown): Record<string, unknown>[] => {
-  const response = recordOf(value);
-  const candidates = Array.isArray(response.rom_versions)
-    ? response.rom_versions
-    : Array.isArray(response.devices)
-      ? response.devices
-      : Array.isArray(value)
-        ? value
-        : Object.keys(response).some((key) => key === "rom_version" || key === "rom_version_name")
-          ? [response]
-          : [];
-  return candidates.map(recordOf);
-};
+const romRecords = (value: unknown): Record<string, unknown>[] =>
+  (readOtaRecordList(value) ?? []).map(recordOf);
 
 const firmwareHostAllowed = (hostname: string): boolean =>
   ["eufy.com", "eufylife.com", "anker.com", "amazonaws.com", "amazonaws.com.cn", "cloudfront.net"].some(
@@ -1150,20 +1139,31 @@ export class MegaTransition {
           const { outcome, httpStatus, vendorCode } = result;
           let diagnostic: Record<string, unknown> = { outcome, httpStatus, vendorCode };
           if (outcome === "accepted") {
-            const records = romRecords(result.data);
+            const candidates = readOtaRecordList(result.data);
+            const records = (candidates ?? []).map(recordOf);
+            const replyFields = describeOtaReply(result.data);
+            discovery.e10TargetedReplyFields = replyFields;
+            discovery.e10TargetedEnvelopeFields = result.envelopeFields;
+            rootMainLogger.info("E10 targeted OTA reply field names and types", {
+              envelope: result.envelopeFields, decoded: replyFields,
+            });
             targetedE10Records = records
+              .filter((record) => Object.keys(record).length > 0)
               .filter((record) =>
                 (record.device_type == null || /^T87A0(?:_ota)?$/i.test(safeString(record.device_type))) &&
                 (record.device_sn == null || record.device_sn === e10Request.device_sn)
               )
               .map((record) => ({ ...record, device_type: e10Request.device_type }));
-            const body = recordOf(result.data);
-            const recognized = result.data === null || Array.isArray(result.data) ||
-              Array.isArray(body.rom_versions) || Array.isArray(body.devices) || records.length > 0;
+            const emptyObject = result.data && typeof result.data === "object" &&
+              !Array.isArray(result.data) && Object.keys(result.data).length === 0;
             diagnostic = {
               ...diagnostic,
               outcome: targetedE10Records.length > 0 ? "records" :
-                !recognized ? "unexpected_reply_shape" : records.length > 0 ? "scope_mismatch" : "empty",
+                result.data === undefined ? "data_missing" :
+                emptyObject ? "empty_object" :
+                result.data === null || candidates?.length === 0 ? "empty" :
+                candidates === undefined ? "unexpected_reply_shape" :
+                records.some((record) => Object.keys(record).length > 0) ? "scope_mismatch" : "unexpected_reply_shape",
               recordCount: targetedE10Records.length,
               packageOffered: targetedE10Records.some((item) => safeString(recordOf(item.full_package).file_path).length > 0),
             };

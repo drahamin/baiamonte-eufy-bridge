@@ -1,3 +1,8 @@
+## 1.6.208 — Describe and read E10 OTA reply envelopes
+
+- Report only bounded field names and types from the decrypted targeted OTA reply. Distinguish missing response data and empty objects from unrecognized replies.
+- Resolve supported OTA records nested in Mega's data, result, and payload envelopes. Continue checking exact-device scope before saving a package.
+
 ## 1.6.207 — Report the targeted E10 firmware lookup
 
 - Report the targeted Smart Display E10 OTA result separately from the batch lookup, including available HTTP and vendor status codes and whether an exact-device package was offered.
