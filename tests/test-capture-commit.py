@@ -1287,3 +1287,21 @@ def test_single_attempt_product_start_uses_exclusive_p2p_and_disables_reopen():
         assert product._live_relay_start[0] == 1
 
     asyncio.run(exercise())
+
+
+def test_explicit_mjpeg_live_request_does_not_fall_back_to_a_saved_still():
+    # The HTTP exception takes a keyword-only text argument.
+    class ValueErrorWithText(ValueError):
+        def __init__(self, *, text):
+            super().__init__(text)
+
+    async def verify():
+        handle = method(
+            "custom_components/eufy_security/camera.py", "handle_async_mjpeg_stream",
+            dict(HTTPServiceUnavailable=ValueErrorWithText),
+        )
+        camera = SimpleNamespace(stream_source=AsyncMock(return_value=None))
+        with pytest.raises(ValueErrorWithText, match="No active video source"):
+            await handle(camera, SimpleNamespace(query={"live_only": "1"}))
+
+    asyncio.run(verify())
