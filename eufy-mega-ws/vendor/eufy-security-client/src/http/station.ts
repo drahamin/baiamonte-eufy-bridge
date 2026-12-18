@@ -1161,6 +1161,7 @@ export class Station extends TypedEmitter<StationEvents> {
   }
 
   public close(): void {
+    this.s100Download?.abort();
     if (this.s380HistoryRead) clearTimeout(this.s380HistoryRead.timer);
     this.s380HistoryRead = undefined;
     this.databaseReadWatchdog?.reset();
@@ -8034,7 +8035,7 @@ export class Station extends TypedEmitter<StationEvents> {
   }
 
   public startLivestream(device: Device, videoCodec: VideoCodec = VideoCodec.H264): void {
-    if (this.standaloneRecordingBusy) throw new StationBusyError();
+    if (this.standaloneRecordingBusy || this.s100Download) throw new StationBusyError();
     const commandData: CommandData = {
       name: CommandName.DeviceStartLivestream,
       value: videoCodec,

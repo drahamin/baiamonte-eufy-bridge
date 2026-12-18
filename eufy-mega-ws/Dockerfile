@@ -22,6 +22,7 @@ COPY vendor/s100-reader/s100-recording-reader.ts ./src/transport/p2p/s100-record
 COPY vendor/s100-reader/s100-recording-reader.spec.ts ./src/transport/p2p/__tests__/s100-recording-reader.spec.ts
 RUN git apply /tmp/s100-gap.patch \
     && npm ci --ignore-scripts --no-audit --no-fund \
+    && npm test -- src/transport/p2p/__tests__/s100-recording-reader.spec.ts src/transport/p2p/__tests__/recording-download.spec.ts \
     && node_modules/.bin/esbuild src/transport/p2p/s100-recording-reader.ts \
         --bundle --platform=node --target=node24 --format=cjs --outfile=/tmp/s100-reader.cjs
 

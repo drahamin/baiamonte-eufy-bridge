@@ -1,3 +1,9 @@
+## 1.6.210 — Add an opt-in standalone S100 saved-recording trial
+
+- Read an exact saved recording from one configured, owner-authenticated standalone S100 (T84A1).
+- Require the camera's own archive row, the transfer finish, bounded picture timing, and a clean H.264 decode before playback.
+- Keep the existing E30 reader. The trial starts disabled and does not fetch recordings in the background.
+
 ## 1.6.209 — Recognize the E10 reason-only OTA reply
 
 - Treat a successful E10 reply containing only a string reason as a response without a package offer. Preserve the reason field's type for diagnostics and omit its value.

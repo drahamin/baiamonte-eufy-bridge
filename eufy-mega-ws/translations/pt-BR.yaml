@@ -84,8 +84,8 @@ configuration:
     name: Compatibilidade da sessão Pro
     description: Usa o formato anterior de mensagens apenas no firmware Pro que precisa dele. A autenticação Mega continua ativa.
   standalone_recording_camera:
-    name: Standalone E30 recording trial
-    description: Enter the serial of one standalone E30 to try its saved recordings. Leave blank to disable.
+    name: Standalone E30 or S100 recording trial
+    description: Enter the serial of one standalone E30 or S100 to try its saved recordings. Leave blank to disable.
   pro_c31_native_live:
     name: Vídeo ao vivo nativo da C31 no HomeBase Pro
     description: Usa o RTC nativo para transmissões T817L abertas manualmente no HomeBase Pro.

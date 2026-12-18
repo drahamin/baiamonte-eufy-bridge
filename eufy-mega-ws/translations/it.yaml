@@ -84,8 +84,8 @@ configuration:
     name: Compatibilità sessione Pro
     description: Usa il formato precedente dei messaggi solo per il firmware Pro che lo richiede. Autenticazione Mega invariata.
   standalone_recording_camera:
-    name: Prova registrazioni E30 autonoma
-    description: Inserisci il numero di serie di una sola E30 autonoma per provarne le registrazioni. Lascia vuoto per disattivare.
+    name: Prova registrazioni E30 o S100 autonoma
+    description: Inserisci il numero di serie di una sola E30 o S100 autonoma per provarne le registrazioni. Lascia vuoto per disattivare.
   pro_c31_native_live:
     name: Video in diretta nativo C31 su HomeBase Pro
     description: Usa RTC nativo per i flussi T817L aperti manualmente su HomeBase Pro.
