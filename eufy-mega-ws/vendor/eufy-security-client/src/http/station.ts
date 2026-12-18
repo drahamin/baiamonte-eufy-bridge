@@ -8067,7 +8067,7 @@ export class Station extends TypedEmitter<StationEvents> {
         throw new StationBusyError();
       }
       const model = device.getModel();
-      if (model === "T817L" || model === "T8417" || model === "T8419") {
+      if (model === "T817L" || model === "T8417" || model === "T8419" || model === "T8214") {
         this.startProLivestream(device.getChannel(), device.getRawDevice().member, model);
         return;
       }
@@ -8531,7 +8531,7 @@ export class Station extends TypedEmitter<StationEvents> {
   private startProLivestream(
     channel: number,
     player?: { admin_user_id?: string },
-    model: "T817L" | "T8417" | "T8419" = "T817L",
+    model: "T817L" | "T8417" | "T8419" | "T8214" = "T817L",
   ): void {
     const helper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
     if (!helper) throw new NotSupportedError("HomeBase Pro RTC helper is unavailable");

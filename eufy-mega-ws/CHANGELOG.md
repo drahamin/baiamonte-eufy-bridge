@@ -1,3 +1,7 @@
+## 1.6.213 — Use HomeBase Pro WebRTC for T8214 live preview
+
+Route T8214 doorbells paired with HomeBase Pro through one bounded WebRTC worker for live preview. Use the existing station media-slot checks and redacted diagnostics.
+
 ## 1.6.212 — Use HomeBase Pro WebRTC for T8419 live preview
 
 Route T8419 cameras paired with HomeBase Pro through one bounded WebRTC worker for live preview. Use the existing HomeBase slot checks and redacted video diagnostics.

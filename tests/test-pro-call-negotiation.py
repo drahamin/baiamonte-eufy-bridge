@@ -754,7 +754,7 @@ def make_callback(collector, portal_relay=False):
     assert relayed.starts == 1
 
 
-@pytest.mark.parametrize("model", ["T8417", "T8419"])
+@pytest.mark.parametrize("model", ["T8417", "T8419", "T8214"])
 def test_pro_portal_live_failure_does_not_start_another_transport(model):
     async def exercise():
         calls = []
