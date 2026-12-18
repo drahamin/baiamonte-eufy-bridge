@@ -114,9 +114,10 @@ if bashio::config.has_value 'username' && bashio::config.has_value 'password'; t
     # See bropat/eufy-security-ws#564.
     export BAIAMONTE_STANDALONE_RECORDING_MODULE="/opt/baiamonte-standalone/reader.cjs"
     export BAIAMONTE_STANDALONE_RECORDING_CAMERA=""
+    export BAIAMONTE_S100_RECORDING_MODULE="/opt/baiamonte-standalone/s100-reader.cjs"
     if bashio::config.has_value 'standalone_recording_camera'; then
         trial_camera="$(bashio::config 'standalone_recording_camera')"
-        if [[ "$trial_camera" =~ ^T8171[A-Z0-9]{8,15}$ ]]; then
+        if [[ "$trial_camera" =~ ^(T8171|T84A1)[A-Z0-9]{8,15}$ ]]; then
             export BAIAMONTE_STANDALONE_RECORDING_CAMERA="$trial_camera"
         fi
     fi
