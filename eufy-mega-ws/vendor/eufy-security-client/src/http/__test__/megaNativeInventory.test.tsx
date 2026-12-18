@@ -213,6 +213,30 @@ describe("E10 OTA diagnostics", () => {
     expect(JSON.stringify((transition as any).writeMegaStatus.mock.calls)).not.toContain("secret=value");
   });
 
+  it("recognizes a successful reason-only OTA reply without recording the reason or writing a package", async () => {
+    const transition = new MegaTransition(host);
+    (transition as any).megaLoggedIn = true;
+    (transition as any).nativeInventory = { devices: [{ device_model: "T87A0", device_sn: "display" }] };
+    (transition as any).writeMegaStatus = jest.fn();
+    (transition as any).saveE10Firmware = jest.fn().mockResolvedValue({ enabled: true, packageAvailable: false });
+    (transition as any).getMegaApi = jest.fn(async () => ({
+      getRomVersionDecrypted: jest.fn().mockResolvedValue({
+        outcome: "accepted", httpStatus: 200, vendorCode: 0, data: { reason: "private vendor text" },
+        envelopeFields: { "$": ["object"], "$.data": ["string"] },
+      }),
+      getRomVersionsDecrypted: jest.fn().mockResolvedValue([]),
+      getProductDataPointsDecrypted: jest.fn().mockResolvedValue([]),
+    }));
+    await transition.refreshProductDataPointCatalogs();
+    expect((transition as any).saveE10Firmware).toHaveBeenCalledWith([]);
+    expect((transition as any).writeMegaStatus).toHaveBeenCalledWith(expect.objectContaining({
+      e10TargetedOta: { outcome: "no_offer_reason_only", httpStatus: 200, vendorCode: 0, recordCount: 0, packageOffered: false },
+      e10TargetedReplyFields: { "$": ["object"], "$.reason": ["string"] },
+    }));
+    expect(JSON.stringify((transition as any).writeMegaStatus.mock.calls)).not.toContain("private vendor text");
+    expect(JSON.stringify(mockLogger.info.mock.calls)).not.toContain("private vendor text");
+  });
+
   it("saves the download only after the vendor size and MD5 match", async () => {
     const root = mkdtempSync(join(tmpdir(), "e10-ota-"));
     const bytes = "synthetic-firmware";
