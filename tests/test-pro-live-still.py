@@ -150,7 +150,7 @@ def test_live_pipe_starts_after_decoding_and_stops_its_own_slot(monkeypatch):
 
 @pytest.mark.parametrize(
     ("model", "next_codec", "continues"),
-    [("T8417", 1, True), ("T8417", 0, False), ("T817L", 1, False)],
+    [("T8417", 1, True), ("T8417", 0, False), ("T8419", 1, True), ("T817L", 1, False)],
 )
 def test_live_dimension_change_preserves_only_t8417_same_codec(monkeypatch, model, next_codec, continues):
     async def exercise():

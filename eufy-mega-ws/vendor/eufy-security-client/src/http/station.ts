@@ -8067,7 +8067,7 @@ export class Station extends TypedEmitter<StationEvents> {
         throw new StationBusyError();
       }
       const model = device.getModel();
-      if (model === "T817L" || model === "T8417") {
+      if (model === "T817L" || model === "T8417" || model === "T8419") {
         this.startProLivestream(device.getChannel(), device.getRawDevice().member, model);
         return;
       }
@@ -8531,7 +8531,7 @@ export class Station extends TypedEmitter<StationEvents> {
   private startProLivestream(
     channel: number,
     player?: { admin_user_id?: string },
-    model: "T817L" | "T8417" = "T817L",
+    model: "T817L" | "T8417" | "T8419" = "T817L",
   ): void {
     const helper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
     if (!helper) throw new NotSupportedError("HomeBase Pro RTC helper is unavailable");
@@ -8549,7 +8549,7 @@ export class Station extends TypedEmitter<StationEvents> {
     const startedAt = Date.now();
     const transport = nativeLive ? "native" : "web";
     rootHTTPLogger.info(
-      model === "T817L" ? "HomeBase Pro C31 live worker requested" : "HomeBase Pro T8417 live worker requested",
+      model === "T817L" ? "HomeBase Pro C31 live worker requested" : `HomeBase Pro ${model} live worker requested`,
       { transport },
     );
     const worker: ChildProcessWithoutNullStreams = spawn(python, [helper, ...(nativePtz ? ["--native-live-control"] : [])], { stdio: "pipe" });
@@ -8620,7 +8620,7 @@ export class Station extends TypedEmitter<StationEvents> {
       const match = line?.slice(line.indexOf(marker) + marker.length).match(
         /^\{"phase":"(inputs|login|ice|connected|unknown)","counts":\{(?:[a-z_0-9",:]+)?\}\}$/,
       );
-      const summary = model === "T8417" ? proWebLiveDiagnostics(diagnostics) : match?.[0];
+      const summary = model !== "T817L" ? proWebLiveDiagnostics(diagnostics) : match?.[0];
       if (!announced) {
         rootHTTPLogger.warn("HomeBase Pro live worker closed without a decodable frame", {
           code,
@@ -8631,7 +8631,7 @@ export class Station extends TypedEmitter<StationEvents> {
         });
       } else if (summary) {
         rootHTTPLogger.info(
-          model === "T8417" ? "HomeBase Pro T8417 web live session completed" : "HomeBase Pro C31 native live session completed",
+          model === "T817L" ? "HomeBase Pro C31 native live session completed" : `HomeBase Pro ${model} web live session completed`,
           { stopped: stopping, diagnostics: summary },
         );
       }
@@ -8654,7 +8654,7 @@ export class Station extends TypedEmitter<StationEvents> {
         chunk = chunk.subarray(take);
         announced = true;
         rootHTTPLogger.info(
-          model === "T817L" ? "HomeBase Pro C31 first live frame" : "HomeBase Pro T8417 first live frame",
+          model === "T817L" ? "HomeBase Pro C31 first live frame" : `HomeBase Pro ${model} first live frame`,
           { transport, elapsedMs: Date.now() - startedAt },
         );
         this.onStartLivestream(channel, {
