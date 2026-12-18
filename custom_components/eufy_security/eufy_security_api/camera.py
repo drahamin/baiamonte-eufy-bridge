@@ -93,6 +93,7 @@ class Camera(Device):
         self.stream_checker = None
         self._live_relay_start = None
         self._owned_preview_input: OwnedPreviewInput | None = None
+        self._direct_preview_attempt: str | None = None
         self._p2p_start_attempt: str | None = None
         self._p2p_start_failed = False
         self._stream_generation = 0
@@ -148,6 +149,7 @@ class Camera(Device):
         if pending is not None:
             pending.close()
             self._owned_preview_input = None
+            self._direct_preview_attempt = None
         if self._p2p_start_attempt is not None and self.stream_status == StreamStatus.PREPARING:
             self._p2p_start_failed = True
             self.p2p_started_event.set()
@@ -190,6 +192,7 @@ class Camera(Device):
             return
         source.close()
         self._owned_preview_input = None
+        self._direct_preview_attempt = None
         self._stream_generation += 1
         self._p2p_start_attempt = None
         self._p2p_start_failed = True
@@ -199,7 +202,9 @@ class Camera(Device):
 
     def owned_preview_input(self, attempt: str) -> OwnedPreviewInput | None:
         source = self._owned_preview_input
-        if source is not None and source.attempt == self._p2p_start_attempt == attempt:
+        if source is not None and source.attempt == attempt and (
+            self._p2p_start_attempt == attempt or getattr(self, "_direct_preview_attempt", None) == attempt
+        ):
             return source
         return None
 
@@ -208,7 +213,9 @@ class Camera(Device):
             source = getattr(self, "_owned_preview_input", None)
             if source is not None:
                 # The bridge sends matching start before untagged media on one socket.
-                if (source.attempt == self._p2p_start_attempt and self.p2p_started_event.is_set()
+                if ((source.attempt == self._p2p_start_attempt
+                         or source.attempt == getattr(self, "_direct_preview_attempt", None))
+                        and self.p2p_started_event.is_set()
                         and not self._p2p_start_failed):
                     metadata = event.data.get("metadata")
                     codec = metadata.get("videoCodec") if isinstance(metadata, dict) else None
@@ -372,7 +379,7 @@ class Camera(Device):
 
     async def start_livestream(
         self, *, on_admitted: Callable[[], None] | None = None, attempt_id: str | None = None,
-        single_attempt: bool = False,
+        single_attempt: bool = False, direct_attempt: str | None = None,
     ) -> bool:
         """Start P2P after this request acquires the product lock."""
         async with self._stream_start_lock:
@@ -385,6 +392,10 @@ class Camera(Device):
                         return False
                     self._owned_preview_input = OwnedPreviewInput(attempt_id)
                     started = await self._initiate_queued_c31_start(attempt_id)
+                elif direct_attempt is not None:
+                    self._direct_preview_attempt = direct_attempt
+                    self._owned_preview_input = OwnedPreviewInput(direct_attempt)
+                    started = await self._initiate_start_stream(StreamProvider.P2P, exclusive=True)
                 elif on_admitted is not None and self.api.queued_c31_livestream:
                     started = await self._initiate_queued_c31_start()
                 elif single_attempt:
@@ -402,7 +413,7 @@ class Camera(Device):
                 return False
             if generation != self._stream_generation:
                 return False
-            if attempt_id is not None:
+            if attempt_id is not None or direct_attempt is not None:
                 # The authorized HTTP reader owns the only encoder for this start.
                 self._live_relay_start = None
                 self.stream_future = self.stream_checker = None
@@ -455,6 +466,7 @@ class Camera(Device):
         if pending is not None:
             pending.close()
             self._owned_preview_input = None
+        self._direct_preview_attempt = None
         attempt = self._p2p_start_attempt
         self._p2p_start_attempt = None
         if attempt is not None and self.stream_status == StreamStatus.PREPARING:

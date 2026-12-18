@@ -1,3 +1,7 @@
+## 9.6.96 — Decode T8173 HomeBase Pro GUI previews directly
+
+- Use the existing authorized preview and local encoder for an administrator’s T8173 preview. Keep live streams scoped to the requesting attempt and stop the source when the GUI closes.
+
 ## 9.6.95 — Verify video in the camera panel
 
 - Prefer native RTSP for a standalone T8423 only when Home Assistant has an enabled device-reported source.
