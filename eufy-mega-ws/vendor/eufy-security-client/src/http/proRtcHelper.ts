@@ -23,7 +23,7 @@ const snapshotCounts = new Set([
   ...snapshotSetupCounters, "signalling_authorized", "relay_granted", "relay_tcp_preferred", "live_dtls12_only", "offer_received", "answer_sent", "ice_connected",
   "command_open", "start_sent", "start_accepted", "start_refused", "media_packets",
   "frames_consumed", "decoded_frames", "stop_sent", "remote_hangup",
-  "live_resolution_changed", "live_profile_rejected", "live_peer_failed", "live_signalling_closed",
+  "live_call_acknowledged", "live_resolution_changed", "live_profile_rejected", "live_peer_failed", "live_signalling_closed",
 ]);
 
 function selectWebRtcCounters(counts: Record<string, unknown>): Record<string, number> {

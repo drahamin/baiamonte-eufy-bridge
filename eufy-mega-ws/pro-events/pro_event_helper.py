@@ -1774,7 +1774,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
     command_open = False
     started = False
     capture_keepalive: asyncio.Task | None = None
-    signalling_authorized = relay_granted = offer_received = answer_sent = False
+    signalling_authorized = relay_granted = offer_received = answer_sent = call_acknowledged = False
     offer_full_sdp = answer_full_sdp = local_trickle_complete = False
     remote_candidate = candidate_rejected = 0
     remote_inline_candidates = local_candidates = local_relay_candidates = 0
@@ -1783,6 +1783,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
     t8173_still = config.get("mode") == "snapshot" and config.get("cameraModel") == "T8173"
     portal_live = isinstance(collector, LiveCollector) and config.get("cameraModel") in {"T8417", "T8419", "T8214", "T8222-Z", "T8134", "T8173"}
     portal_relay = t8173_still or portal_live
+    wait_for_live_signalling = portal_live and config.get("cameraModel") == "T8214"
     remote_hangup = False
     recording_remote_counts = {
         f"remote_{source}_{kind}": 0
@@ -1798,6 +1799,8 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
     def maybe_start() -> None:
         nonlocal started, capture_keepalive
         if connected and command_open and not started and not collector.done.is_set():
+            if wait_for_live_signalling and not (call_acknowledged and local_trickle_complete):
+                return
             if portal_relay and selected_datachannel_pair(peer)[0] != ICE_CANDIDATE_TYPE["relay"]:
                 collector.error = RuntimeError("HomeBase Pro did not select its mandatory local relay")
                 collector.done.set()
@@ -2050,6 +2053,8 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                         "timestamp": int(time.time()), "account": signal.account(), "candidate": "",
                     })
                     local_trickle_complete = True
+                    if wait_for_live_signalling:
+                        maybe_start()
                 heartbeat = asyncio.create_task(heartbeat_loop())
 
             def answer_finished(task: asyncio.Task) -> None:
@@ -2062,6 +2067,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
             async def receive_signals() -> None:
                 nonlocal answered, answer_task, remote_hangup
                 nonlocal signalling_authorized, relay_granted, offer_received, offer_full_sdp, remote_inline_candidates
+                nonlocal call_acknowledged
                 async for raw in websocket:
                     inner, data = parse_signal(raw)
                     if not isinstance(inner, dict):
@@ -2100,7 +2106,10 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                                 relay_granted = True
                         if inner.get("dataType") in {"scall", "call"} and data.get("status") == 200:
                             await signal.action("ack", {})
+                            call_acknowledged = True
                             log("RTC accepted call acknowledged")
+                            if wait_for_live_signalling:
+                                maybe_start()
                         if inner.get("dataType") in {"scall", "call"} and data.get("status") in {408, 486}:
                             status = int(data["status"])
                             log(f"RTC session refused: status={status}")
@@ -2255,6 +2264,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                     "decoded_frames": int(collector.first_frame.is_set() if isinstance(collector, LiveCollector) else collector.image is not None),
                     "stop_sent": int(collector.stop_sent),
                     **({
+                        "live_call_acknowledged": int(call_acknowledged),
                         "live_resolution_changed": int(collector.resolution_changed),
                         "live_profile_rejected": int(collector.profile_rejected),
                         "live_peer_failed": int(peer.connectionState == "failed"),
