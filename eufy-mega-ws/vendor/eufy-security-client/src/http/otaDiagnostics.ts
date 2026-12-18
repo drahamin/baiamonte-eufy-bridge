@@ -65,3 +65,42 @@ export const summarizeE10OtaRecords = (
     rom_version_name: safeText(record.rom_version_name, 128),
   };
 };
+
+/** OTA records may be wrapped in the Mega data/result/payload envelopes. */
+export function readOtaRecordList(value: unknown, depth = 0): unknown[] | undefined {
+  if (Array.isArray(value)) return value;
+  if (depth >= 4 || !value || typeof value !== "object") return undefined;
+  const row = recordOf(value);
+  if (Array.isArray(row.rom_versions)) return row.rom_versions;
+  if (Array.isArray(row.devices)) return row.devices;
+  if ("rom_version" in row || "rom_version_name" in row) return [row];
+  for (const key of ["data", "result", "payload"]) {
+    const child = readOtaRecordList(row[key], depth + 1);
+    if (child !== undefined) return child;
+  }
+  return undefined;
+}
+
+/** Keep a bounded view of names and value types, never values or dynamic identifier-shaped keys. */
+export function describeOtaReply(value: unknown, maxDepth = 6): Record<string, string[]> {
+  const fields = new Map<string, Set<string>>();
+  const visit = (node: unknown, path: string, depth: number): void => {
+    if (depth > maxDepth || fields.size >= 48) return;
+    const type = node === null ? "null" : Array.isArray(node) ? "array" : typeof node;
+    const types = fields.get(path) ?? new Set<string>();
+    types.add(type);
+    fields.set(path, types);
+    if (Array.isArray(node)) {
+      for (const item of node.slice(0, 3)) visit(item, path + "[]", depth + 1);
+    } else if (node && typeof node === "object") {
+      for (const [key, child] of Object.entries(node).slice(0, 48)) {
+        if (/^[a-z][a-zA-Z0-9_]{0,47}$/.test(key) && !/^[a-f0-9]{12,}$/i.test(key) &&
+            (key.length < 24 || key.includes("_"))) {
+          visit(child, path + "." + key, depth + 1);
+        }
+      }
+    }
+  };
+  visit(value, "$", 0);
+  return Object.fromEntries([...fields].map(([path, types]) => [path, [...types].sort()]));
+}

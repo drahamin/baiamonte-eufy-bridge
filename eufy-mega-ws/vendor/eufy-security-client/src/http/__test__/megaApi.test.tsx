@@ -868,7 +868,10 @@ describe("MegaHTTPApi", () => {
         category: "eufy_home",
       });
 
-      expect(result).toEqual({ outcome: "accepted", httpStatus: 200, vendorCode: 0, data: { rom_version_name: "v1" } });
+      expect(result).toEqual({
+        outcome: "accepted", httpStatus: 200, vendorCode: 0, data: { rom_version_name: "v1" },
+        envelopeFields: { "$": ["object"], "$.code": ["number"], "$.msg": ["string"], "$.data": ["string"] },
+      });
       const sent = JSON.parse(megaDecrypt(requests.at(-1)!.body!, fakeIdentity().sharedKey));
       expect(sent).toEqual({ device_type: "T87A0_ota", device_sn: "display", category: "eufy_home" });
       expect(requests.at(-1)!.url).toContain("/app/ota/get_rom_version");
@@ -883,7 +886,7 @@ describe("MegaHTTPApi", () => {
     const display = { device_type: "T87A0_ota", device_sn: "display", category: "eufy_home" };
 
     it.each([
-      [200, { code: 0, data: { rom_versions: [] } }, { outcome: "accepted", httpStatus: 200, vendorCode: 0, data: { rom_versions: [] } }],
+      [200, { code: 0, data: { rom_versions: [] } }, { outcome: "accepted", httpStatus: 200, vendorCode: 0, data: { rom_versions: [] }, envelopeFields: { "$": ["object"], "$.code": ["number"], "$.data": ["object"] } }],
       [200, { code: 10000, msg: "private response text" }, { outcome: "vendor_error", httpStatus: 200, vendorCode: 10000 }],
       [503, { code: 12345, msg: "private response text" }, { outcome: "http_error", httpStatus: 503, vendorCode: 12345 }],
       [200, { data: null }, { outcome: "invalid_reply", httpStatus: 200 }],
@@ -892,6 +895,21 @@ describe("MegaHTTPApi", () => {
       const { api } = await makeApi([{ statusCode, body: JSON.stringify(body) }]);
       api.setAuth("token", "owner");
       expect(await api.getRomVersionDecrypted(display)).toEqual(expected);
+    });
+
+    it("distinguishes a success reply with no data from a recognized top-level record wrapper", async () => {
+      const { api } = await makeApi([
+        { statusCode: 200, body: JSON.stringify({ code: 0, msg: "private" }) },
+        { statusCode: 200, body: JSON.stringify({ code: 0, result: { rom_versions: [] } }) },
+      ]);
+      api.setAuth("token", "owner");
+      expect(await api.getRomVersionDecrypted(display)).toMatchObject({
+        outcome: "accepted", data: undefined,
+        envelopeFields: { "$": ["object"], "$.code": ["number"], "$.msg": ["string"] },
+      });
+      expect(await api.getRomVersionDecrypted(display)).toMatchObject({
+        outcome: "accepted", data: { result: { rom_versions: [] } },
+      });
     });
 
     it("records the HTTP status of a non-JSON error page", async () => {
