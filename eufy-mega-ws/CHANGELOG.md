@@ -1,3 +1,8 @@
+## 1.6.215 — Complete live startup before requesting video
+
+- Wait for the HomeBase Pro call acknowledgment and local ICE signaling before issuing the single T8214 live start.
+- Keep valid TURN grants received after the first native media response. Confirm relay permissions, retry one failed native media permission, and report sanitized permission outcomes.
+
 ## 1.6.214 — Extend HomeBase Pro WebRTC live coverage
 
 Route paired T8222-Z, T8134, and T8173 cameras through a single bounded HomeBase Pro WebRTC preview worker. Keep T8173 still capture on its separate negotiation path.

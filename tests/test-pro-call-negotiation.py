@@ -106,9 +106,9 @@ def test_acceptance_is_acknowledged_before_the_hub_offers(grant_status):
         rtc_config = SimpleNamespace(iceServers=[])
         ns = namespace()
         ns.update(websocket=Socket(), parse_signal=lambda raw: raw, command_open=False, signalling_mode="call",
-                  rtc_config=rtc_config, prefer_tcp_relay=False, signal=Signalling(), collector=SimpleNamespace(done=asyncio.Event(), error=None), log=lambda _: None)
+                  rtc_config=rtc_config, prefer_tcp_relay=False, wait_for_live_signalling=False, signal=Signalling(), collector=SimpleNamespace(done=asyncio.Event(), error=None), log=lambda _: None)
         node = next(n for n in ast.walk(TREE) if isinstance(n, ast.AsyncFunctionDef) and n.name == "receive_signals")
-        wrapper = ast.parse("async def receiver_scope():\n answered=remote_hangup=False\n answer_task=None\n remote_inline_candidates=0\n offer_full_sdp=False\n signalling_authorized=relay_granted=offer_received=answer_sent=False\n").body[0]
+        wrapper = ast.parse("async def receiver_scope():\n answered=remote_hangup=False\n answer_task=None\n remote_inline_candidates=0\n offer_full_sdp=False\n signalling_authorized=relay_granted=offer_received=answer_sent=call_acknowledged=False\n").body[0]
         wrapper.body.extend([node, ast.parse("await receive_signals()").body[0]])
         ast.fix_missing_locations(wrapper)
         exec(compile(ast.Module(body=[wrapper], type_ignores=[]), str(PATH), "exec"), ns)
@@ -140,7 +140,7 @@ def test_recording_call_releases_only_its_own_hangup_before_dispatch(matching):
                     and n.name == "receive_signals")
         wrapper = ast.parse(
             "async def receiver_scope():\n answered = remote_hangup = False\n"
-            " answer_task = None\n remote_inline_candidates = 0\n offer_full_sdp=False\n signalling_authorized = relay_granted = offer_received = False\n"
+            " answer_task = None\n remote_inline_candidates = 0\n offer_full_sdp=False\n signalling_authorized = relay_granted = offer_received = call_acknowledged = False\n"
         ).body[0]
         wrapper.body.extend([node, ast.parse("await receive_signals()").body[0]])
         ast.fix_missing_locations(wrapper)
@@ -221,7 +221,7 @@ def test_portal_media_consumes_trickle_candidates_while_local_ice_gathers(mode):
         wrapper = ast.parse(
             "async def receiver_scope():\n"
             " answered=remote_hangup=False\n answer_task=None\n remote_inline_candidates=0\n offer_full_sdp=False\n"
-            " signalling_authorized=offer_received=False\n relay_granted=portal_relay\n"
+            " signalling_authorized=offer_received=call_acknowledged=False\n relay_granted=portal_relay\n"
         ).body[0]
         wrapper.body.extend([node, *ast.parse("await receive_signals()\nreturn answer_task").body])
         ast.fix_missing_locations(wrapper)
@@ -640,7 +640,7 @@ def test_t8173_uses_portal_answer_format_and_signals_end_of_candidates(mode, off
 
         ns = {
             "asyncio": asyncio, "time": SimpleNamespace(time=lambda: 0),
-            "portal_relay": True, "config": {}, "signalling_mode": mode,
+            "portal_relay": True, "wait_for_live_signalling": False, "config": {}, "signalling_mode": mode,
             "peer": Peer(), "signal": Signal(), "collector": SnapshotCollector(),
             "RecordingCollector": RecordingCollector,
             "local_ice": lambda sdp: ("user", "password", "fingerprint", [candidate] if sdp == gathered else []),
@@ -717,13 +717,18 @@ def test_late_channel_open_cannot_dispatch_after_still_recovery_deadline():
     run = next(node for node in TREE.body if getattr(node, "name", "") == "run")
     callback = next(node for node in run.body if getattr(node, "name", "") == "maybe_start")
     wrapper = ast.parse("""
-def make_callback(collector, portal_relay=False):
+def make_callback(collector, portal_relay=False, wait_for_live_signalling=False):
+    call_acknowledged = local_trickle_complete = False
     started = False
     capture_keepalive = None
     connected = command_open = True
-    return maybe_start
+    def update_signalling(*, call_ack, trickle_complete):
+        nonlocal call_acknowledged, local_trickle_complete
+        call_acknowledged, local_trickle_complete = call_ack, trickle_complete
+        maybe_start()
+    return maybe_start, update_signalling
 """)
-    wrapper.body[0].body.insert(-1, callback)
+    wrapper.body[0].body.insert(-2, callback)
     def discard_keepalive(coro):
         coro.close()
 
@@ -734,24 +739,44 @@ def make_callback(collector, portal_relay=False):
     exec(compile(wrapper, str(PATH), "exec"), ns)
     expired = Still()
     expired.done.set()
-    ns["make_callback"](expired)()
+    ns["make_callback"](expired)[0]()
     assert expired.starts == 0
 
     active = Still()
-    on_open = ns["make_callback"](active)
+    on_open, _ = ns["make_callback"](active)
     on_open()
     on_open()
     assert active.starts == 1
 
     rejected = Still()
-    ns["make_callback"](rejected, portal_relay=True)()
+    ns["make_callback"](rejected, portal_relay=True)[0]()
     assert rejected.starts == 0 and rejected.done.is_set()
     assert isinstance(rejected.error, RuntimeError)
 
     ns["selected_datachannel_pair"] = lambda _: (4, 1)
     relayed = Still()
-    ns["make_callback"](relayed, portal_relay=True)()
+    ns["make_callback"](relayed, portal_relay=True)[0]()
     assert relayed.starts == 1
+
+    for call_ack_first in (True, False):
+        doorbell = Still()
+        on_open, on_signalling = ns["make_callback"](
+            doorbell, portal_relay=True, wait_for_live_signalling=True,
+        )
+        on_open()
+        on_signalling(call_ack=call_ack_first, trickle_complete=not call_ack_first)
+        assert doorbell.starts == 0
+        on_signalling(call_ack=True, trickle_complete=True)
+        on_open()
+        assert doorbell.starts == 1
+
+    closed = Still()
+    _, on_signalling = ns["make_callback"](
+        closed, portal_relay=True, wait_for_live_signalling=True,
+    )
+    closed.done.set()
+    on_signalling(call_ack=True, trickle_complete=True)
+    assert closed.starts == 0
 
 
 @pytest.mark.parametrize("model", ["T8417", "T8419", "T8214", "T8222-Z", "T8134", "T8173"])

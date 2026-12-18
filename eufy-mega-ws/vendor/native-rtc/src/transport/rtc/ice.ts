@@ -77,12 +77,15 @@ export class IceAgent extends EventEmitter<IceEvents> {
   private readonly checks = new Map<string, Pair>();
   private readonly checkRoles = new Map<string, boolean>();
   private controlling: boolean;
-  private readonly pending = new Map<string, (m: StunMessage) => void>();
+  private readonly pending = new Map<string, (m?: StunMessage) => void>();
+  private readonly permitting = new Set<string>();
   private readonly permitted = new Set<string>();
   private readonly timers: NodeJS.Timeout[] = [];
   private remote = { ufrag: "", pwd: "" };
   private turnIp = "";
   private relay?: Address;
+  private bound = false;
+  private turnAllocation?: Promise<void>;
   private auth?: { realm: Buffer; nonce: Buffer; key: Buffer };
   private selected?: Pair;
   private ticks = 0;
@@ -111,11 +114,27 @@ export class IceAgent extends EventEmitter<IceEvents> {
       this.socket.setRecvBufferSize(4 * 1024 * 1024);
       this.emit("diagnostic", this.socket.getRecvBufferSize() >= 4 * 1024 * 1024 ? "ice_buffer_ready" : "ice_buffer_short");
     } catch { this.emit("diagnostic", "ice_buffer_short"); }
+    this.bound = true;
     const { port } = this.socket.address();
     for (const i of Object.values(networkInterfaces()).flat())
       if (i?.family === "IPv4" && !i.internal) this.offer("host", { address: i.address, port });
     this.timers.push(setInterval(() => this.tick(), 50));
-    await Promise.all([this.turn && this.allocate(this.turn), this.juice && this.reflexive()]);
+    await Promise.all([this.startTurnAllocation(), this.juice && this.reflexive()]);
+  }
+
+  /** A grant may follow an initial CALL response that contains no TURN data. */
+  acceptTurn(turn: TurnServer): void {
+    if (this.closed || this.turn) return;
+    this.turn = turn;
+    void this.startTurnAllocation();
+  }
+
+  private startTurnAllocation(): Promise<void> | undefined {
+    if (!this.closed && this.bound && this.turn) {
+      this.turnAllocation ??= this.allocate(this.turn);
+      return this.turnAllocation;
+    }
+    return undefined;
   }
 
   /** Whether a pair is selected. */
@@ -142,6 +161,7 @@ export class IceAgent extends EventEmitter<IceEvents> {
     if (this.closed) return;
     this.closed = true;
     for (const t of this.timers) clearInterval(t);
+    for (const finish of this.pending.values()) finish();
     try { this.socket.close(); } catch (error) {
       if ((error as {code?:string}).code!=="ERR_SOCKET_DGRAM_NOT_RUNNING") throw error;
     }
@@ -278,12 +298,30 @@ export class IceAgent extends EventEmitter<IceEvents> {
   private relayPair(remote: Address): void {
     this.pairs.push({ remote, relay: true });
     if (this.permitted.has(remote.address)) return;
-    this.permitted.add(remote.address);
-    void this.permit(remote.address);
+    void this.ensurePermission(remote.address);
   }
 
-  private permit(address: string): Promise<StunMessage | undefined> {
-    return this.turnRequest(Stun.CREATE_PERMISSION, [[Attr.PEER, xorAddress({ address, port: 0 })]]);
+  private async ensurePermission(address: string): Promise<void> {
+    if (this.closed || this.permitting.has(address)) return;
+    this.permitting.add(address);
+    try {
+      const attempts = this.waitForPeerNomination ? 2 : 1;
+      for (let attempt = 0; attempt < attempts && !this.closed; attempt++) {
+        const result = await this.turnRequest(
+          Stun.CREATE_PERMISSION, [[Attr.PEER, xorAddress({ address, port: 0 })]],
+          this.waitForPeerNomination ? 4 : undefined,
+        );
+        if (this.closed) return;
+        if (result) {
+          this.permitted.add(address);
+          this.emit("diagnostic", "turn_permission_ready");
+          return;
+        }
+        this.emit("diagnostic", "turn_permission_failed");
+      }
+    } finally {
+      this.permitting.delete(address);
+    }
   }
 
   private async allocate(turn: TurnServer): Promise<void> {
@@ -304,12 +342,15 @@ export class IceAgent extends EventEmitter<IceEvents> {
     for (const p of this.pairs.filter((q) => !q.relay)) this.relayPair(p.remote);
     this.timers.push(
       setInterval(() => void this.turnRequest(Stun.REFRESH, []), Math.max(lifetime - 60, 60) * 1000),
-      setInterval(() => this.permitted.forEach((a) => void this.permit(a)), 240_000),
+      setInterval(() => {
+        const peers = new Set(this.pairs.filter((pair) => pair.relay).map((pair) => pair.remote.address));
+        for (const peer of peers) void this.ensurePermission(peer);
+      }, 240_000),
     );
   }
 
   /** A TURN request, retried once with the realm and nonce of a 401 or 438; the success answer or `undefined`. */
-  private async turnRequest(method: number, attrs: [number, Buffer][]): Promise<StunMessage | undefined> {
+  private async turnRequest(method: number, attrs: [number, Buffer][], maxSends?: number): Promise<StunMessage | undefined> {
     const turn = this.turn!;
     for (let attempt = 0; attempt < 2; attempt++) {
       const a = this.auth;
@@ -317,7 +358,7 @@ export class IceAgent extends EventEmitter<IceEvents> {
       const all: [number, Buffer][] = a
         ? [...attrs, [Attr.USERNAME, Buffer.from(turn.user)], [Attr.REALM, a.realm], [Attr.NONCE, a.nonce]]
         : attrs;
-      const r = await this.transact(id, encodeStun(method, id, all, a?.key), { address: this.turnIp, port: turn.port });
+      const r = await this.transact(id, encodeStun(method, id, all, a?.key), { address: this.turnIp, port: turn.port }, maxSends);
       if (!r) return undefined;
       if ((r.type & Stun.CLASS) === Stun.SUCCESS) return a && r.integrity && !stunIntegrity(r, a.key) ? undefined : r;
       const realm = r.attrs.get(Attr.REALM) ?? a?.realm;
@@ -353,8 +394,8 @@ export class IceAgent extends EventEmitter<IceEvents> {
     this.emit("candidate", `a=candidate:${n} 1 UDP ${priority} ${a.address} ${a.port} typ ${type}${related}`);
   }
 
-  /** One STUN transaction to a server: sent at 0, then 250 ms doubling, seven sends in all. */
-  private transact(id: Buffer, msg: Buffer, to: Address): Promise<StunMessage | undefined> {
+  /** One STUN transaction: sent at 0, then 250 ms doubling, with a bounded send count. */
+  private transact(id: Buffer, msg: Buffer, to: Address, maxSends = 7): Promise<StunMessage | undefined> {
     const key = id.toString("hex");
     return new Promise((resolve) => {
       let timer: NodeJS.Timeout | undefined;
@@ -366,7 +407,7 @@ export class IceAgent extends EventEmitter<IceEvents> {
         resolve(m);
       };
       const send = () => {
-        if (this.closed || sends++ === 7) return done();
+        if (this.closed || sends++ === maxSends) return done();
         this.send(msg, to);
         timer = setTimeout(send, rto);
         rto *= 2;
@@ -443,9 +484,14 @@ export function pmIce(signal: RtcSignalClient, call: { uuid: string } & RtcCallS
     if (!ownSdp) signal.info(call.uuid, { sdp: pmAnswer(call.ufrag, call.pwd, call.audio) });
     void agent.start(ufrag, pwd);
   };
+  const onTurn = (uuid: string, raw: unknown) => {
+    if (uuid !== call.uuid) return;
+    const turn = turnServer(raw);
+    if (turn) agent.acceptTurn(turn);
+  };
   const onTrying = (uuid: string, turn: unknown) => {
     if (uuid !== call.uuid) return;
-    agent.turn = turnServer(turn);
+    onTurn(uuid, turn);
     if (ownSdp) answer(call.ufrag, call.pwd);
   };
   const onSdp = (uuid: string, sdp: Record<string, string>) => {
@@ -455,11 +501,11 @@ export function pmIce(signal: RtcSignalClient, call: { uuid: string } & RtcCallS
     if (uuid === call.uuid) agent.addRemoteCandidate(line);
   };
   const onHangup = (uuid: string) => uuid === call.uuid && agent.close();
-  signal.on("trying", onTrying).on("sdp", onSdp).on("candidate", onCandidate).on("hangup", onHangup);
+  signal.on("trying", onTrying).on("turn", onTurn).on("sdp", onSdp).on("candidate", onCandidate).on("hangup", onHangup);
   agent.on("candidate", (line) => signal.info(call.uuid, { candidate: line }, 1));
   agent.once("connected", () => signal.connected(call.uuid));
   agent.once("close", () =>
-    signal.off("trying", onTrying).off("sdp", onSdp).off("candidate", onCandidate).off("hangup", onHangup),
+    signal.off("trying", onTrying).off("turn", onTurn).off("sdp", onSdp).off("candidate", onCandidate).off("hangup", onHangup),
   );
   return agent;
 }

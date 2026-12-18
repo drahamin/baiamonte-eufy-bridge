@@ -46,12 +46,13 @@ afterEach(() => {
 });
 
 describe("IceAgent TURN", () => {
-  it("answers 401 with an authenticated Allocate, offers the relay, asks a permission, reads a Data indication", async () => {
+  it.each([false, true])("allocates TURN, confirms permission and receives relay data (late grant: %s)", async (lateGrant) => {
     const server = createSocket("udp4");
     await new Promise<void>((r) => server.bind(0, "127.0.0.1", r));
     closers.push(() => server.close());
     const key = longTermKey("user", "realm", "pass");
     const seen: number[] = [];
+    let permitAttempts = 0;
     server.on("message", (msg, from) => {
       const m = decodeStun(msg)!;
       const reply = (type: number, attrs: [number, Buffer][], k?: Buffer) =>
@@ -79,6 +80,9 @@ describe("IceAgent TURN", () => {
         );
       else if (m.type === Stun.CREATE_PERMISSION) {
         expect(readXorAddress(m.attrs.get(Attr.PEER))?.address).toBe("192.0.2.70");
+        if (++permitAttempts === 1 && lateGrant) {
+          return reply(Stun.CREATE_PERMISSION | Stun.CLASS, [[Attr.ERROR, Buffer.from([0, 0, 5, 0])]], key);
+        }
         reply(Stun.CREATE_PERMISSION | Stun.SUCCESS, [], key);
         const rtp = Buffer.from([0x80, 0x61, 0, 1]);
         const peer = xorAddress({ address: "192.0.2.70", port: 5000 });
@@ -92,18 +96,29 @@ describe("IceAgent TURN", () => {
         );
       }
     });
-    const agent = new IceAgent("abcd", "0123456789012345678901");
+    const agent = new IceAgent("abcd", "0123456789012345678901", false, lateGrant);
     closers.push(() => agent.close());
-    agent.turn = { host: "127.0.0.1", port: server.address().port, user: "user", password: "pass" };
+    const turn = { host: "127.0.0.1", port: server.address().port, user: "user", password: "pass" };
+    if (!lateGrant) agent.acceptTurn(turn);
+    const diagnostic = vi.fn();
+    agent.on("diagnostic", diagnostic);
     const candidates: string[] = [];
     agent.on("candidate", (c) => candidates.push(c));
     await agent.start("peer", "p".repeat(22));
+    if (lateGrant) {
+      agent.acceptTurn(turn);
+      agent.acceptTurn(turn);
+      await vi.waitFor(() => expect(diagnostic).toHaveBeenCalledWith("turn_allocated"));
+    }
     expect(candidates.at(-1)).toMatch(/ 192\.0\.2\.50 49152 typ relay raddr 192\.0\.2\.60 rport 40000$/);
     (agent as unknown as {selected:unknown}).selected={remote:{address:"192.0.2.70",port:5000},relay:true};
     const data = once(agent, "data");
     agent.addRemoteCandidate("candidate:1 1 udp 2122260223 192.0.2.70 5000 typ host");
     expect((await data)[0]).toEqual(Buffer.from([0x80, 0x61, 0, 1]));
-    expect(seen).toEqual([401, Stun.ALLOCATE, Stun.CREATE_PERMISSION]);
+    await vi.waitFor(() => expect(diagnostic).toHaveBeenCalledWith("turn_permission_ready"));
+    if (lateGrant) expect(diagnostic).toHaveBeenCalledWith("turn_permission_failed");
+    expect(seen).toEqual([401, Stun.ALLOCATE, Stun.CREATE_PERMISSION,
+      ...(lateGrant ? [Stun.CREATE_PERMISSION] : [])]);
   });
 });
 
