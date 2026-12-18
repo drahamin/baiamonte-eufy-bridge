@@ -1729,12 +1729,40 @@ export class MegaHTTPApi {
     return this.callDecrypted("ota", "/app/ota/get_rom_versions", { get_roms_param });
   }
 
-  /** Query one model's ROM metadata. This is read-only and never invokes `ota_upgrade_net`. */
-  public async getRomVersionDecrypted(device: MegaRomVersionRequest): Promise<unknown> {
+  /** Query one model's ROM metadata and retain diagnostics without its raw response or message. */
+  public async getRomVersionDecrypted(device: MegaRomVersionRequest): Promise<
+    | { outcome: "accepted"; httpStatus?: number; vendorCode: 0; data: unknown }
+    | { outcome: "http_error" | "vendor_error" | "invalid_reply" | "decode_error" | "request_error"; httpStatus?: number; vendorCode?: number }
+  > {
     if (!device.device_type || device.device_type.length > 128) throw new Error("invalid device_type");
     if (!device.device_sn || device.device_sn.length > 128) throw new Error("invalid device_sn");
     if (!device.category || device.category.length > 128) throw new Error("invalid category");
-    return this.callDecrypted("ota", "/app/ota/get_rom_version", device);
+    const token = this.authToken;
+    if (!token) return { outcome: "request_error" };
+    try {
+      const { result, identity } = await this.callWithIdentity(
+        this.clusterHost("ota"), "/app/ota/get_rom_version", device, AbortSignal.timeout(20_000), token,
+      );
+      const httpStatus = megaResponseStatus.get(result);
+      const vendorCode = Number.isSafeInteger(result.code) ? result.code : undefined;
+      if (httpStatus !== undefined && (httpStatus < 200 || httpStatus >= 300)) {
+        return { outcome: "http_error", httpStatus, vendorCode };
+      }
+      if (vendorCode === undefined) return { outcome: "invalid_reply", httpStatus };
+      if (vendorCode !== 0) return { outcome: "vendor_error", httpStatus, vendorCode };
+      try {
+        const data = typeof result.data === "string" ? JSON.parse(this.decryptForCluster(identity, result.data)) : result.data;
+        return { outcome: "accepted", httpStatus, vendorCode, data };
+      } catch {
+        return { outcome: "decode_error", httpStatus, vendorCode };
+      }
+    } catch (error) {
+      const status = (error as { httpStatus?: unknown } | null)?.httpStatus;
+      if (typeof status === "number") {
+        return { outcome: status < 200 || status >= 300 ? "http_error" : "invalid_reply", httpStatus: status };
+      }
+      return { outcome: "request_error" };
+    }
   }
 
   public async getSharedHomeInventoryDecrypted(houseId?: string): Promise<unknown> {

@@ -146,14 +146,15 @@ const firmwareHostAllowed = (hostname: string): boolean =>
     (suffix) => hostname === suffix || hostname.endsWith(`.${suffix}`)
   );
 
-const md5File = async (file: string): Promise<string> =>
-  new Promise((resolve, reject) => {
-    const hash = createHash("md5");
-    const stream = createReadStream(file);
-    stream.on("error", reject);
-    stream.on("data", (chunk) => hash.update(chunk));
-    stream.on("end", () => resolve(hash.digest("hex")));
-  });
+const firmwareHashes = async (file: string): Promise<{ md5: string; sha256: string }> => {
+  const md5 = createHash("md5");
+  const sha256 = createHash("sha256");
+  for await (const chunk of createReadStream(file)) {
+    md5.update(chunk);
+    sha256.update(chunk);
+  }
+  return { md5: md5.digest("hex"), sha256: sha256.digest("hex") };
+};
 
 /**
  * Translate only explicitly supported native-only products into the legacy-shaped in-memory model.
@@ -422,7 +423,10 @@ export class MegaTransition {
   private async saveE10Firmware(records: Record<string, unknown>[]): Promise<Record<string, unknown>> {
     if (!this.host.config.firmwareResearch || !this.host.config.firmwareResearchDir)
       return { enabled: false, packageAvailable: false };
-    const record = records.find((item) => safeString(item.device_type).toUpperCase().startsWith("T87A0"));
+    const record = records.find((item) =>
+      safeString(item.device_type).toUpperCase().startsWith("T87A0") &&
+      safeString(recordOf(item.full_package).file_path).length > 0
+    );
     const fullPackage = recordOf(record?.full_package);
     const source = safeString(fullPackage.file_path);
     if (!record || !source) return { enabled: true, packageAvailable: false };
@@ -447,8 +451,16 @@ export class MegaTransition {
 
     try {
       const existing = statSync(destination);
-      if (existing.isFile() && existing.size > 0 && (!expectedMd5 || (await md5File(destination)) === expectedMd5)) {
-        return { enabled: true, packageAvailable: true, downloaded: true, version, bytes: existing.size };
+      if (existing.isFile() && existing.size > 0 && existing.size <= maxBytes &&
+          (expectedSize <= 0 || existing.size === expectedSize) &&
+          /^[a-f0-9]{32}$/.test(expectedMd5)) {
+        const hashes = await firmwareHashes(destination);
+        if (hashes.md5 === expectedMd5) {
+          return {
+            enabled: true, packageAvailable: true, downloaded: true, version, bytes: existing.size,
+            sha256: hashes.sha256, vendorSizeVerified: expectedSize > 0, vendorMd5Verified: true,
+          };
+        }
       }
     } catch {
       // Download below.
@@ -472,13 +484,14 @@ export class MegaTransition {
         limiter,
         createWriteStream(temporary, { mode: 0o600 })
       );
-      if (expectedSize > 0 && bytes !== expectedSize) throw new Error("firmware size verification failed");
-      const actualMd5 = await md5File(temporary);
-      if (/^[a-f0-9]{32}$/.test(expectedMd5) && actualMd5 !== expectedMd5)
-        throw new Error("firmware MD5 verification failed");
+      if (bytes === 0 || (expectedSize > 0 && bytes !== expectedSize)) throw new Error("firmware size verification failed");
+      const hashes = await firmwareHashes(temporary);
+      const vendorMd5Verified = /^[a-f0-9]{32}$/.test(expectedMd5);
+      if (vendorMd5Verified && hashes.md5 !== expectedMd5) throw new Error("firmware MD5 verification failed");
       renameSync(temporary, destination);
-      rootMainLogger.info("E10 research firmware downloaded and verified", { version, bytes });
-      return { enabled: true, packageAvailable: true, downloaded: true, version, bytes };
+      const verification = { version, bytes, sha256: hashes.sha256, vendorSizeVerified: expectedSize > 0, vendorMd5Verified };
+      rootMainLogger.info("E10 research firmware saved", verification);
+      return { enabled: true, packageAvailable: true, downloaded: true, ...verification };
     } catch (err) {
       try {
         unlinkSync(temporary);
@@ -1130,49 +1143,70 @@ export class MegaTransition {
           }))
           .filter((device) => device.device_type.length > 4 && device.device_sn.length > 0)
           .slice(0, 64);
+        const e10Request = romRequests.find((request) => request.device_type === "T87A0_ota");
+        let targetedE10Records: Record<string, unknown>[] = [];
+        if (e10Request) {
+          const result = await mega.getRomVersionDecrypted(e10Request);
+          const { outcome, httpStatus, vendorCode } = result;
+          let diagnostic: Record<string, unknown> = { outcome, httpStatus, vendorCode };
+          if (outcome === "accepted") {
+            const records = romRecords(result.data);
+            targetedE10Records = records
+              .filter((record) =>
+                (record.device_type == null || /^T87A0(?:_ota)?$/i.test(safeString(record.device_type))) &&
+                (record.device_sn == null || record.device_sn === e10Request.device_sn)
+              )
+              .map((record) => ({ ...record, device_type: e10Request.device_type }));
+            const body = recordOf(result.data);
+            const recognized = result.data === null || Array.isArray(result.data) ||
+              Array.isArray(body.rom_versions) || Array.isArray(body.devices) || records.length > 0;
+            diagnostic = {
+              ...diagnostic,
+              outcome: targetedE10Records.length > 0 ? "records" :
+                !recognized ? "unexpected_reply_shape" : records.length > 0 ? "scope_mismatch" : "empty",
+              recordCount: targetedE10Records.length,
+              packageOffered: targetedE10Records.some((item) => safeString(recordOf(item.full_package).file_path).length > 0),
+            };
+          }
+          discovery.e10TargetedOta = diagnostic;
+          rootMainLogger.info("E10 targeted OTA metadata result", diagnostic);
+        } else {
+          discovery.e10TargetedOta = { outcome: "not_in_inventory" };
+        }
         if (romRequests.length > 0) {
+          let batchRecords: Record<string, unknown>[] = [];
+          let batchUnavailable = false;
           try {
             this.nativeRomVersions ??= await mega.getRomVersionsDecrypted(romRequests);
-            const records = romRecords(this.nativeRomVersions);
-            const e10Request = romRequests.find((request) => request.device_type === "T87A0_ota");
-            let targetedE10Records: Record<string, unknown>[] = [];
-            if (e10Request) {
-              try {
-                targetedE10Records = romRecords(await mega.getRomVersionDecrypted(e10Request));
-                records.push(...targetedE10Records);
-              } catch {
-                // Batch results may still include the E10.
-              }
-            }
-            rootMainLogger.info("v6 OTA metadata loaded without starting upgrades (contents redacted)", {
-              requested: romRequests.length,
-              records: records.length,
-            });
-            discovery.ota = {
-              requested: romRequests.length,
-              records: records.length,
-              packages: records.filter((record) => safeString(recordOf(record.full_package).file_path).length > 0)
-                .length,
-            };
-            discovery.e10Ota = summarizeE10OtaRecords(targetedE10Records, records);
-            try {
-              discovery.firmware = await this.saveE10Firmware(records);
-            } catch (err) {
-              discovery.firmware = {
-                enabled: true,
-                packageAvailable: records.some(
-                  (record) =>
-                    safeString(record.device_type).toUpperCase().startsWith("T87A0") &&
-                    safeString(recordOf(record.full_package).file_path).length > 0
-                ),
-                downloaded: false,
-                verificationFailed: true,
-              };
-            }
-          } catch (err) {
-            discovery.ota = { requested: romRequests.length, records: 0, unavailable: true };
-            // OTA discovery is optional and must never affect normal controls.
+            batchRecords = romRecords(this.nativeRomVersions);
+          } catch {
+            batchUnavailable = true;
           }
+          const records = [...targetedE10Records, ...batchRecords];
+          discovery.ota = {
+            requested: romRequests.length,
+            records: records.length,
+            packages: records.filter((record) => safeString(recordOf(record.full_package).file_path).length > 0).length,
+            ...(batchUnavailable && { unavailable: true }),
+          };
+          discovery.e10Ota = summarizeE10OtaRecords(targetedE10Records, batchRecords);
+          try {
+            discovery.firmware = await this.saveE10Firmware(records);
+          } catch {
+            discovery.firmware = {
+              enabled: true,
+              packageAvailable: records.some((record) =>
+                safeString(record.device_type).toUpperCase().startsWith("T87A0") &&
+                safeString(recordOf(record.full_package).file_path).length > 0
+              ),
+              downloaded: false,
+              verificationFailed: true,
+            };
+          }
+          rootMainLogger.info("v6 OTA metadata loaded without starting upgrades (contents redacted)", {
+            requested: romRequests.length,
+            records: records.length,
+          });
         }
         // This is a separate official catalog, not a fabricated numeric parameter mapping.
         try {

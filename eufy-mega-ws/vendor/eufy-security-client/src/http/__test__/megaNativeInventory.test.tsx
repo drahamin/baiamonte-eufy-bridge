@@ -1,6 +1,11 @@
 const mockLogger = { error: jest.fn(), debug: jest.fn(), info: jest.fn(), warn: jest.fn(), trace: jest.fn() };
 jest.mock("../../logging", () => ({ rootMainLogger: mockLogger, rootHTTPLogger: mockLogger }));
 
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import * as guestCatalog from "../guestS380Catalog";
 import { findMegaArray, latestSharedLocalEvent, MegaTransition, MegaTransitionHost, translateNativeMegaDevice, translateSharedGuestCamera } from "../megaTransition";
 import { summarizeE10OtaRecords } from "../otaDiagnostics";
@@ -71,6 +76,9 @@ describe("native Mega inventory augmentation", () => {
       .mockRejectedValueOnce(new Error("not supported"));
     const getDeviceDetailsDecrypted = jest.fn().mockResolvedValue({ devices: [{ actions: [] }] });
     const getRomVersionsDecrypted = jest.fn().mockResolvedValue({ rom_versions: [] });
+    const getRomVersionDecrypted = jest.fn().mockResolvedValue({
+      outcome: "accepted", httpStatus: 200, vendorCode: 0, data: { rom_versions: [] },
+    });
     (transition as any).megaLoggedIn = true;
     (transition as any).writeMegaStatus = jest.fn();
     (transition as any).nativeInventory = {
@@ -85,6 +93,7 @@ describe("native Mega inventory augmentation", () => {
       getProductDataPointsDecrypted,
       getDeviceDetailsDecrypted,
       getRomVersionsDecrypted,
+      getRomVersionDecrypted,
     }));
 
     await transition.refreshProductDataPointCatalogs();
@@ -95,6 +104,10 @@ describe("native Mega inventory augmentation", () => {
     expect(getRomVersionsDecrypted).toHaveBeenCalledWith([
       { device_type: "T87A0_ota", device_sn: "display", category: "eufy_home" },
     ]);
+    expect(getRomVersionDecrypted).toHaveBeenCalledTimes(1);
+    expect(mockLogger.info).toHaveBeenCalledWith("E10 targeted OTA metadata result", {
+      outcome: "empty", httpStatus: 200, vendorCode: 0, recordCount: 0, packageOffered: false,
+    });
     expect(mockLogger.info).toHaveBeenCalledWith(expect.stringContaining("catalog scan complete"), {
       attempted: 3,
       requests: 3,
@@ -146,6 +159,70 @@ describe("native Mega inventory augmentation", () => {
 });
 
 describe("E10 OTA diagnostics", () => {
+  it("passes a package from the exact targeted response to the saver even if the batch call fails", async () => {
+    const transition = new MegaTransition(host);
+    const fullPackage = { file_path: "https://www.eufy.com/private.zip?secret=value", file_size: 8 };
+    (transition as any).megaLoggedIn = true;
+    (transition as any).nativeInventory = { devices: [{ device_model: "T87A0", device_sn: "display" }] };
+    (transition as any).writeMegaStatus = jest.fn();
+    (transition as any).saveE10Firmware = jest.fn().mockResolvedValue({
+      enabled: true, packageAvailable: true, downloaded: true,
+    });
+    (transition as any).getMegaApi = jest.fn(async () => ({
+      getRomVersionDecrypted: jest.fn().mockResolvedValue({
+        outcome: "accepted", httpStatus: 200, vendorCode: 0,
+        data: { rom_versions: [
+          { rom_version_name: "V2.3.00", full_package: fullPackage },
+          { device_sn: "other-display", rom_version_name: "V9.0", full_package: fullPackage },
+        ] },
+      }),
+      getRomVersionsDecrypted: jest.fn().mockRejectedValue(new Error("private response")),
+      getProductDataPointsDecrypted: jest.fn().mockResolvedValue([]),
+    }));
+    await transition.refreshProductDataPointCatalogs();
+    expect((transition as any).saveE10Firmware).toHaveBeenCalledWith([
+      { device_type: "T87A0_ota", rom_version_name: "V2.3.00", full_package: fullPackage },
+    ]);
+    expect((transition as any).writeMegaStatus).toHaveBeenCalledWith(expect.objectContaining({
+      e10TargetedOta: { outcome: "records", httpStatus: 200, vendorCode: 0, recordCount: 1, packageOffered: true },
+      ota: expect.objectContaining({ unavailable: true }),
+    }));
+    expect(JSON.stringify((transition as any).writeMegaStatus.mock.calls)).not.toContain("secret=value");
+  });
+
+  it("saves the download only after the vendor size and MD5 match", async () => {
+    const root = mkdtempSync(join(tmpdir(), "e10-ota-"));
+    const bytes = "synthetic-firmware";
+    const digest = (algorithm: string) => createHash(algorithm).update(bytes).digest("hex");
+    const url = "https://updates.eufy.com/test-file.zip";
+    const response = () => {
+      const body = new Response(bytes);
+      Object.defineProperty(body, "url", { value: url });
+      return body;
+    };
+    const fetch = jest.spyOn(globalThis, "fetch").mockImplementation(async () => response());
+    try {
+      const transition = new MegaTransition({
+        ...host, config: { ...host.config, firmwareResearch: true, firmwareResearchDir: root },
+      });
+      const packageFor = (version: string, md5: string) => [{
+        device_type: "T87A0_ota", rom_version_name: version,
+        full_package: { file_path: url, file_size: bytes.length, file_md5: md5 },
+      }];
+      await expect((transition as any).saveE10Firmware(packageFor("invalid", "0".repeat(32))))
+        .rejects.toThrow("MD5 verification failed");
+      expect(existsSync(join(root, "T87A0", "T87A0-invalid.zip"))).toBe(false);
+      expect(existsSync(join(root, "T87A0", "T87A0-invalid.zip.part"))).toBe(false);
+      await expect((transition as any).saveE10Firmware(packageFor("test", digest("md5")))).resolves.toMatchObject({
+        downloaded: true, sha256: digest("sha256"), vendorSizeVerified: true, vendorMd5Verified: true,
+      });
+      expect(readFileSync(join(root, "T87A0", "T87A0-test.zip"), "utf8")).toBe(bytes);
+    } finally {
+      fetch.mockRestore();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("prefers the targeted response and retains only safe package metadata", () => {
     const result = summarizeE10OtaRecords(
       [
