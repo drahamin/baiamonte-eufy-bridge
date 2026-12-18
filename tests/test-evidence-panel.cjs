@@ -8,11 +8,11 @@ const createdUrls = [], revokedUrls = [];
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../custom_components/eufy_security/www/evidence-panel.js"), "utf8"), {
   HTMLElement: class { attachShadow() {} },
   customElements: { define(_name, type) { Panel = type; } }, Date, Map, Set,
-  AbortController,
+  AbortController, setTimeout, clearTimeout, setInterval, clearInterval,
   URL: {createObjectURL() { const url = `blob:fixture-${createdUrls.length}`; createdUrls.push(url); return url; },
     revokeObjectURL(url) { revokedUrls.push(url); }},
   document: {addEventListener() {}, removeEventListener() {}, createElement(tag) {
-    return {tag, pause() { this.paused = true; }, removeAttribute(key) { delete this[key]; }, load() {}};
+    return {tag, addEventListener(_type, handler) { this.onError = handler; }, replaceWith(...nodes) { this.parentElement.replaceChildren(...nodes); }, pause() { this.paused = true; }, removeAttribute(key) { delete this[key]; }, load() {}};
   }},
 });
 
@@ -224,4 +224,74 @@ test("busy evidence reads retain the last success and show a retry status", () =
  const html=panel.connectorMarkup({connector:{transport:"native",read_ms:5000},last_attempt_status:"busy",last_read_at:"2026-01-01T00:00:00Z"});
  assert.match(html,/HomeBase is busy/);assert.match(html,/previous successful read is retained/);assert.match(html,/retry shortly/);
  assert.doesNotMatch(html,/latest read failed/);
+});
+
+function liveFixture(camera, start = async () => {}) {
+  const panel = new Panel();
+  const entity = "camera.test";
+  const calls = [];
+  const still = {};
+  const preview = {
+    isConnected: true, childNodes: [still], querySelector() { return null; },
+    replaceChildren(...children) {
+      this.childNodes = children;
+      for (const child of children) child.parentElement = this;
+    },
+  };
+  const button = { closest: () => ({ querySelector: () => preview }) };
+  panel.liveLimit = () => 4;
+  panel._hass = {states: {[entity]: camera}, async callService(domain, service, _data, target) {
+    calls.push([domain, service, target.entity_id]);
+    if (service.startsWith("start_")) await start();
+  }};
+  return {panel, entity, calls, button, preview, still};
+}
+
+test("the GUI selects configured native RTSP and stops the same transport", async () => {
+  const {panel, entity, calls, button, preview, still} = liveFixture({
+    state: "idle", attributes: {access_token: "fixture", native_rtsp_live_ready: true},
+  });
+  await panel.startLive(entity, button);
+  assert.match(button.textContent, /Connecting/);
+  const image = preview.childNodes[0];
+  assert.match(image.src, /live_only=1/);
+  await panel.stopLive(entity);
+  assert.deepEqual(calls.map(call => call[1]), ["start_rtsp_livestream", "stop_rtsp_livestream"]);
+  assert.equal(preview.childNodes[0], still);
+});
+
+test("closing the GUI during a pending P2P start releases it without opening the player", async () => {
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const {panel, entity, calls, button, preview, still} = liveFixture({
+    state: "idle", attributes: {access_token: "fixture"},
+  }, () => pending);
+  const opening = panel.startLive(entity, button);
+  await panel.stopAllLive();
+  finish();
+  await opening;
+  assert.deepEqual(calls.map(call => call[1]), ["start_p2p_livestream", "stop_p2p_livestream"]);
+  assert.equal(preview.childNodes[0], still);
+  assert.equal(panel._liveCameras.size, 0);
+});
+
+test("an existing camera stream can be viewed without starting or stopping it", async () => {
+  const {panel, entity, calls, button} = liveFixture({
+    state: "streaming", attributes: {access_token: "fixture"},
+  });
+  await panel.startLive(entity, button);
+  await panel.stopLive(entity);
+  assert.equal(calls.length, 0);
+});
+
+test("a broken live proxy restores the saved picture and stops its owned session", async () => {
+  const {panel, entity, calls, button, preview, still} = liveFixture({
+    state: "idle", attributes: {access_token: "fixture", native_rtsp_live_ready: false},
+  });
+  await panel.startLive(entity, button);
+  preview.childNodes[0].onError();
+  await new Promise(setImmediate);
+  assert.deepEqual(calls.map(call => call[1]), ["start_p2p_livestream", "stop_p2p_livestream"]);
+  assert.equal(preview.childNodes[0], still);
+  assert.match(button.textContent, /No live video/);
 });
