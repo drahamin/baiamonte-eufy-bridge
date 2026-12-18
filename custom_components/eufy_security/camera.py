@@ -9,6 +9,7 @@ import logging
 from collections import deque
 from datetime import datetime, timedelta, timezone
 
+from aiohttp.web import HTTPServiceUnavailable
 from haffmpeg.camera import CameraMjpeg
 from homeassistant.components import ffmpeg
 from homeassistant.components.camera import Camera, CameraEntityFeature
@@ -253,6 +254,8 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
             raise ServiceValidationError("Camera preview is already reserved")
         stream_source = await self.stream_source()
         if stream_source is None:
+            if request.query.get("live_only") == "1":
+                raise HTTPServiceUnavailable(text="No active video source")
             return await super().handle_async_mjpeg_stream(request)
         stream = None
         relay_task = self.product.stream_future
@@ -329,6 +332,13 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         controls that the connected camera does not advertise.
         """
         commands = set(self.product.commands or [])
+        station_serial = self.product.properties.get("stationSerialNumber")
+        native_rtsp_ready = (
+            self.product.model == "T8423"
+            and station_serial in (None, "", self.product.serial_no)
+            and self.product.is_rtsp_enabled is True
+            and bool(self.product.rtsp_stream_url)
+        )
         snapshot_updated_at = self.product.image_last_updated
         snapshot_source = getattr(self.product, "snapshot_source", None)
         snapshot = product_snapshot_bytes(self.product, self._last_image)
@@ -346,6 +356,7 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
                 "received" if "push_event" in str(snapshot_source) else
                 "capture" if "live_capture" in str(snapshot_source) else "event_record"
             ),
+            "native_rtsp_live_ready": native_rtsp_ready,
             "snapshot_available": snapshot is not None,
             "snapshot_refresh_managed": bool(getattr(self.coordinator, "snapshot_refresh_managed", False)),
             "snapshot_refresh_needed": snapshot_needs_recovery(
@@ -360,7 +371,7 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
                 "streaming": bool(
                     {"start_livestream", "stop_livestream"} & commands
                 ),
-                "rtsp": bool(
+                "rtsp": native_rtsp_ready or bool(
                     {"start_rtsp_livestream", "stop_rtsp_livestream"} & commands
                 ),
                 "ptz": "pan_and_tilt" in commands,

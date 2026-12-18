@@ -1,3 +1,8 @@
+## 9.6.95 — Verify video in the camera panel
+
+- Prefer native RTSP for a standalone T8423 only when Home Assistant has an enabled device-reported source.
+- Wait for the live player to decode an image. Restore the saved still and stop the session started by the panel if the preview fails or closes.
+
 ## 9.6.94 — Play already cached event recordings
 
 - Offer a distinct authenticated cache-only route for validated saved MP4s. Cached playback never starts a station recording request, and a missing exact event returns unavailable.

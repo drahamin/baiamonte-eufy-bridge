@@ -12,8 +12,7 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
     this._rendered = false;
     this._objectUrls = [];
     this._savedVideos = new Map();
-    this._liveCameras = new Set();
-    this._liveTimers = new Map();
+    this._liveCameras = new Map();
     this._visibilityHandler = () => {
       if (document.hidden) void this.stopAllLive();
     };
@@ -94,32 +93,37 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
     return window.matchMedia("(max-width: 900px)").matches ? 1 : 4;
   }
 
-  async stopLive(entityId, button = null, preview = null) {
-    if (!this._liveCameras.has(entityId)) return;
-    if (button) {
-      button.disabled = true;
-      button.textContent = "Stopping…";
-    }
-    const timer = this._liveTimers.get(entityId);
-    if (timer) clearTimeout(timer);
-    this._liveTimers.delete(entityId);
-    this._liveCameras.delete(entityId);
+  async stopLive(entityId, button = null, preview = null, failed = false) {
+    const session = this._liveCameras.get(entityId);
+    if (!session || session.stopping) return;
+    session.cancelled = true;
+    clearInterval(session.firstFrameCheck);
+    clearTimeout(session.timer);
+    session.image?.removeAttribute("src");
+    if (!session.started) return; // The pending start will run cleanup when it settles.
+    session.stopping = true;
+    button ||= session.button;
+    preview ||= session.preview;
+    button.disabled = true;
+    button.textContent = "Stopping…";
     try {
-      await this._hass?.callService("eufy_security", "stop_p2p_livestream", {}, { entity_id: entityId });
-    } catch (_error) {
-      // The bridge may already have stopped an expired P2P session.
-    } finally {
-      if (preview) preview.innerHTML = '<span class="camera-placeholder">Camera idle</span>';
-      if (button) {
-        button.textContent = "Live";
-        button.disabled = false;
+      if (session.owned) {
+        await session.hass.callService("eufy_security", `stop_${session.transport}_livestream`, {}, { entity_id: entityId });
       }
+    } catch {
+      // The bridge may already have stopped an expired session.
+    } finally {
+      this._liveCameras.delete(entityId);
+      if (session.image?.parentElement === preview) {
+        session.image.replaceWith(...session.saved);
+      }
+      button.textContent = failed ? "No live video — retry" : "Live";
+      button.disabled = false;
     }
   }
 
   async stopAllLive() {
-    const active = [...this._liveCameras];
-    await Promise.allSettled(active.map((entityId) => this.stopLive(entityId)));
+    await Promise.allSettled([...this._liveCameras.keys()].map((id) => this.stopLive(id)));
   }
 
   async loadEvents() {
@@ -390,13 +394,14 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
 
   async startLive(entityId, button) {
     const preview = button.closest(".camera")?.querySelector(".camera-preview");
+    if (!preview) return;
     if (this._liveCameras.has(entityId)) {
       await this.stopLive(entityId, button, preview);
       return;
     }
     const limit = this.liveLimit();
     if (limit === 1 && this._liveCameras.size) await this.stopAllLive();
-    if (this._liveCameras.size >= limit) {
+    if (this._liveCameras.has(entityId) || this._liveCameras.size >= limit) {
       button.textContent = `${limit} live feed${limit === 1 ? "" : "s"} maximum`;
       return;
     }
@@ -407,33 +412,62 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
       }, 2000);
       return;
     }
-    const token = this._hass.states[entityId]?.attributes?.access_token;
+    const hass = this._hass;
+    const camera = hass.states[entityId];
+    const token = camera?.attributes?.access_token;
     if (!token) {
       button.textContent = "Live token unavailable";
       return;
     }
+    const session = {
+      hass, button, preview,
+      owned: camera.state !== "streaming",
+      transport: camera.attributes.native_rtsp_live_ready === true ? "rtsp" : "p2p",
+    };
+    this._liveCameras.set(entityId, session);
     button.disabled = true;
     button.textContent = "Starting…";
     try {
-      await this._hass.callService("eufy_security", "start_p2p_livestream", {}, { entity_id: entityId });
-      this._liveCameras.add(entityId);
+      if (session.owned) {
+        await hass.callService("eufy_security", `start_${session.transport}_livestream`, {}, { entity_id: entityId });
+      }
+      session.started = true;
+      if (session.cancelled || !preview.isConnected || document.hidden) {
+        await this.stopLive(entityId);
+        return;
+      }
+
       const image = document.createElement("img");
-      image.alt = this._hass.states[entityId]?.attributes?.friendly_name || entityId;
-      image.src = `/api/camera_proxy_stream/${encodeURIComponent(entityId)}?token=${encodeURIComponent(token)}`;
-      preview.replaceChildren(...[preview.querySelector(".snapshot-status"), image].filter(Boolean));
-      button.textContent = "Stop";
-      this._liveTimers.set(entityId, setTimeout(() => {
-        const card = [...this.shadowRoot.querySelectorAll(".camera")]
-          .find((item) => item.dataset.entity === entityId);
-        void this.stopLive(
-          entityId,
-          card?.querySelector(".live-button") || null,
-          card?.querySelector(".camera-preview") || null,
-        );
-      }, 5 * 60 * 1000));
+      image.alt = camera.attributes.friendly_name || entityId;
+      session.image = image;
+      const status = preview.querySelector(".snapshot-status");
+      session.saved = [...preview.childNodes].filter((node) => node !== status);
+      const fail = () => {
+        if (this._liveCameras.get(entityId) === session) void this.stopLive(entityId, button, preview, true);
+      };
+      const confirmFrame = () => {
+        if (session.cancelled || !image.naturalWidth) return;
+        clearInterval(session.firstFrameCheck);
+        clearTimeout(session.timer);
+        button.textContent = "Stop";
+        session.timer = setTimeout(() => void this.stopLive(entityId), 5 * 60 * 1000);
+      };
+      image.addEventListener("error", fail, {once: true});
+      session.firstFrameCheck = setInterval(confirmFrame, 250);
+      session.timer = setTimeout(fail, 15000);
+      button.textContent = "Connecting — click to stop";
+      preview.replaceChildren(...[status, image].filter(Boolean));
+      image.src = `/api/camera_proxy_stream/${encodeURIComponent(entityId)}?live_only=1&token=${encodeURIComponent(token)}`;
     } catch (error) {
+      if (session.started) {
+        await this.stopLive(entityId, button, preview, true);
+        return;
+      }
+      this._liveCameras.delete(entityId);
       button.textContent = "Live failed — retry";
-      preview.innerHTML = `<span class="camera-placeholder">${esc(error?.message || "Camera did not deliver media")}</span>`;
+      if (!session.cancelled && preview.isConnected) {
+        button.title = error?.message || "Camera did not deliver media";
+      }
     } finally {
       button.disabled = false;
     }
