@@ -1,3 +1,17 @@
+## 1.6.209 — Recognize the E10 reason-only OTA reply
+
+- Treat a successful E10 reply containing only a string reason as a response without a package offer. Preserve the reason field's type for diagnostics and omit its value.
+
+## 1.6.208 — Describe and read E10 OTA reply envelopes
+
+- Report only bounded field names and types from the decrypted targeted OTA reply. Distinguish missing response data and empty objects from unrecognized replies.
+- Resolve supported OTA records nested in Mega's data, result, and payload envelopes. Continue checking exact-device scope before saving a package.
+
+## 1.6.207 — Report the targeted E10 firmware lookup
+
+- Report the targeted Smart Display E10 OTA result separately from the batch lookup, including available HTTP and vendor status codes and whether an exact-device package was offered.
+- Save offered full E10 firmware packages without installing them. Report the file SHA-256 and whether the vendor-provided size and MD5 matched.
+
 ## 1.6.206 — Keep the Guest push listener active between updates
 
 - Add an opt-in continuous listener mode. Keep a registered connection past the diagnostic window and recover from disconnects with backoff, while preserving the one-shot saved-file test and exact Guest scope.
