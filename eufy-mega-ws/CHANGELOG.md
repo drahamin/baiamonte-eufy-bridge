@@ -1,3 +1,7 @@
+## 1.6.212 — Use HomeBase Pro WebRTC for T8419 live preview
+
+Route T8419 cameras paired with HomeBase Pro through one bounded WebRTC worker for live preview. Use the existing HomeBase slot checks and redacted video diagnostics.
+
 ## 1.6.211 — Preserve Back Patio live video through resolution changes
 
 - Keep the HomeBase Pro T8417 live stream open when packet dimensions change within the same codec.

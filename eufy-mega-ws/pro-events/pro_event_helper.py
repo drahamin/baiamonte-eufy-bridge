@@ -1375,7 +1375,7 @@ class LiveCollector(SnapshotCollector):
         self.first_frame = asyncio.Event()
         self.pending = bytearray()
         self.video_profile = None
-        self.allow_resolution_change = config.get("cameraModel") == "T8417"
+        self.allow_resolution_change = config.get("cameraModel") in {"T8417", "T8419"}
         self.resolution_changed = False
         self.profile_rejected = False
 
@@ -1781,9 +1781,8 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
     ice_established = False
     selected_local_type = selected_remote_type = 0
     t8173_still = isinstance(collector, SnapshotCollector) and config.get("cameraModel") == "T8173"
-    portal_relay = t8173_still or (
-        isinstance(collector, LiveCollector) and config.get("cameraModel") == "T8417"
-    )
+    portal_live = isinstance(collector, LiveCollector) and config.get("cameraModel") in {"T8417", "T8419"}
+    portal_relay = t8173_still or portal_live
     remote_hangup = False
     recording_remote_counts = {
         f"remote_{source}_{kind}": 0
@@ -2125,7 +2124,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                             relay_only = portal_relay or (prefer_tcp_relay and isinstance(collector, RecordingCollector))
                             if relay_only:
                                 if not relay_granted:
-                                    operation = "T8417 live" if isinstance(collector, LiveCollector) else (
+                                    operation = "live video" if portal_live else (
                                         "T8173 still" if t8173_still else "saved-playback"
                                     )
                                     raise RuntimeError(f"HomeBase Pro did not grant a {operation} relay")
@@ -2222,7 +2221,7 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                     local_type, remote_type = selected_datachannel_pair(peer)
                     if local_type:
                         selected_local_type, selected_remote_type = local_type, remote_type
-                phase = "live" if isinstance(collector, LiveCollector) and config.get("cameraModel") == "T8417" else "snapshot"
+                phase = "live" if portal_live else "snapshot"
                 marker = "Pro web live diagnostics: " if phase == "live" else "Pro snapshot diagnostics: "
                 log(marker + json.dumps({"phase": phase, "counts": {
                     "signalling_authorized": int(signalling_authorized),
@@ -2407,7 +2406,7 @@ async def run_with_native(config: dict[str, Any]) -> dict[str, Any]:
             raise RuntimeError("Native RTC still route unavailable")
         import sys
         return await load_native_runner(still=True)(config, sys.modules[__name__])
-    if config.get("mode") == "live" and config.get("cameraModel") == "T8417":
+    if config.get("mode") == "live" and config.get("cameraModel") in {"T8417", "T8419"}:
         # UDP nominated a relay pair, but the default ClientHello did not
         # complete DTLS. Use the smaller 1.2 handshake on this one live call.
         token = _pro_dtls12.set(True)

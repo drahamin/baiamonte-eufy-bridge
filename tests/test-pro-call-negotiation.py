@@ -754,7 +754,8 @@ def make_callback(collector, portal_relay=False):
     assert relayed.starts == 1
 
 
-def test_t8417_live_failure_does_not_start_another_transport():
+@pytest.mark.parametrize("model", ["T8417", "T8419"])
+def test_pro_portal_live_failure_does_not_start_another_transport(model):
     async def exercise():
         calls = []
         dtls12 = ContextVar("test_live_dtls12", default=False)
@@ -764,7 +765,7 @@ def test_t8417_live_failure_does_not_start_another_transport():
             raise TimeoutError("fixture")
 
         async def unexpected(*args, **kwargs):
-            pytest.fail("T8417 live attempted a fallback")
+            pytest.fail("Pro portal live attempted a fallback")
 
         namespace = dict(
             Any=object, os=SimpleNamespace(environ={}), run=run,
@@ -772,7 +773,7 @@ def test_t8417_live_failure_does_not_start_another_transport():
         )
         entry = next(node for node in TREE.body if getattr(node, "name", "") == "run_with_native")
         exec(compile(ast.Module(body=[entry], type_ignores=[]), str(PATH), "exec"), namespace)
-        config = {"mode": "live", "cameraModel": "T8417", "nativeLive": True}
+        config = {"mode": "live", "cameraModel": model, "nativeLive": True}
         with pytest.raises(TimeoutError, match="fixture"):
             await namespace["run_with_native"](config)
         assert calls == [(config, "scall", True)]

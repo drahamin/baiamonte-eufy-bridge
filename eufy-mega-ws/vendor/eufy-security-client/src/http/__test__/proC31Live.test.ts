@@ -192,7 +192,7 @@ it("cancelled wait never claims the slot or releases a newer reservation", async
   expect(station.proLiveWaitingForRead).toBe(false);
 });
 
-it("routes a T8417 bound to HomeBase Pro through one web worker even when C31 native is enabled", () => {
+it.each(["T8417", "T8419"])("routes a %s bound to HomeBase Pro through one web worker with C31 native enabled", (model) => {
   const previousHelper = process.env.BAIAMONTE_PRO_EVENT_HELPER;
   const previousNative = process.env.BAIAMONTE_PRO_C31_NATIVE_LIVE;
   process.env.BAIAMONTE_PRO_EVENT_HELPER = "/helper.py";
@@ -215,7 +215,7 @@ it("routes a T8417 bound to HomeBase Pro through one web worker even when C31 na
   };
   const camera = {
     getStationSerial: () => "T9000FIXTURE",
-    getModel: () => "T8417",
+    getModel: () => model,
     getChannel: () => 4,
     getRawDevice: () => ({ member: {} }),
     hasCommand: () => true,
@@ -224,7 +224,7 @@ it("routes a T8417 bound to HomeBase Pro through one web worker even when C31 na
     Station.prototype.startLivestream.call(station as never, camera as never);
     expect(spawn).toHaveBeenCalledTimes(1);
     const input = JSON.parse(child.stdin.end.mock.calls[0][0]);
-    expect(input).toMatchObject({ mode: "live", stationSn: "T9000FIXTURE", cameraModel: "T8417", cameraChannel: 4 });
+    expect(input).toMatchObject({ mode: "live", stationSn: "T9000FIXTURE", cameraModel: model, cameraChannel: 4 });
     expect(input).not.toHaveProperty("c31OfferRecovery");
     expect(station.api.getNativeRtcRecord).not.toHaveBeenCalled();
     child.emit("close", 1);
