@@ -108,7 +108,9 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
     button.textContent = "Stopping…";
     try {
       if (session.owned) {
-        await session.hass.callService("eufy_security", `stop_${session.transport}_livestream`, {}, { entity_id: entityId });
+        const service = session.attempt ? "stop_owned_preview" : `stop_${session.transport}_livestream`;
+        const data = session.attempt ? { attempt_id: session.attempt } : {};
+        await session.hass.callService("eufy_security", service, data, { entity_id: entityId });
       }
     } catch {
       // The bridge may already have stopped an expired session.
@@ -424,12 +426,19 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
       owned: camera.state !== "streaming",
       transport: camera.attributes.native_rtsp_live_ready === true ? "rtsp" : "p2p",
     };
+    if (session.owned && hass.user?.is_admin && camera.attributes.model === "T8173" &&
+        camera.attributes.station_model === "T9000") {
+      session.attempt = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+        (byte) => byte.toString(16).padStart(2, "0")).join("");
+    }
     this._liveCameras.set(entityId, session);
     button.disabled = true;
     button.textContent = "Starting…";
     try {
       if (session.owned) {
-        await hass.callService("eufy_security", `start_${session.transport}_livestream`, {}, { entity_id: entityId });
+        const service = session.attempt ? "start_owned_preview" : `start_${session.transport}_livestream`;
+        const data = session.attempt ? { attempt_id: session.attempt } : {};
+        await hass.callService("eufy_security", service, data, { entity_id: entityId });
       }
       session.started = true;
       if (session.cancelled || !preview.isConnected || document.hidden) {
@@ -454,10 +463,11 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
       };
       image.addEventListener("error", fail, {once: true});
       session.firstFrameCheck = setInterval(confirmFrame, 250);
-      session.timer = setTimeout(fail, 15000);
+      session.timer = setTimeout(fail, session.attempt ? 18000 : 15000);
       button.textContent = "Connecting — click to stop";
       preview.replaceChildren(...[status, image].filter(Boolean));
-      image.src = `/api/camera_proxy_stream/${encodeURIComponent(entityId)}?live_only=1&token=${encodeURIComponent(token)}`;
+      const attempt = session.attempt ? `&attempt_id=${session.attempt}` : "";
+      image.src = `/api/camera_proxy_stream/${encodeURIComponent(entityId)}?live_only=1&token=${encodeURIComponent(token)}${attempt}`;
     } catch (error) {
       if (session.started) {
         await this.stopLive(entityId, button, preview, true);

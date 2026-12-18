@@ -1305,3 +1305,50 @@ def test_explicit_mjpeg_live_request_does_not_fall_back_to_a_saved_still():
             await handle(camera, SimpleNamespace(query={"live_only": "1"}))
 
     asyncio.run(verify())
+
+
+def test_direct_t8173_preview_claims_an_exclusive_stream_without_a_network_relay():
+    from collections import deque
+
+    async def exercise():
+        class Input:
+            def __init__(self, attempt):
+                self.attempt = attempt
+                self.feed = Mock()
+
+        attempt = "a" * 32
+        provider = SimpleNamespace(P2P="p2p")
+        status = SimpleNamespace(PREPARING="preparing", STREAMING="streaming", IDLE="idle")
+        scope = dict(asyncio=asyncio, StreamProvider=provider, StreamStatus=status,
+                     OwnedPreviewInput=Input, Event=object)
+        path = "custom_components/eufy_security/eufy_security_api/camera.py"
+        start = method(path, "start_livestream", scope)
+        receive = method(path, "_handle_livestream_video_data_received", scope)
+        lookup = method(path, "owned_preview_input", scope)
+        product = SimpleNamespace(
+            _stream_start_lock=asyncio.Lock(), _stream_generation=7, _p2p_start_attempt=None,
+            _p2p_start_failed=False,
+            stream_status=status.PREPARING, p2p_started_event=asyncio.Event(),
+            video_queue=deque(), p2p_streamer=SimpleNamespace(start=AsyncMock()),
+            _initiate_start_stream=AsyncMock(return_value=True),
+        )
+
+        assert await start(product, direct_attempt=attempt)
+        product._initiate_start_stream.assert_awaited_once_with(provider.P2P, exclusive=True)
+        source = product._owned_preview_input
+        assert source.attempt == attempt
+        product.p2p_streamer.start.assert_not_called()
+        assert product.stream_future is None and product.stream_checker is None
+        assert lookup(product, "b" * 32) is None
+        assert lookup(product, attempt) is source
+
+        packet = SimpleNamespace(data={"buffer": {"data": [0, 0, 1, 103]},
+                                       "metadata": {"videoCodec": "H264"}})
+        await receive(product, packet)
+        source.feed.assert_not_called()
+        product.p2p_started_event.set()
+        await receive(product, packet)
+        source.feed.assert_called_once_with([0, 0, 1, 103], "H264")
+        assert not product.video_queue
+
+    asyncio.run(exercise())

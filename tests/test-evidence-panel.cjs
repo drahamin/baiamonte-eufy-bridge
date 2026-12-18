@@ -9,6 +9,7 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../custom_components/eu
   HTMLElement: class { attachShadow() {} },
   customElements: { define(_name, type) { Panel = type; } }, Date, Map, Set,
   AbortController, setTimeout, clearTimeout, setInterval, clearInterval,
+  crypto: require("node:crypto").webcrypto,
   URL: {createObjectURL() { const url = `blob:fixture-${createdUrls.length}`; createdUrls.push(url); return url; },
     revokeObjectURL(url) { revokedUrls.push(url); }},
   document: {addEventListener() {}, removeEventListener() {}, createElement(tag) {
@@ -294,4 +295,25 @@ test("a broken live proxy restores the saved picture and stops its owned session
   assert.deepEqual(calls.map(call => call[1]), ["start_p2p_livestream", "stop_p2p_livestream"]);
   assert.equal(preview.childNodes[0], still);
   assert.match(button.textContent, /No live video/);
+});
+
+
+test("paired T8173 admin preview uses the same attempt for start, image and stop", async () => {
+  const {panel, entity, button, preview} = liveFixture({
+    state: "idle", attributes: {access_token: "fixture", model: "T8173", station_model: "T9000"},
+  });
+  const calls = [];
+  panel._hass.user = {is_admin: true};
+  panel._hass.callService = async (_domain, service, data, target) => {
+    calls.push({service, attempt: data.attempt_id, entity: target.entity_id});
+  };
+  await panel.startLive(entity, button);
+  const attempt = calls[0].attempt;
+  assert.match(attempt, /^[a-f0-9]{32}$/);
+  assert.match(preview.childNodes[0].src, new RegExp(`live_only=1.*&attempt_id=${attempt}$`));
+  await panel.stopLive(entity);
+  assert.deepEqual(calls, [
+    {service: "start_owned_preview", attempt, entity},
+    {service: "stop_owned_preview", attempt, entity},
+  ]);
 });
