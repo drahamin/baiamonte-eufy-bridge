@@ -861,15 +861,43 @@ describe("MegaHTTPApi", () => {
         { statusCode: 200, body: JSON.stringify({ code: 0, msg: "ok", data: response }) },
       ]);
 
-      await api.getRomVersionDecrypted({
+      api.setAuth("token", "owner");
+      const result = await api.getRomVersionDecrypted({
         device_type: "T87A0_ota",
         device_sn: "display",
         category: "eufy_home",
       });
 
+      expect(result).toEqual({ outcome: "accepted", httpStatus: 200, vendorCode: 0, data: { rom_version_name: "v1" } });
       const sent = JSON.parse(megaDecrypt(requests.at(-1)!.body!, fakeIdentity().sharedKey));
       expect(sent).toEqual({ device_type: "T87A0_ota", device_sn: "display", category: "eufy_home" });
       expect(requests.at(-1)!.url).toContain("/app/ota/get_rom_version");
+    });
+  });
+
+  describe("targeted ROM outcome", () => {
+    beforeEach(() => {
+      jest.spyOn(MegaHTTPApi.prototype, "keyExchange").mockResolvedValue(fakeIdentity());
+    });
+
+    const display = { device_type: "T87A0_ota", device_sn: "display", category: "eufy_home" };
+
+    it.each([
+      [200, { code: 0, data: { rom_versions: [] } }, { outcome: "accepted", httpStatus: 200, vendorCode: 0, data: { rom_versions: [] } }],
+      [200, { code: 10000, msg: "private response text" }, { outcome: "vendor_error", httpStatus: 200, vendorCode: 10000 }],
+      [503, { code: 12345, msg: "private response text" }, { outcome: "http_error", httpStatus: 503, vendorCode: 12345 }],
+      [200, { data: null }, { outcome: "invalid_reply", httpStatus: 200 }],
+      [200, { code: 0, data: "not-an-encrypted-envelope" }, { outcome: "decode_error", httpStatus: 200, vendorCode: 0 }],
+    ])("retains the outcome and numeric status for HTTP %d", async (statusCode, body, expected) => {
+      const { api } = await makeApi([{ statusCode, body: JSON.stringify(body) }]);
+      api.setAuth("token", "owner");
+      expect(await api.getRomVersionDecrypted(display)).toEqual(expected);
+    });
+
+    it("records the HTTP status of a non-JSON error page", async () => {
+      const { api } = await makeApi([{ statusCode: 502, body: "private error page" }]);
+      api.setAuth("token", "owner");
+      expect(await api.getRomVersionDecrypted(display)).toEqual({ outcome: "http_error", httpStatus: 502 });
     });
   });
 
