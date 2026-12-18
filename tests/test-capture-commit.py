@@ -1307,6 +1307,29 @@ def test_explicit_mjpeg_live_request_does_not_fall_back_to_a_saved_still():
     asyncio.run(verify())
 
 
+def test_owned_c31_mjpeg_uses_direct_encoder_and_requires_the_matching_attempt():
+    async def exercise():
+        handle = method(
+            "custom_components/eufy_security/camera.py", "handle_async_mjpeg_stream",
+            dict(ServiceValidationError=ValueError),
+        )
+        owner = (("admin", "a" * 32), object())
+        camera = SimpleNamespace(
+            _owned_preview=owner, _current_owned_preview=lambda: owner,
+            _is_t8173_on_pro=lambda: False, _is_c31_on_pro=lambda: True,
+            _async_direct_preview=AsyncMock(return_value="multipart"),
+            stream_source=AsyncMock(),
+        )
+        with pytest.raises(ValueError, match="already reserved"):
+            await handle(camera, SimpleNamespace(query={"attempt_id": "b" * 32}))
+        request = SimpleNamespace(query={"attempt_id": owner[0][1]})
+        assert await handle(camera, request) == "multipart"
+        camera._async_direct_preview.assert_awaited_once_with(request, owner)
+        camera.stream_source.assert_not_awaited()
+
+    asyncio.run(exercise())
+
+
 def test_direct_t8173_preview_claims_an_exclusive_stream_without_a_network_relay():
     from collections import deque
 

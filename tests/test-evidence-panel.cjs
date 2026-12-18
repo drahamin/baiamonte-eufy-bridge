@@ -298,22 +298,24 @@ test("a broken live proxy restores the saved picture and stops its owned session
 });
 
 
-test("paired T8173 admin preview uses the same attempt for start, image and stop", async () => {
-  const {panel, entity, button, preview} = liveFixture({
-    state: "idle", attributes: {access_token: "fixture", model: "T8173", station_model: "T9000"},
+for (const model of ["T8173", "T817L"]) {
+  test(`paired ${model} admin preview uses the same attempt for start, image and stop`, async () => {
+    const {panel, entity, button, preview} = liveFixture({
+      state: "idle", attributes: {access_token: "fixture", model, station_model: "T9000"},
+    });
+    const calls = [];
+    panel._hass.user = {is_admin: true};
+    panel._hass.callService = async (_domain, service, data, target) => {
+      calls.push({service, attempt: data.attempt_id, entity: target.entity_id});
+    };
+    await panel.startLive(entity, button);
+    const attempt = calls[0].attempt;
+    assert.match(attempt, /^[a-f0-9]{32}$/);
+    assert.match(preview.childNodes[0].src, new RegExp(`live_only=1.*&attempt_id=${attempt}$`));
+    await panel.stopLive(entity);
+    assert.deepEqual(calls, [
+      {service: "start_owned_preview", attempt, entity},
+      {service: "stop_owned_preview", attempt, entity},
+    ]);
   });
-  const calls = [];
-  panel._hass.user = {is_admin: true};
-  panel._hass.callService = async (_domain, service, data, target) => {
-    calls.push({service, attempt: data.attempt_id, entity: target.entity_id});
-  };
-  await panel.startLive(entity, button);
-  const attempt = calls[0].attempt;
-  assert.match(attempt, /^[a-f0-9]{32}$/);
-  assert.match(preview.childNodes[0].src, new RegExp(`live_only=1.*&attempt_id=${attempt}$`));
-  await panel.stopLive(entity);
-  assert.deepEqual(calls, [
-    {service: "start_owned_preview", attempt, entity},
-    {service: "stop_owned_preview", attempt, entity},
-  ]);
-});
+}

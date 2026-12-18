@@ -253,7 +253,7 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         owner = self._current_owned_preview() if getattr(self, "_owned_preview", None) else None
         if owner is not None and request.query.get("attempt_id") != owner[0][1]:
             raise ServiceValidationError("Camera preview is already reserved")
-        if owner is not None and self._is_t8173_on_pro():
+        if owner is not None and (self._is_t8173_on_pro() or self._is_c31_on_pro()):
             return await self._async_direct_preview(request, owner)
         stream_source = await self.stream_source()
         if stream_source is None:
@@ -293,7 +293,7 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
                 self._schedule_p2p_stream_stop()
 
     async def _async_direct_preview(self, request, owner):
-        """Render an existing owner-bound T8173 preview through the authenticated proxy."""
+        """Render an existing owner-bound HomeBase Pro preview through the authenticated proxy."""
         user_id, attempt = owner[0]
         source = self.product.owned_preview_input(attempt)
         if source is None or source.closed or self._active_proxy_viewers or not self.is_streaming:

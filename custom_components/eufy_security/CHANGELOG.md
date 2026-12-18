@@ -1,3 +1,7 @@
+## 9.6.97 — Use the owned C31 decoder in the camera GUI
+
+- Use the request-owned HomeBase Pro decoder for paired C31 live previews in the Home Assistant camera panel. The camera tile reuses the existing private media queue and closes only its own stream.
+
 ## 9.6.96 — Decode T8173 HomeBase Pro GUI previews directly
 
 - Use the existing authorized preview and local encoder for an administrator’s T8173 preview. Keep live streams scoped to the requesting attempt and stop the source when the GUI closes.
