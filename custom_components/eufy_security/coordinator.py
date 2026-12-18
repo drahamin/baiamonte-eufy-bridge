@@ -59,9 +59,9 @@ from .snapshot import (
     is_valid_snapshot,
     product_snapshot_bytes,
     snapshot_dimensions,
-    snapshot_is_small_motion_cover,
+    scheduled_capture_is_recent,
+    snapshot_capture_interval,
     snapshot_needs_recovery,
-    snapshot_refresh_age,
     snapshot_source_has_capture_time,
 )
 
@@ -695,41 +695,45 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             # AIC index. Neither path starts a livestream.
             await asyncio.sleep(60)
             cycle = 0
+            next_cloud_refresh = 0
             while True:
                 cycle_started = self.hass.loop.time()
-                try:
-                    async with asyncio.timeout(10 * 60):
-                        source = (
-                            "latest" if cycle > 0 and cycle % 4 == 0 else "cloud"
+                if cycle_started >= next_cloud_refresh:
+                    next_cloud_refresh = cycle_started + 30 * 60
+                    try:
+                        async with asyncio.timeout(10 * 60):
+                            source = (
+                                "latest" if cycle > 0 and cycle % 4 == 0 else "cloud"
+                            )
+                            summary = await self.refresh_latest_snapshots(
+                                source=source,
+                                # Long serial-scoped recovery is useful for cameras
+                                # with no pixels, but it must not hold normal event
+                                # freshness behind several sleeping HomeBases.
+                                recover_missing=cycle > 0 and cycle % 12 == 0,
+                            )
+                            _LOGGER.info(
+                                "Non-live Eufy snapshot refresh completed: "
+                                "source=%s updated=%s unchanged=%s indexed=%s",
+                                source,
+                                summary["updated"],
+                                summary["unchanged"],
+                                summary["indexed_events"],
+                            )
+                    except (
+                        asyncio.TimeoutError,
+                        RuntimeError,
+                        WebSocketConnectionException,
+                    ) as exc:
+                        _LOGGER.warning(
+                            "Non-live snapshot refresh was deferred: %s",
+                            type(exc).__name__,
                         )
-                        summary = await self.refresh_latest_snapshots(
-                            source=source,
-                            # Long serial-scoped recovery is useful for cameras
-                            # with no pixels, but it must not hold normal event
-                            # freshness behind several sleeping HomeBases.
-                            recover_missing=cycle > 0 and cycle % 12 == 0,
+                    except Exception as exc:  # Keep the lifecycle worker alive.
+                        _LOGGER.exception(
+                            "Non-live snapshot refresh failed: %s", type(exc).__name__
                         )
-                        _LOGGER.info(
-                            "Non-live Eufy snapshot refresh completed: "
-                            "source=%s updated=%s unchanged=%s indexed=%s",
-                            source,
-                            summary["updated"],
-                            summary["unchanged"],
-                            summary["indexed_events"],
-                        )
-                except (
-                    asyncio.TimeoutError,
-                    RuntimeError,
-                    WebSocketConnectionException,
-                ) as exc:
-                    _LOGGER.warning(
-                        "Non-live snapshot refresh was deferred: %s",
-                        type(exc).__name__,
-                    )
-                except Exception as exc:  # Keep the lifecycle worker alive.
-                    _LOGGER.exception(
-                        "Non-live snapshot refresh failed: %s", type(exc).__name__
-                    )
+                    cycle += 1
                 # A missing cloud index must not prevent a quiet camera's
                 # bounded still from being refreshed independently.
                 try:
@@ -739,8 +743,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                                      captures["attempted"], captures["captured"], captures["deferred"])
                 except Exception as exc:
                     _LOGGER.warning("Snapshot freshness maintenance deferred: %s", type(exc).__name__)
-                cycle += 1
-                await asyncio.sleep(max(60, 30 * 60 - (self.hass.loop.time() - cycle_started)))
+                await asyncio.sleep(max(60, 5 * 60 - (self.hass.loop.time() - cycle_started)))
         except asyncio.CancelledError:
             return
 
@@ -752,12 +755,6 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
     async def _refresh_due_camera_snapshots(self) -> dict:
         """Refresh at most three old stills sequentially, leaving user streams alone."""
         summary = {"attempted": 0, "captured": 0, "deferred": False}
-        # An explicit disconnect invalidates the previous attempt cooldown.
-        # A camera that rejoins can recover on the very next idle pass.
-        for serial in tuple(self._scheduled_snapshot_attempts):
-            device = self.devices.get(serial)
-            if device is None or device.properties.get("connected") is False:
-                self._scheduled_snapshot_attempts.pop(serial)
         if not self.available or self._pro_evidence_lock.locked() or any(
             getattr(device, "stream_status", StreamStatus.IDLE) != StreamStatus.IDLE
             for device in self.devices.values()
@@ -767,47 +764,39 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         now = datetime.now(timezone.utc)
         clock = self.hass.loop.time()
         candidates = []
-        quality_candidates = []
         for refresh in self.camera_snapshot_refreshers:
             product = getattr(getattr(refresh, "__self__", None), "product", None)
             if product is None or self.devices.get(product.serial_no) is not product:
                 continue
+            metadata = getattr(product, "metadata", None)
             if (product.properties.get("connected") is False or product.properties.get("enabled") is False
-                    or not background_capture_has_power(product.properties)):
+                    or not background_capture_has_power(product.properties, metadata)):
                 continue
+            interval = snapshot_capture_interval(product.properties, metadata)
             last_attempt = self._scheduled_snapshot_attempts.get(product.serial_no)
-            if last_attempt is not None and clock - last_attempt < 2 * 60 * 60:
+            if last_attempt is not None and clock - last_attempt < interval.total_seconds():
                 continue
             updated = getattr(product, "image_last_updated", None)
-            if isinstance(updated, datetime):
-                updated = updated.replace(tzinfo=timezone.utc) if updated.tzinfo is None else updated
+            if isinstance(updated, datetime) and updated.tzinfo is None:
+                updated = updated.replace(tzinfo=timezone.utc)
             source = getattr(product, "snapshot_source", None)
-            frame = product_snapshot_bytes(product)
-            known = isinstance(updated, datetime) and snapshot_source_has_capture_time(source) and is_valid_snapshot(frame)
-            if known and -timedelta(minutes=5) <= now - updated < snapshot_refresh_age(source):
-                if (last_attempt is None or clock - last_attempt >= 18 * 60 * 60) and snapshot_is_small_motion_cover(frame, source):
-                    quality_candidates.append((last_attempt if last_attempt is not None else -1, updated.timestamp(), refresh, product, True))
+            known = isinstance(updated, datetime) and snapshot_source_has_capture_time(source) and is_valid_snapshot(product_snapshot_bytes(product))
+            if known and scheduled_capture_is_recent(source, updated, now, interval):
                 continue
             candidates.append((last_attempt if last_attempt is not None else -1,
-                               updated.timestamp() if known else 0, refresh, product, False))
-        # Give small event covers a turn even while other cameras lack a usable
-        # still. Keep the same total budget and at least two slots for recovery.
+                               updated.timestamp() if known else 0, refresh, product))
         ordered = sorted(candidates, key=lambda value: value[:2])
-        batch = ordered[: 2 if quality_candidates else 3]
+        batch = ordered[:3]
         if batch and all(item[1] == 0 for item in batch):
-            # Keep a turn for a dated but stale still even when several
-            # cameras have no usable image and may be unreachable.
             dated = next((item for item in ordered if item[1] != 0), None)
             if dated is not None:
                 batch[-1] = dated
-        if quality_candidates:
-            batch.append(min(quality_candidates, key=lambda value: value[:2]))
-        for _, _, refresh, product, upgrade_cover in batch:
+        for _, _, refresh, product in batch:
             async with self._snapshot_session_lock:
                 if (self.devices.get(product.serial_no) is not product
                         or product.properties.get("connected") is False
                         or product.properties.get("enabled") is False
-                        or not background_capture_has_power(product.properties)):
+                        or not background_capture_has_power(product.properties, getattr(product, "metadata", None))):
                     continue
                 # A user may open a stream after selection. Never start a background
                 # capture beside it, including on another camera attached to its hub.
@@ -822,8 +811,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                 self._scheduled_snapshot_station = product.properties.get("stationSerialNumber")
                 try:
                     async with asyncio.timeout(125):
-                        options = {"upgrade_cover": True} if upgrade_cover else {}
-                        if await refresh(force=False, **options):
+                        if await refresh(force=False):
                             summary["captured"] += 1
                 except Exception as exc:  # One camera cannot starve the remaining inventory.
                     _LOGGER.warning("Scheduled still capture deferred: %s", type(exc).__name__)

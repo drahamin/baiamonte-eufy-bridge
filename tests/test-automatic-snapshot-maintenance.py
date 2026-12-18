@@ -22,8 +22,8 @@ def harness():
               product_snapshot_bytes=lambda product: product.picture,
               snapshot_source_has_capture_time=lambda source: source in {'capture', 'small_cover', 'scheduled_live_capture'},
               background_capture_has_power=power_snapshot.background_capture_has_power,
-              snapshot_refresh_age=power_snapshot.snapshot_refresh_age,
-              snapshot_is_small_motion_cover=lambda content, source: source == "small_cover",
+              snapshot_capture_interval=power_snapshot.snapshot_capture_interval,
+              scheduled_capture_is_recent=power_snapshot.scheduled_capture_is_recent,
               _LOGGER=logging.getLogger('test'))
     tree = ast.parse((ROOT/'custom_components/eufy_security/coordinator.py').read_text())
     node = next(n for n in ast.walk(tree) if isinstance(n,ast.AsyncFunctionDef) and n.name == '_refresh_due_camera_snapshots')
@@ -51,7 +51,7 @@ def test_attempt_cap_cooldown_and_oldest_first_keep_failed_cameras_from_starving
     async def exercise():
         run,owner,add,calls,clock,api=harness()
         for i in range(6):add(str(i),hours=30-i,result=ValueError('bad frame') if i==0 else False)
-        add('fresh',hours=1,result=True)
+        add('fresh',hours=0.5,source='scheduled_live_capture',result=True)
         add('retired',hours=99,present=False)
         add('offline',hours=99,connected=False)
         result=await run(owner)
@@ -62,8 +62,8 @@ def test_attempt_cap_cooldown_and_oldest_first_keep_failed_cameras_from_starving
         await run(owner)
         assert calls[-3:] == [('3',False),('4',False),('5',False)]
         assert len(calls)==6
-        # Failed devices are eligible again after two hours, rather than forever excluded.
-        clock[0]+=7200
+        # Failed devices are eligible again after one hour, rather than forever excluded.
+        clock[0]+=3600
         await run(owner)
         assert calls[-3:] == [('0',False),('1',False),('2',False)]
     asyncio.run(exercise())
@@ -128,7 +128,7 @@ def test_cloud_failure_does_not_disable_still_maintenance_or_create_extra_worker
             _refresh_due_camera_snapshots=AsyncMock(return_value={'attempted':1,'captured':1,'deferred':False}))
         await ns[node.name](owner)
         owner._refresh_due_camera_snapshots.assert_awaited_once()
-        assert sleep_calls==[60,1800]
+        assert sleep_calls==[60,300]
     asyncio.run(exercise())
 
 
@@ -197,7 +197,7 @@ def test_worker_ownership_is_published_on_start_and_completion_only_to_current_c
     asyncio.run(exercise())
 
 
-def test_critically_low_battery_is_skipped_and_recovers_without_manual_reset():
+def test_battery_cutoff_and_six_hour_rotation():
     async def exercise():
         run,owner,add,calls,clock,*_=harness()
         battery=add("solar",hours=99,result=True)
@@ -206,36 +206,39 @@ def test_critically_low_battery_is_skipped_and_recovers_without_manual_reset():
         assert (await run(owner))["attempted"]==1
         assert calls==[("mains",False)]
         assert "solar" not in owner._scheduled_snapshot_attempts
-        battery.properties["battery"]=11
+        battery.properties["battery"]=60
+        assert (await run(owner))["attempted"]==0
+        battery.properties["battery"]=61
         assert (await run(owner))["captured"]==1
         assert calls[-1]==("solar",False)
+        battery.properties["connected"]=False
+        await run(owner)
+        battery.properties["connected"]=True
+        clock[0]+=6*3600-1
+        await run(owner)
+        assert calls.count(("solar",False))==1
+        clock[0]+=1
+        await run(owner)
+        assert calls.count(("solar",False))==2
     asyncio.run(exercise())
 
 
-def test_power_guard_does_not_treat_unknown_or_invalid_levels_as_dead():
-    for value in (None,"unavailable","unknown",True,-1,101,float("nan")):
-        assert power_snapshot.background_capture_has_power({"battery":value})
-    for value in (0,2,5,10,"5"):
-        assert not power_snapshot.background_capture_has_power({"battery":value})
+def test_power_guard_defers_known_battery_models_with_missing_telemetry():
+    assert power_snapshot.background_capture_has_power({})
+    assert not power_snapshot.background_capture_has_power({}, {"battery": {}})
+    for value in (None, "unavailable", True, -1, 0, 60, 101, float("nan")):
+        assert not power_snapshot.background_capture_has_power({"battery": value})
+    for value in (60.1, "61", 100):
+        assert power_snapshot.background_capture_has_power({"battery": value, "powerSource": 1})
 
 
-def test_small_event_cover_gets_one_slot_and_an_eighteen_hour_cooldown():
+def test_event_cover_does_not_take_the_place_of_a_scheduled_still():
     async def exercise():
-        run, owner, add, calls, clock, *_ = harness()
-        for serial in ('old-a', 'old-b', 'old-c'):
-            add(serial, hours=25, result=True)
-        add('cover-a', hours=1, source='small_cover')
-        add('cover-b', hours=2, source='small_cover')
-        add('already-hd', hours=1)
-        await run(owner)
-        assert calls == [('old-a', False), ('old-b', False), ('cover-b', False, True)]
-        clock[0] += 1800
-        await run(owner)
-        assert calls[-2:] == [('old-c', False), ('cover-a', False, True)]
-        count = len(calls)
-        clock[0] += 1800
-        await run(owner)
-        assert calls[count:] == []
+        run, owner, add, calls, *_ = harness()
+        add("recent cover", hours=0.05, source="small_cover")
+        add("recent live", hours=0.05, source="scheduled_live_capture")
+        assert (await run(owner))["attempted"] == 1
+        assert calls == [("recent cover", False)]
 
     asyncio.run(exercise())
 
@@ -257,28 +260,30 @@ def test_snapshot_quality_detection_checks_pixels_and_keeps_portrait_or_video_un
         assert power_snapshot.snapshot_is_small_motion_cover(output.getvalue(), source) is expected
 
 
-def test_decoded_still_is_due_before_tv_cache_expiry():
+def test_recent_decoded_stills_remain_in_their_rotation_after_restart():
     async def exercise():
         run, owner, add, calls, *_ = harness()
-        add("decoded", hours=13, source="scheduled_live_capture", result=True)
-        add("recent", hours=11, source="scheduled_live_capture")
-        add("recent_cover", hours=13)
-        assert (await run(owner))["captured"] == 1
-        assert calls == [("decoded", False)]
+        add("wired due", hours=1.1, source="scheduled_live_capture", result=True)
+        add("wired current", hours=0.9, source="scheduled_live_capture")
+        add("battery due", hours=6.1, source="scheduled_live_capture", result=True).properties["battery"]=90
+        add("battery current", hours=5.9, source="scheduled_live_capture").properties["battery"]=90
+        assert (await run(owner))["captured"] == 2
+        assert calls == [("battery due", False), ("wired due", False)]
 
     asyncio.run(exercise())
 
 
-def test_camera_can_retry_at_first_regular_pass_after_reconnecting():
+def test_reconnect_does_not_reset_attempt_cooldown():
     async def exercise():
         run, owner, add, calls, clock, _ = harness()
         camera = add("reconnecting", hours=48, result=True)
-        owner._scheduled_snapshot_attempts[camera.serial_no] = clock[0] - 5
+        owner._scheduled_snapshot_attempts[camera.serial_no] = clock[0]
         camera.properties["connected"] = False
         await run(owner)
-        assert not calls
         camera.properties["connected"] = True
-        clock[0] += 1800
+        clock[0] += 3599
+        assert (await run(owner))["attempted"] == 0
+        clock[0] += 1
         assert (await run(owner))["captured"] == 1
         assert calls == [("reconnecting", False)]
 
@@ -307,6 +312,6 @@ def test_unreachable_cameras_without_images_do_not_fill_the_still_batch():
         add("dated-still", hours=72, result=True)
         add("small-cover", hours=1, source="small_cover")
         assert (await run(owner))["captured"] == 1
-        assert calls == [("no-still-0", False), ("dated-still", False), ("small-cover", False, True)]
+        assert calls == [("no-still-0", False), ("no-still-1", False), ("dated-still", False)]
 
     asyncio.run(exercise())

@@ -1,3 +1,8 @@
+## 9.6.98 — Schedule camera stills by power source
+
+- Capture wired cameras hourly and battery or solar cameras every six hours when their battery is above 60%.
+- Record original image dimensions and require native 720p or better for an HD result.
+
 ## 9.6.97 — Use the owned C31 decoder in the camera GUI
 
 - Use the request-owned HomeBase Pro decoder for paired C31 live previews in the Home Assistant camera panel. The camera tile reuses the existing private media queue and closes only its own stream.
