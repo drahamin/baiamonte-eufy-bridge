@@ -10,6 +10,22 @@ RUN npm ci --ignore-scripts --no-audit --no-fund \
     && node_modules/.bin/esbuild src/stream/first-party-ppcs.ts --bundle --platform=node --target=node24 --format=cjs --outfile=/tmp/standalone-reader.cjs \
     && cp node_modules/jpeg-js/LICENSE /tmp/jpeg-js-LICENSE
 
+FROM ghcr.io/home-assistant/base:3.23 AS s100-reader-builder
+RUN apk add --no-cache git nodejs npm
+WORKDIR /build/s100-reader
+RUN git init && git remote add origin https://github.com/mega-yfue/eufy-sdk.git \
+    && git fetch --depth 1 origin 9c2e8daef5c81e6e65e5d259759c8bc3aca4e38c \
+    && git checkout --detach FETCH_HEAD \
+    && test "$(git rev-parse HEAD)" = 9c2e8daef5c81e6e65e5d259759c8bc3aca4e38c
+COPY vendor/s100-reader/timestamp-gap.patch /tmp/s100-gap.patch
+COPY vendor/s100-reader/s100-recording-reader.ts ./src/transport/p2p/s100-recording-reader.ts
+COPY vendor/s100-reader/s100-recording-reader.spec.ts ./src/transport/p2p/__tests__/s100-recording-reader.spec.ts
+RUN git apply /tmp/s100-gap.patch \
+    && npm ci --ignore-scripts --no-audit --no-fund \
+    && npm test -- src/transport/p2p/__tests__/s100-recording-reader.spec.ts src/transport/p2p/__tests__/recording-download.spec.ts \
+    && node_modules/.bin/esbuild src/transport/p2p/s100-recording-reader.ts \
+        --bundle --platform=node --target=node24 --format=cjs --outfile=/tmp/s100-reader.cjs
+
 FROM ghcr.io/home-assistant/base:3.23 AS client-builder
 
 RUN apk add --no-cache nodejs npm
@@ -110,6 +126,8 @@ RUN \
     && rm /tmp/eufy-security-client-4.1.1-mega.110.tgz
 
 COPY --from=standalone-reader-builder /tmp/standalone-reader.cjs /opt/baiamonte-standalone/reader.cjs
+COPY --from=s100-reader-builder /tmp/s100-reader.cjs /opt/baiamonte-standalone/s100-reader.cjs
+COPY --from=s100-reader-builder /build/s100-reader/LICENSE /opt/baiamonte-standalone/s100-reader-LICENSE
 COPY --from=standalone-reader-builder /tmp/jpeg-js-LICENSE /opt/baiamonte-standalone/jpeg-js-LICENSE
 COPY vendor/standalone-playback/ /opt/baiamonte-standalone/
 COPY dashboard/ /opt/baiamonte-eufy-dashboard/

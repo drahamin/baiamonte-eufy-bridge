@@ -107,3 +107,44 @@ export async function standaloneVideoFrames(clip: Buffer) {
   if (!bytes.length) throw new Error("Empty standalone recording");
   return { bytes, codec, fps, width, height };
 }
+
+export interface S100RecordingPeer extends Omit<RecordingPeer, "resolveCipherKey"> {
+  signedInUserId: string;
+  resolveCipherKey(id: number, version: number): Promise<string | undefined>;
+}
+
+export async function readStandaloneS100(peer: S100RecordingPeer, path: string, signal: AbortSignal) {
+  const match = /^\/user_data\/Camera00\/(\d{8})\d{6}\.dat$/.exec(path);
+  if (!match) throw new Error("Invalid standalone S100 recording path");
+  const filename = process.env.BAIAMONTE_S100_RECORDING_MODULE;
+  if (!filename) throw new Error("Standalone S100 recording module is unavailable");
+  const { readS100Recording } = createRequire(__filename)(filename) as {
+    readS100Recording(
+      peer: Omit<S100RecordingPeer, "stationSerial" | "accountId"> & { serial: string; parentSerial: string; ownerId: string },
+      selection: { day: string; path: string },
+      signal: AbortSignal,
+    ): Promise<{ clip: { video: Buffer; codec: string; frames: number; fps: number } }>;
+  };
+  const { stationSerial, accountId, ...session } = peer;
+  const { clip } = await readS100Recording(
+    { ...session, serial: stationSerial, parentSerial: stationSerial, ownerId: accountId },
+    { path, day: match[1] },
+    signal,
+  );
+  signal.throwIfAborted();
+  if (clip.codec !== "h264" || !Buffer.isBuffer(clip.video) || !clip.video.length || clip.video.length > MAX_BYTES ||
+      !Number.isInteger(clip.frames) || clip.frames < 2 || clip.frames > 3600 || !(clip.fps >= 1 && clip.fps <= 60)) {
+    throw new Error("Invalid standalone S100 recording media");
+  }
+  const decoded = await runMedia("ffmpeg", ["-nostdin", "-v", "error", "-xerror", "-err_detect", "explode", "-f", "h264",
+    "-i", "pipe:0", "-map", "0:v:0", "-f", "framehash", "pipe:1"], clip.video);
+  const report = decoded.toString("ascii");
+  const [, w, h] = /^#dimensions 0: (\d+)x(\d+)$/m.exec(report) ?? [];
+  const width = Number(w), height = Number(h);
+  const decodedFrames = report.match(/^0,.*$/gm)?.length ?? 0;
+  if (!(width > 0 && height > 0 && width <= 4096 && height <= 2160) || decodedFrames !== clip.frames) {
+    throw new Error("Invalid standalone S100 decoded picture count or dimensions");
+  }
+  signal.throwIfAborted();
+  return { bytes: clip.video, fps: clip.fps, width, height };
+}

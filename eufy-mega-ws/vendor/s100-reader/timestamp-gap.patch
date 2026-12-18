@@ -1,0 +1,88 @@
+diff --git a/src/core/contracts.ts b/src/core/contracts.ts
+--- a/src/core/contracts.ts
++++ b/src/core/contracts.ts
+@@ -230,6 +230,9 @@
+   missingFrames: number;
+   durationMs: number;
+   fps: number;
++  /** Largest forward gap between emitted picture timestamps, for unnumbered recordings with at least two pictures.
++   *  The timestamps wrap at 32 bits. This covers interior gaps only and cannot detect missing end pictures. */
++  maxPictureGapMs?: number;
+ }
+
+ /**
+diff --git a/src/transport/p2p/recording-download.ts b/src/transport/p2p/recording-download.ts
+--- a/src/transport/p2p/recording-download.ts
++++ b/src/transport/p2p/recording-download.ts
+@@ -470,6 +470,8 @@
+   let sequence = 0;
+   let previous: VideoFrameHeader | undefined;
+   let pictures = 0;
++  let previousPictureStamp: number | undefined;
++  let maxPictureGapMs: number | undefined;
+   for (const { commandId, raw } of frames) {
+     if (commandId === CommandType.CMD_VIDEO_FRAME) {
+       const header = parseVideoFrameHeader(raw);
+@@ -496,6 +498,13 @@
+         video.push(unit.data);
+         if (unit.keyframe) codec ??= sniffAnnexbCodec(unit.data);
+         numbers.add(sequence);
++        if (station.unnumbered) {
++          if (previousPictureStamp !== undefined) {
++            const gap = (unit.sourceTimestamp - previousPictureStamp) >>> 0;
++            maxPictureGapMs = Math.max(maxPictureGapMs ?? 0, gap);
++          }
++          previousPictureStamp = unit.sourceTimestamp;
++        }
+         const stamp = raw.readUIntLE(0x0e, 6);
+         firstStamp ??= stamp;
+         lastStamp = stamp;
+@@ -524,6 +533,7 @@
+     frames: ordered.length,
+     missingFrames,
+     durationMs,
++    ...(maxPictureGapMs === undefined ? {} : { maxPictureGapMs }),
+     fps: durationMs > 0 && span > 0 ? Math.round((span * 100_000) / durationMs) / 100 : 0,
+   };
+ }
+diff --git a/src/transport/p2p/__tests__/recording-download.spec.ts b/src/transport/p2p/__tests__/recording-download.spec.ts
+--- a/src/transport/p2p/__tests__/recording-download.spec.ts
++++ b/src/transport/p2p/__tests__/recording-download.spec.ts
+@@ -265,6 +265,37 @@
+     expect(out.audio).toEqual(adts(180, 1));
+   });
+
++  it("cannot distinguish a missing S100 picture from a lower frame rate", () => {
++    const key = Buffer.alloc(16, 0x45);
++    const keyframe = Buffer.concat([IDR, Buffer.alloc(200, 0x44)]);
++    const frames = [
++      headSealedVideoFrame(keyframe, true, 1_000, key),
++      headSealedVideoFrame(slice(1), false, 1_067, key),
++      headSealedVideoFrame(slice(2), false, 1_133, key),
++      headSealedVideoFrame(keyframe, true, 1_200, key),
++    ];
++    const complete = decodeRecording(frames, S100, undefined, key);
++    const missingInterior = decodeRecording([frames[0]!, frames[2]!, frames[3]!], S100, undefined, key);
++    const missingTail = decodeRecording(frames.slice(0, -1), S100, undefined, key);
++
++    expect(complete).toMatchObject({ frames: 4, missingFrames: 0, durationMs: 200, fps: 15, maxPictureGapMs: 67 });
++    expect(missingInterior).toMatchObject({
++      frames: 3,
++      missingFrames: 0,
++      durationMs: 200,
++      fps: 10,
++      maxPictureGapMs: 133,
++    });
++    expect(missingTail).toMatchObject({
++      frames: 3,
++      missingFrames: 0,
++      durationMs: 133,
++      fps: 15.04,
++      maxPictureGapMs: 67,
++    });
++    expect(decodeRecording(frames.slice(0, 1), S100, undefined, key).maxPictureGapMs).toBeUndefined();
++  });
++
+   it("drops a head-sealed keyframe under another key, without one, or shorter than its sealed head", () => {
+     const key = randomBytes(16);
+     const frames = [

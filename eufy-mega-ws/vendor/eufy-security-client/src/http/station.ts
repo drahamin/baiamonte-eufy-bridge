@@ -1,4 +1,4 @@
-import { standaloneRecordingFailure, standaloneRecordingRoute, standaloneVideoFrames, withStandaloneRecording, type StoredCameraClip } from "./standalone-recording";
+import { readStandaloneS100, standaloneRecordingFailure, standaloneRecordingRoute, standaloneVideoFrames, withStandaloneRecording, type StoredCameraClip } from "./standalone-recording";
 import { StationBusyError } from "../error";
 import { controlWriteSupported } from "./controlSupport";
 import { DatabaseReadWatchdog } from "../p2p/databaseWatchdog";
@@ -252,6 +252,7 @@ export class Station extends TypedEmitter<StationEvents> {
   private proLiveWaitingForRead = false;
   private proLive?: { channel: number; stop: () => void; move?: (direction: PanTiltDirection) => Promise<void> };
   private standaloneRecordingBusy = false;
+  private s100Download?: AbortController;
   private standaloneClips = new Map<string, { record: StoredCameraClip; expires: number }>();
   private mediaOnly = false;
   private mediaStations = new Map<number, Station>();
@@ -1160,6 +1161,7 @@ export class Station extends TypedEmitter<StationEvents> {
   }
 
   public close(): void {
+    this.s100Download?.abort();
     if (this.s380HistoryRead) clearTimeout(this.s380HistoryRead.timer);
     this.s380HistoryRead = undefined;
     this.databaseReadWatchdog?.reset();
@@ -7822,6 +7824,55 @@ export class Station extends TypedEmitter<StationEvents> {
     }, video, Readable.from([]));
   }
 
+  private async downloadS100Recording(device: Device, path: string): Promise<void> {
+    if (device.getSerial() !== this.getSerial() || device.getModel() !== "T84A1" ||
+        device.getChannel() !== 0 || !device.hasCommand(CommandName.DeviceStartDownload)) {
+      throw new Error("Standalone S100 recording requires its own camera and channel");
+    }
+    if (!/^\/user_data\/Camera00\/\d{14}\.dat$/.test(path)) {
+      throw new Error("Invalid standalone S100 recording path");
+    }
+    if (this.s100Download || this.standaloneRecordingBusy || this.mediaStations.size > 0 ||
+        this.p2pSession.isLiveStreaming(0) || this.p2pSession.isDownloading(0)) {
+      throw new StationBusyError();
+    }
+    const { app_conn, p2p_conn, p2p_did, member } = this.rawStation;
+    const userId = this.api.getPersistentData()?.user_id;
+    const connection = app_conn || p2p_conn;
+    if (!userId || userId !== member?.admin_user_id || member.member_type === 2 || !p2p_did || !connection) {
+      throw new Error("Standalone S100 recording requires the signed-in owner");
+    }
+    const attempt = new AbortController();
+    this.s100Download = attempt;
+    try {
+      const lan = this.mediaOptions.ipAddress || this.getLANIPAddress() || this.getIPAddress();
+      const media = await readStandaloneS100({
+        stationSerial: this.getSerial(), p2pDid: p2p_did, appConnection: connection,
+        localAddress: typeof lan === "string" && isPrivateIp(lan) ? lan : undefined,
+        dskKey: await this.p2pSession.standaloneRecordingDsk(),
+        accountId: userId, signedInUserId: userId,
+        resolveCipherKey: async (id, version) => {
+          const keyType = version === 8 ? "ecc" : "rsa";
+          const cipher = await this.api.getCipher(id, userId, this.getSerial(), keyType);
+          return keyType === "ecc" ? cipher?.ecc_private_key : cipher?.private_key;
+        },
+      }, path, attempt.signal);
+      attempt.signal.throwIfAborted();
+      const chunks: Buffer[] = [];
+      for (let offset = 0; offset < media.bytes.length; offset += 32 * 1024) {
+        chunks.push(media.bytes.subarray(offset, offset + 32 * 1024));
+      }
+      const video = Readable.from(chunks);
+      video.once("end", () => this.onFinishDownload(device.getChannel()));
+      this.onStartDownload(device.getChannel(), {
+        videoCodec: VideoCodec.H264, videoFPS: media.fps,
+        videoWidth: media.width, videoHeight: media.height, audioCodec: 0,
+      }, video, Readable.from([]));
+    } finally {
+      this.s100Download = undefined;
+    }
+  }
+
   public async startDownload(device: Device, path: string, cipher_id?: number): Promise<void> {
     const commandData: CommandData = {
       name: CommandName.DeviceStartDownload,
@@ -7842,6 +7893,9 @@ export class Station extends TypedEmitter<StationEvents> {
     }
     if (this.isStationHomeBasePro() || Station.isStationHomeBaseProBySn(this.getSerial())) {
       return this.downloadProRecording(device, path);
+    }
+    if (this.getModel() === "T84A1" && process.env.BAIAMONTE_STANDALONE_RECORDING_CAMERA === this.getSerial()) {
+      return this.downloadS100Recording(device, path);
     }
     if (process.env.BAIAMONTE_STANDALONE_RECORDING_MODULE
         && process.env.BAIAMONTE_STANDALONE_RECORDING_CAMERA === this.getSerial() && device.getChannel() === 0
@@ -7949,6 +8003,10 @@ export class Station extends TypedEmitter<StationEvents> {
         },
       });
     }
+    if (this.s100Download && device.getSerial() === this.getSerial()) {
+      this.s100Download.abort();
+      return;
+    }
     if (!device.hasCommand(CommandName.DeviceCancelDownload)) {
       throw new NotSupportedError("This functionality is not implemented or supported by this device", {
         context: {
@@ -7977,7 +8035,7 @@ export class Station extends TypedEmitter<StationEvents> {
   }
 
   public startLivestream(device: Device, videoCodec: VideoCodec = VideoCodec.H264): void {
-    if (this.standaloneRecordingBusy) throw new StationBusyError();
+    if (this.standaloneRecordingBusy || this.s100Download) throw new StationBusyError();
     const commandData: CommandData = {
       name: CommandName.DeviceStartLivestream,
       value: videoCodec,
@@ -8710,7 +8768,8 @@ export class Station extends TypedEmitter<StationEvents> {
 
   public isDownloading(device: Device): boolean {
     if (device.getStationSerial() !== this.getSerial()) return false;
-    return this.p2pSession.isDownloading(device.getChannel());
+    return (this.s100Download !== undefined && device.getSerial() === this.getSerial()) ||
+      this.p2pSession.isDownloading(device.getChannel());
   }
 
   public quickResponse(device: Device, voice_id: number): void {
