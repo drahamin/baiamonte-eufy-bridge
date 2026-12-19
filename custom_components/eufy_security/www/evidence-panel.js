@@ -1,3 +1,9 @@
+const adminPages = [
+  ["cameras", "Cameras"], ["events", "Events"], ["recordings", "Recordings"],
+  ["homebase", "HomeBase"], ["admin", "Admin"],
+];
+const bridgeAppPath = "/app/3368b1e5_baiamonte_eufy_bridge";
+
 const guestClipPath = /^\/api\/baiamonte_eufy\/guest_recordings\/[a-f0-9]{64}$/;
 
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
@@ -22,27 +28,51 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
     this._days = 1;
     this._source = "hybrid";
     this._snapshotIndexPromise = null;
+    this._snapshotPreviews = new Map();
+    this._snapshotQueue = new Set();
+    this._page = "cameras";
+    this._pageFromLocation = () => {
+      const section = new URLSearchParams(location.search).get("section");
+      this.selectPage(section, false);
+    };
   }
 
   set hass(value) {
     this._hass = value;
-    if (!this._rendered) this.render();
-    else {
-      const storage = this.shadowRoot.querySelector("#storage-view");
-      if (storage) { storage.innerHTML = this.storageMarkup(); storage.querySelector("#refresh-storage")?.addEventListener("click", event => this.refreshStorage(event.currentTarget)); }
+    if (!this._rendered) {
+      this._pageFromLocation();
+      this.render();
+    } else if (this._page === "homebase") {
+      this.updateStorageView();
     }
     if (!this._cameraRegistryLoading && !this._cameraIds) this.loadCameraRegistry();
+  }
+
+  updateStorageView() {
+    const storage = this.shadowRoot.querySelector("#storage-view");
+    if (!storage) return;
+    const markup = this.storageMarkup();
+    if (this._lastStorageMarkup === markup) return;
+    this._lastStorageMarkup = markup;
+    storage.innerHTML = markup;
+    storage.querySelector("#refresh-storage")?.addEventListener("click", event => this.refreshStorage(event.currentTarget));
   }
 
   set panel(value) { this._panel = value; }
 
   connectedCallback() {
     document.addEventListener("visibilitychange", this._visibilityHandler);
+    window.addEventListener("popstate", this._pageFromLocation);
+    this._pageFromLocation();
     if (this._hass && !this._rendered) this.render();
   }
 
   disconnectedCallback() {
     document.removeEventListener("visibilitychange", this._visibilityHandler);
+    window.removeEventListener("popstate", this._pageFromLocation);
+    this._snapshotObserver?.disconnect();
+    this._snapshotQueue.clear();
+    this.clearSnapshotPreviews();
     this._guestRecordingsLoading?.abort();
     this._guestRecordingsLoading = null;
     void this.stopAllLive();
@@ -163,7 +193,7 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
 
   async loadHomebaseTables() {
     if (!this._hass?.user?.is_admin || this._tablesLoading || this._loading) return;
-    this._days = Number(this.shadowRoot.querySelector("#days")?.value || this._days);
+    this._days = Number(this.shadowRoot.querySelector("#recording-days")?.value || this._days);
     await this.stopAllLive();
     this._tablesLoading = true;
     this._tablesError = "";
@@ -199,7 +229,8 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
     const best = record.recognition_image_url || record.thumbnail_url;
     const ai = record.ai || {};
     const crops = [...(Array.isArray(ai.faces) ? ai.faces : []), ...(Array.isArray(ai.crops) ? ai.crops : [])]
-      .filter(item => item?.image_url).slice(0, 8)
+      .filter((item, index, items) => item?.image_url && item.image_url !== best &&
+        items.findIndex(other => other?.image_url === item.image_url) === index).slice(0, 8)
       .map(item => `<figure><button class="protected-image-load" data-image="${esc(item.image_url)}">AI crop</button><figcaption>${esc(item.recognition || (item.recognized ? "Recognized person" : "Unidentified person"))}</figcaption></figure>`).join("");
     return `<div class="record-media-actions">${best ? `<button class="protected-image-load" data-image="${esc(best)}">Best image</button>` : "No stored image"}${record.video_url ? `<button class="video-load" data-video="${esc(record.video_url)}">Saved video</button>` : " · video unavailable"}</div>${crops ? `<div class="ai-images">${crops}</div>` : ""}`;
   }
@@ -215,7 +246,7 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
       return `<h3>${esc(station.name)} · ${esc(station.model)}</h3>${this.connectorMarkup(station)}<p class="sub">${station.roster_status === "loaded" ? `Roster last read ${esc(new Date(station.roster_updated_at).toLocaleString())}` : "This HomeBase has not returned a face roster."}</p>${rows ? `<div class="table-scroll"><table><thead><tr><th>Name</th><th>Profile</th><th>Home Assistant person</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="sub">No roster entries returned.</p>'}`;
     }).join("");
     const recordings = (data?.recordings || []).map((record) => `<tr data-recording-row><td data-label="Recorded">${esc(record.start ? new Date(record.start).toLocaleString() : "Time unknown")}</td><td data-label="Camera">${esc(record.device_name)}</td><td data-label="HomeBase">${esc(record.station_name)}</td><td data-label="Detection">${esc((record.ai?.categories || record.ai_categories || []).join(", ") || "Not classified")}</td><td data-label="People">${esc((record.ai?.recognized_people || record.recognized_people || []).join(", ") || "—")}</td><td data-label="Media" class="media">${this.recordMediaMarkup(record)}</td></tr>`).join("");
-    return `<section class="section homebase-tables"><h2>HomeBase recordings & people</h2><p class="sub">Refresh stored recordings, named sightings and the face roster for the selected window. Up to 200 recording results.</p><button id="load-tables" class="load" ${this._tablesLoading || this._loading ? "disabled" : ""}>${this._tablesLoading ? "Reading HomeBase…" : "Refresh recordings & people"}</button>${this._tablesError ? `<p class="error" role="alert">${esc(this._tablesError)}</p>` : ""}${data ? `<p class="sub">Last read ${esc(new Date(data.updated_at).toLocaleString())}. ${(data.warnings || []).map(esc).join(" · ")}</p><details open><summary>Face roster</summary>${people || '<p>No compatible HomeBase is ready.</p>'}</details><details open><summary>Recording table · ${(data.recordings || []).length} results</summary><label class="field">Filter camera, person or detection<input id="record-filter" type="search" placeholder="Search loaded recordings"></label><div class="table-scroll"><table><thead><tr><th>Recorded</th><th>Camera</th><th>HomeBase</th><th>Detection</th><th>People</th><th>Stored media</th></tr></thead><tbody>${recordings || '<tr><td colspan="6">No recordings returned for this window. Check warnings above; an empty response does not prove there were no events.</td></tr>'}</tbody></table></div></details>` : ""}</section>`;
+    return `<section class="section homebase-tables"><h3>HomeBase recordings & people</h3><p class="sub">Refresh stored recordings, named sightings and the face roster for the selected window. Up to 200 recording results.</p><button id="load-tables" class="load" ${this._tablesLoading || this._loading ? "disabled" : ""}>${this._tablesLoading ? "Reading HomeBase…" : "Refresh recordings & people"}</button>${this._tablesError ? `<p class="error" role="alert">${esc(this._tablesError)}</p>` : ""}${data ? `<p class="sub">Last read ${esc(new Date(data.updated_at).toLocaleString())}. ${(data.warnings || []).map(esc).join(" · ")}</p><details open><summary>Face roster</summary>${people || '<p>No compatible HomeBase is ready.</p>'}</details><details open><summary>Recording table · ${(data.recordings || []).length} results</summary><label class="field">Filter camera, person or detection<input id="record-filter" type="search" placeholder="Search loaded recordings"></label><div class="table-scroll"><table><thead><tr><th>Recorded</th><th>Camera</th><th>HomeBase</th><th>Detection</th><th>People</th><th>Stored media</th></tr></thead><tbody>${recordings || '<tr><td colspan="6">No recordings returned for this window. Check warnings above; an empty response does not prove there were no events.</td></tr>'}</tbody></table></div></details>` : ""}</section>`;
   }
 
   async refreshSnapshots(button) {
@@ -234,6 +265,7 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
       const result = response?.response ?? response;
       button.textContent = `${result?.updated || 0} refreshed`;
       await new Promise((resolve) => setTimeout(resolve, 800));
+      this.clearSnapshotPreviews();
       this.render();
     } catch (_error) {
       button.textContent = "Refresh failed — retry";
@@ -270,24 +302,10 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
       .sort((a, b) => (a.attributes?.friendly_name || a.entity_id).localeCompare(b.attributes?.friendly_name || b.entity_id));
   }
 
-  latestEvidenceSnapshot(camera) {
-    const normalize = (value) => String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
-    const cameraNames = [
-      camera.attributes?.friendly_name,
-      camera.entity_id.replace(/^camera\./, ""),
-    ].map(normalize).filter(Boolean);
-    const event = this._events.find((event) => {
-      if (!event.thumbnail_url) return false;
-      const eventName = normalize(event.device_name);
-      return cameraNames.some((name) => name === eventName || name.includes(eventName) || eventName.includes(name));
-    });
-    return event ? { url: event.thumbnail_url, updatedAt: event.start, source: event.source } : null;
-  }
-
-  snapshotStatus(camera, evidenceSnapshot) {
+  snapshotStatus(camera) {
     const connected = camera.state !== "unavailable" && camera.attributes?.bridge_available !== false;
-    const available = Boolean(evidenceSnapshot?.url || camera.attributes?.snapshot_available);
-    const updatedAt = evidenceSnapshot?.updatedAt || camera.attributes?.snapshot_updated_at;
+    const available = Boolean(camera.attributes?.snapshot_available);
+    const updatedAt = camera.attributes?.snapshot_updated_at;
     if (!connected) return { state: "down", label: "Bridge or camera entity unavailable" };
     if (!available) return { state: "pending", label: "Checking latest snapshot" };
     if (!updatedAt) return { state: "stale", label: "Stored image · capture time unknown · reachability unverified" };
@@ -321,7 +339,7 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
       const when = new Date(event_time).toLocaleString();
       return `<li><time>${esc(when)}</time> <button class="video-load" data-video="${esc(url)}">Play saved clip</button></li>`;
     }).join("");
-    return `<h2>Guest recordings</h2>
+    return `<h3>Guest recordings</h3>
       <button class="load" id="load-guest-recordings" ${this._guestRecordingsLoading ? "disabled" : ""}>Refresh saved clips</button>
       <p class="sub" role="status">${esc(this._guestRecordingMessage || "")}</p>
       ${rows ? `<ul>${rows}</ul>` : ""}`;
@@ -568,23 +586,16 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
     button.textContent = "Loading…";
     try {
       const cachedPath = `/api/camera_proxy/${encodeURIComponent(entityId)}?token=${encodeURIComponent(token)}`;
-      let path = card.dataset.snapshot || cachedPath;
-      let response = await this.fetchSnapshot(path);
-      if (!response.ok && path !== cachedPath) {
-        path = cachedPath;
-        response = await this.fetchSnapshot(path);
-      }
+      const response = await this.fetchSnapshot(cachedPath);
       if (!response.ok) throw new Error(`Snapshot returned ${response.status}`);
       const blob = await response.blob();
       if (blob.size < 100) throw new Error("Snapshot was empty");
       if (!card.isConnected) return;
       const url = URL.createObjectURL(blob);
-      this._objectUrls.push(url);
-      const image = document.createElement("img");
-      image.alt = this._hass.states[entityId]?.attributes?.friendly_name || entityId;
-      image.src = url;
-      const preview = card.querySelector(".camera-preview");
-      preview.replaceChildren(...[preview.querySelector(".snapshot-status"), image].filter(Boolean));
+      const previous = this._snapshotPreviews.get(entityId);
+      if (previous) URL.revokeObjectURL(previous.url);
+      this._snapshotPreviews.set(entityId, {url, stamp: card.dataset.stamp});
+      this.placeSnapshot(card, url);
       const status = card.querySelector(".snapshot-status");
       if (status?.classList.contains("pending")) {
         status.className = "snapshot-status stale";
@@ -603,6 +614,7 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
     } finally {
       button.disabled = false;
       this._snapshotBusy = false;
+      this.loadNextVisibleSnapshot();
     }
   }
 
@@ -616,15 +628,79 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
     }
   }
 
-  async staggerCameraSnapshots(generation) {
-    const cards = [...this.shadowRoot.querySelectorAll(".camera")];
-    for (const card of cards) {
-      if (generation !== this._snapshotGeneration || !this.isConnected) return;
-      const button = card.querySelector(".snapshot-button");
-      if (button && !this._liveCameras.has(card.dataset.entity)) {
-        await this.loadCameraSnapshot(card, button);
+  availablePages() {
+    return this._hass?.user?.is_admin ? adminPages : adminPages.slice(0, 3);
+  }
+
+  selectPage(section, writeHistory = true) {
+    const next = this.availablePages().some(([page]) => page === section) ? section : "cameras";
+    if (next !== "cameras" && this._page === "cameras") void this.stopAllLive();
+    if (next !== this._page) {
+      for (const video of this.shadowRoot.querySelectorAll("video")) video.pause();
+    }
+    this._page = next;
+    if (writeHistory) {
+      const url = new URL(location.href);
+      if (url.searchParams.get("section") !== next) {
+        url.searchParams.set("section", next);
+        history.pushState(history.state, "", url);
       }
-      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+    this.updatePageVisibility();
+  }
+
+  updatePageVisibility() {
+    for (const container of this.shadowRoot.querySelectorAll("[data-page]")) {
+      container.hidden = container.dataset.page !== this._page;
+    }
+    for (const link of this.shadowRoot.querySelectorAll("[data-section]")) {
+      if (link.dataset.section === this._page) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    }
+    if (this._page === "homebase") this.updateStorageView();
+    this.observeCameraSnapshots();
+  }
+
+  clearSnapshotPreviews() {
+    for (const {url} of this._snapshotPreviews.values()) URL.revokeObjectURL(url);
+    this._snapshotPreviews.clear();
+  }
+
+  placeSnapshot(card, url) {
+    const image = document.createElement("img");
+    image.alt = this._hass.states[card.dataset.entity]?.attributes?.friendly_name || card.dataset.entity;
+    image.src = url;
+    const preview = card.querySelector(".camera-preview");
+    preview.replaceChildren(...[preview.querySelector(".snapshot-status"), image].filter(Boolean));
+  }
+
+  observeCameraSnapshots() {
+    this._snapshotObserver?.disconnect();
+    this._snapshotQueue.clear();
+    if (this._page !== "cameras" || !this.isConnected || !globalThis.IntersectionObserver) return;
+    this._snapshotObserver = new IntersectionObserver((entries) => {
+      for (const {target, isIntersecting} of entries) {
+        if (isIntersecting) this._snapshotQueue.add(target);
+        else this._snapshotQueue.delete(target);
+      }
+      this.loadNextVisibleSnapshot();
+    });
+    for (const card of this.shadowRoot.querySelectorAll(".camera")) {
+      if (!card.querySelector(".camera-preview img") && card.dataset.available === "true") {
+        this._snapshotObserver.observe(card);
+      }
+    }
+  }
+
+  loadNextVisibleSnapshot() {
+    if (!this.isConnected || this._page !== "cameras" || this._snapshotBusy) return;
+    for (const card of this._snapshotQueue) {
+      this._snapshotQueue.delete(card);
+      this._snapshotObserver?.unobserve(card);
+      const button = card.querySelector(".snapshot-button");
+      if (!card.isConnected || !button || button.disabled || this._liveCameras.has(card.dataset.entity)) continue;
+      void this.loadCameraSnapshot(card, button);
+      break;
     }
   }
 
@@ -648,7 +724,8 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
         })
         .join("");
       const aiImages = [...(ai.faces || []), ...(ai.crops || [])]
-        .filter((item) => item.image_url)
+        .filter((item, index, items) => item.image_url && item.image_url !== event.thumbnail_url &&
+          items.findIndex(other => other.image_url === item.image_url) === index)
         .map((item) => `<figure><button class="protected-image-load" data-image="${esc(item.image_url)}">AI image</button><figcaption>${esc(item.recognition || (item.recognized ? "recognized" : (item.categories || []).join(", ")) || "AI crop")}</figcaption></figure>`)
         .join("");
       const thumbnail = event.thumbnail_url
@@ -666,14 +743,28 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
       </article>`;
     }).join("");
     const live = cameras.map((camera) => {
-      const evidenceSnapshot = this.latestEvidenceSnapshot(camera);
-      const status = this.snapshotStatus(camera, evidenceSnapshot);
-      return `<article class="camera" data-entity="${esc(camera.entity_id)}" data-snapshot="${esc(evidenceSnapshot?.url || "")}">
-        <div class="camera-preview"><span class="snapshot-status ${status.state}" title="${esc(status.label)}" aria-label="${esc(status.label)}"></span><span class="camera-placeholder">Loading latest snapshot…</span></div>
+      const status = this.snapshotStatus(camera);
+      const stamp = camera.attributes?.snapshot_updated_at || "";
+      return `<article class="camera" data-entity="${esc(camera.entity_id)}" data-stamp="${esc(stamp)}" data-available="${camera.attributes?.snapshot_available === true}">
+        <div class="camera-preview"><span class="snapshot-status ${status.state}" title="${esc(status.label)}" aria-label="${esc(status.label)}"></span><span class="camera-placeholder">${camera.attributes?.snapshot_available ? "Loading latest snapshot…" : "No cached snapshot"}</span></div>
         <div class="camera-foot"><strong>${esc(camera.attributes?.friendly_name || camera.entity_id)}</strong><div><button class="snapshot-button">Latest snapshot</button><button class="live-button">Live</button><button class="more-button">Controls</button></div></div>
       </article>`;
     }).join("");
+    const pages = this.availablePages();
+    this._lastStorageMarkup = this._hass.user?.is_admin ? this.storageMarkup() : "";
+    if (!pages.some(([page]) => page === this._page)) this._page = "cameras";
+    const days = [[1, "24 hours"], [3, "3 days"], [7, "7 days"], [14, "14 days"], [31, "31 days"]];
+    const historyField = (id) => `<label class="field">History<select id="${id}">${days.map(([value,label]) => `<option value="${value}" ${this._days === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>`;
     this.shadowRoot.innerHTML = `<style>
+      [hidden]{display:none!important}
+      .page-nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:5px;padding:5px;border:1px solid var(--divider-color);border-radius:13px;background:var(--card-background-color);margin:0 0 22px}
+      .page-nav a{min-height:42px;display:grid;place-items:center;padding:0 8px;border-radius:8px;text-decoration:none;color:var(--secondary-text-color);font-weight:600;font-size:13px}
+      .page-nav a[aria-current=page]{background:var(--primary-color);color:var(--text-primary-color)}
+      .page-nav a:focus-visible,.admin-link:focus-visible{outline:2px solid var(--primary-color);outline-offset:3px}
+      .page-actions{display:flex;align-items:end;gap:8px;flex-wrap:wrap;margin:0 0 16px}
+      .page-actions input{min-height:42px;box-sizing:border-box;padding:8px;border:1px solid var(--divider-color);border-radius:8px;background:var(--card-background-color);color:var(--primary-text-color);font:inherit}
+      .admin-link{display:inline-block;text-decoration:none;padding:10px 14px}
+
       .homebase-tables table{color:var(--primary-text-color)}.homebase-tables td.media{display:table-cell;min-height:0;aspect-ratio:auto;background:transparent}.homebase-tables button{color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:9px;padding:9px;font:inherit;cursor:pointer}.homebase-tables #load-tables{background:var(--primary-color);color:var(--text-primary-color)}
       @media(max-width:720px){.homebase-tables table{min-width:0}.homebase-tables table,.homebase-tables tbody,.homebase-tables tr{display:block}.homebase-tables thead{display:none}.homebase-tables tr{margin:12px 0;border:1px solid var(--divider-color);border-radius:12px;padding:6px}.homebase-tables td,.homebase-tables td.media{display:grid;grid-template-columns:86px minmax(0,1fr);gap:8px;padding:9px;border:0;max-width:none;overflow-wrap:anywhere}.homebase-tables td::before{content:attr(data-label);font-weight:600;color:var(--secondary-text-color)}}
       .homebase-tables .table-scroll{max-width:100%;overflow:auto}.homebase-tables table{border-collapse:collapse;width:100%;text-align:left;min-width:650px}.homebase-tables td,.homebase-tables th{padding:12px;border-bottom:1px solid var(--divider-color);vertical-align:top}.homebase-tables summary{cursor:pointer;font-size:18px;font-weight:600;padding:16px 0}.homebase-tables .media{max-width:300px}.homebase-tables img,.homebase-tables video{width:240px;max-height:180px;object-fit:contain}.homebase-tables input{font:inherit;padding:10px;background:var(--card-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color);border-radius:8px}.homebase-tables .load{margin-top:12px}.homebase-tables tr[hidden]{display:none}
@@ -685,19 +776,43 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
       @media(max-width:720px){main{padding:14px}.hero{align-items:start;display:grid}.event-card{grid-template-columns:1fr}.live{grid-template-columns:1fr}.event-head{display:grid}.camera-foot{align-items:start;display:grid}.camera-foot>div{justify-content:flex-start}.camera-foot strong{padding:3px 0}}
       @media(max-width:720px){.homebase-tables .table-scroll table{min-width:0;width:100%}.homebase-tables .table-scroll td{padding:9px;border:0}.homebase-tables .table-scroll td.media{display:block;width:auto;max-width:none;min-height:0}.homebase-tables td.media::before{display:block;margin-bottom:6px}.homebase-tables button{white-space:normal;overflow-wrap:anywhere}}
     </style><main>
-      <div class="hero"><div><h1>Baiamonte Eufy Security</h1><p class="sub">HomeBase DVR, live cameras, prior events, snapshots, and complete useful AI evidence.</p></div>
-      <div class="toolbar"><label class="field">History<select id="days"><option value="1" ${this._days === 1 ? "selected" : ""}>24 hours</option><option value="3" ${this._days === 3 ? "selected" : ""}>3 days</option><option value="7" ${this._days === 7 ? "selected" : ""}>7 days</option><option value="14" ${this._days === 14 ? "selected" : ""}>14 days</option><option value="31" ${this._days === 31 ? "selected" : ""}>31 days</option></select></label><label class="field">Index<select id="source"><option value="hybrid" ${this._source === "hybrid" ? "selected" : ""}>Cloud + HomeBase</option><option value="cloud" ${this._source === "cloud" ? "selected" : ""}>Account cloud</option><option value="local" ${this._source === "local" ? "selected" : ""}>HomeBase local</option></select></label><button class="load" id="refresh-snapshots">Refresh snapshots</button><button class="load" id="load">${this._loading ? "Loading…" : "Load events"}</button>${this._hass.user?.is_admin ? '<button class="load" id="jump-tables">HomeBase records</button>' : ""}</div></div>
-      <section class="section"><h2>Live DVR view</h2><p class="sub">${cameras.length} Eufy cameras. Phone view runs one live camera; wide displays support up to four. Feeds stop after five minutes or when this tab is hidden. Controls opens native streaming, PTZ, presets and device actions.</p></section>
-      <div class="live">${live || '<div class="status">Waiting for Eufy camera entities.</div>'}</div>
-      <div id="storage-view">${this.storageMarkup()}</div>
-      ${this.homebaseTablesMarkup()}
-      ${this._hass.user?.is_admin ? '<section class="section" id="guest-recordings"></section>' : ""}
-      <section class="section"><h2>Evidence timeline</h2><p class="sub">${this._summary ? `${this._summary.count || 0} indexed events · ${esc((this._summary.local_homebase_models || []).join(", ") || "account index")}${(this._summary.warnings || []).length ? ` · fallback: ${(this._summary.warnings || []).map(esc).join(", ")}` : ""}` : "Choose a window and load prior events."}</p></section>
-      <div class="events">${this._error ? `<div class="status error">${esc(this._error)}</div>` : this._loading ? '<div class="status">Querying the authenticated account and HomeBase indexes…</div>' : events || '<div class="status">No events loaded.</div>'}</div>
+      <div class="hero"><h1>Baiamonte Eufy Security</h1></div>
+      <nav class="page-nav" aria-label="Eufy Security pages">${pages.map(([page,label]) =>
+        `<a href="?section=${page}" data-section="${page}" ${page === this._page ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
+      <section class="section" data-page="cameras">
+        <h2>Cameras</h2>
+        <div class="page-actions"><label class="field">Find camera<input id="camera-filter" type="search"></label><button class="load" id="refresh-snapshots">Refresh snapshots</button></div>
+        <div class="live">${live || '<div class="status">Waiting for Eufy camera entities.</div>'}</div>
+      </section>
+      <section class="section" data-page="events" hidden>
+        <h2>Events</h2>
+        <div class="page-actions">${historyField("days")}<label class="field">Index<select id="source"><option value="hybrid" ${this._source === "hybrid" ? "selected" : ""}>Cloud + HomeBase</option><option value="cloud" ${this._source === "cloud" ? "selected" : ""}>Account cloud</option><option value="local" ${this._source === "local" ? "selected" : ""}>HomeBase local</option></select></label><button class="load" id="load" ${this._loading ? "disabled" : ""}>${this._loading ? "Loading…" : "Load events"}</button></div>
+        <p class="sub">${this._summary ? `${this._summary.count || 0} indexed events · ${esc((this._summary.local_homebase_models || []).join(", ") || "account index")}${(this._summary.warnings || []).length ? ` · ${(this._summary.warnings || []).map(esc).join(", ")}` : ""}` : "Choose a window and load prior events."}</p>
+        <div class="events">${this._error ? `<div class="status error">${esc(this._error)}</div>` : this._loading ? '<div class="status">Loading events…</div>' : events || '<div class="status">No events loaded.</div>'}</div>
+      </section>
+      <section class="section" data-page="recordings" hidden>
+        <h2>Recordings</h2>
+        ${this._hass.user?.is_admin ? `<div class="page-actions">${historyField("recording-days")}</div>${this.homebaseTablesMarkup()}<section id="guest-recordings"></section>`
+          : '<p>Saved clips are available from Events.</p>'}
+      </section>
+      ${this._hass.user?.is_admin ? `<section class="section" data-page="homebase" hidden><h2>HomeBase</h2><div id="storage-view">${this._lastStorageMarkup}</div></section>
+      <section class="section" data-page="admin" hidden><h2>Admin</h2><a class="load admin-link" href="${bridgeAppPath}">Bridge status and discovery</a></section>` : ""}
     </main>`;
     this.shadowRoot.querySelector("#refresh-storage")?.addEventListener("click", event => this.refreshStorage(event.currentTarget));
     this.shadowRoot.querySelector("#load")?.addEventListener("click", () => this.loadEvents());
-    this.shadowRoot.querySelector("#jump-tables")?.addEventListener("click", () => this.shadowRoot.querySelector(".homebase-tables")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    for (const link of this.shadowRoot.querySelectorAll("[data-section]")) {
+      link.addEventListener("click", (event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        this.selectPage(link.dataset.section);
+      });
+    }
+    this.shadowRoot.querySelector("#camera-filter")?.addEventListener("input", (event) => {
+      const query = event.currentTarget.value.trim().toLocaleLowerCase();
+      for (const card of this.shadowRoot.querySelectorAll(".camera")) {
+        card.hidden = !card.querySelector("strong").textContent.toLocaleLowerCase().includes(query);
+      }
+    });
     this.shadowRoot.querySelector("#load-tables")?.addEventListener("click", () => this.loadHomebaseTables());
     this.shadowRoot.querySelector("#record-filter")?.addEventListener("input", (event) => {
       const query = event.target.value.trim().toLocaleLowerCase();
@@ -716,9 +831,11 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
       card.querySelector(".snapshot-button")?.addEventListener("click", (event) => this.loadCameraSnapshot(card, event.currentTarget));
       card.querySelector(".live-button")?.addEventListener("click", (event) => void this.startLive(card.dataset.entity, event.currentTarget));
     });
-    const snapshotGeneration = (this._snapshotGeneration || 0) + 1;
-    this._snapshotGeneration = snapshotGeneration;
-    setTimeout(() => this.staggerCameraSnapshots(snapshotGeneration), 1000);
+    for (const card of this.shadowRoot.querySelectorAll(".camera")) {
+      const preview = this._snapshotPreviews.get(card.dataset.entity);
+      if (preview?.stamp === card.dataset.stamp) this.placeSnapshot(card, preview.url);
+    }
+    this.updatePageVisibility();
   }
 }
 
