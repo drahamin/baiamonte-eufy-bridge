@@ -23,6 +23,10 @@ query. It compares the exact configured Guest camera, parent and channel against
 device list. Conflicting or incomplete rows leave the relationship unverified. The response
 contains no serials, channel numbers, connection data or recording information.
 
+When one exact hub row reports a recognized HomeBase model and numeric version fields,
+`hub_inventory` can return its cloud-reported model, firmware and hardware version.
+It uses the existing cloud request and makes no station or storage query.
+
 Only one diagnostic cloud read is admitted at a time. The Guest action uses the existing
 separate session and its confirmed camera-parent scope. It returns `scope_missing` if that
 scope cannot be established. A cloud result of `stationPresent: false` means that this

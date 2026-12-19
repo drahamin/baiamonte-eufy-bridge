@@ -166,6 +166,7 @@ function observeGuestDownload(session: P2PClientProtocol, channel: number, user:
     let videoBytes = 0;
     let commandCode: number | undefined;
     let endMarker = false;
+    let streamDrained = false;
     let video: Readable | undefined;
     let done = false;
 
@@ -182,10 +183,30 @@ function observeGuestDownload(session: P2PClientProtocol, channel: number, user:
       video?.off("end", drained);
       resolve({ outcome, commandCode, videoBytes, endMarker });
     };
+    const finishIfComplete = () => {
+      if (commandCode === 0 && streamDrained && endMarker && videoBytes > 0) {
+        finish("media_and_end_marker");
+      }
+    };
+    const unresolved = (fallback: string) => {
+      if (streamDrained && endMarker && videoBytes > 0 && commandCode === undefined) {
+        finish("acknowledgment_missing");
+      } else if (streamDrained) {
+        finish("incomplete_media");
+      } else {
+        finish(fallback);
+      }
+    };
     const cancelled = () => finish("cancelled");
-    const closed = () => finish("peer_closed");
-    const ended = () => { endMarker = true; };
-    const drained = () => finish(endMarker && videoBytes > 0 ? "media_and_end_marker" : "incomplete_media");
+    const closed = () => unresolved("peer_closed");
+    const ended = () => {
+      endMarker = true;
+      finishIfComplete();
+    };
+    const drained = () => {
+      streamDrained = true;
+      finishIfComplete();
+    };
     const count = (chunk: Buffer) => {
       videoBytes += chunk.length;
       if (videoBytes > 48 * 1024 * 1024) finish("media_limit");
@@ -201,8 +222,9 @@ function observeGuestDownload(session: P2PClientProtocol, channel: number, user:
           result.command_type !== CommandType.CMD_DOWNLOAD_VIDEO || !Number.isSafeInteger(result.return_code)) return;
       commandCode = result.return_code;
       if (commandCode !== 0) finish("command_rejected");
+      else finishIfComplete();
     };
-    const timer = setTimeout(() => finish("timeout"), 60_000);
+    const timer = setTimeout(() => unresolved("timeout"), 60_000);
     if (saved.signal.aborted) return cancelled();
     saved.signal.addEventListener("abort", cancelled, { once: true });
     session.on("command", command);

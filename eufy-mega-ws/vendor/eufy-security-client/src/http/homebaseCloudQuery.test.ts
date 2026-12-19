@@ -10,6 +10,27 @@ describe("scoped cloud HomeBase query results", () => {
     )).toEqual({ status: "ok", stationPresent: true, matchingRows: 1, nameMatch: "matched" });
   });
 
+  it("adds only valid cloud-reported metadata for one exact hub", () => {
+    const documented = {
+      ...hub, station_model: "T8030", main_sw_version: "3.8.9.4", main_hw_version: "1.0.0",
+      p2p_did: "private-route", params: [{ param_value: "private" }],
+    };
+    const query = { profile: "guest", query: "hub_inventory", expectedName: "Test Base" } as const;
+    expect(summarizeHomeBaseCloudInventory(
+      [documented, { ...documented, station_sn: "OTHER123", main_sw_version: "8.0.0" }], query, hub.station_sn,
+    )).toEqual({
+      status: "ok", stationPresent: true, matchingRows: 1, nameMatch: "matched",
+      cloudReportedHub: { model: "T8030", firmware: "3.8.9.4", hardware: "1.0.0" },
+    });
+    expect(summarizeHomeBaseCloudInventory(
+      [documented, { ...documented, main_sw_version: "8.0.0" }], query, hub.station_sn,
+    )).toEqual({ status: "ok", stationPresent: true, matchingRows: 2, nameMatch: "matched" });
+    expect(summarizeHomeBaseCloudInventory(
+      [{ ...documented, station_model: "unknown", main_sw_version: "private", main_hw_version: "https://example.org" }],
+      query, hub.station_sn,
+    )).toEqual({ status: "ok", stationPresent: true, matchingRows: 1, nameMatch: "matched" });
+  });
+
   it("does not treat a child's reported parent as an inventory match for the descriptor", () => {
     expect(summarizeHomeBaseCloudInventory(
       [hub, { ...hub, device_sn: "CAMERA123", device_name: "Test Base" }],
