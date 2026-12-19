@@ -81,7 +81,7 @@ jobs:
         run: npm test -- --runInBand
 
       - name: Compressed Pro portal reply tests
-        run: node --test ../../../tests/test-pro-portal-frame.cjs ../../../tests/test-evidence-panel.cjs
+        run: node --test ../../../tests/test-pro-portal-frame.cjs ../../../tests/test-evidence-panel.cjs ../../../tests/test-dashboard-camera.cjs
 
       - name: Run static checks
         run: npm run lint

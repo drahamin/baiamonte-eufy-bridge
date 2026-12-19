@@ -1,3 +1,7 @@
+## 1.6.225 — Camera, recent snapshot, and discovery views
+
+Show cameras and recent cached snapshots through administrator ingress. Add the saved-recordings viewer link and surface read-only Mega discovery, station capabilities, and E10 OTA results alongside the original diagnostics.
+
 ## 1.6.224 — Responsive bridge admin dashboard
 
 Organize bridge status, HomeBase, devices, and diagnostics into sections. Add manual refresh and improve navigation and table readability on narrow screens.

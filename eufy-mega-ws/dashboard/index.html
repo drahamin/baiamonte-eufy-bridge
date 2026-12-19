@@ -52,8 +52,9 @@
     .status, .statebadge, .pill { display: inline-block; border-radius: 1rem; padding: .2rem .65rem; font-size: .85rem; font-weight: 650; white-space: normal; }
     .status, .statebadge.pending { background: var(--warning-surface); color: var(--warning); }
     .status.ok, .statebadge, .pill { background: var(--positive-surface); color: var(--positive); }
-    button, nav a { display: inline-flex; align-items: center; min-height: 44px; padding: .45rem .8rem; color: var(--accent); font: inherit; font-weight: 650; text-decoration: none; }
+    button, nav a, .saved-link { display: inline-flex; align-items: center; min-height: 44px; padding: .45rem .8rem; color: var(--accent); font: inherit; font-weight: 650; text-decoration: none; }
     button { border: 1px solid var(--border); border-radius: .55rem; background: var(--surface); cursor: pointer; }
+    .saved-link { margin-block-start: .65rem; border-radius: .55rem; background: var(--accent-surface); }
     button[aria-disabled="true"] { opacity: .7; cursor: wait; }
     button:hover:not([aria-disabled="true"]), nav a:hover, nav a[aria-current="location"] { background: var(--accent-surface); }
     nav { display: flex; flex-wrap: wrap; gap: .2rem .5rem; padding-block-end: .55rem; }
@@ -61,7 +62,7 @@
     nav a { border-radius: .55rem; }
     main { padding-block: 1.25rem 2rem; }
     .section + .section { margin-block-start: 1.75rem; }
-    .section > h2 { margin-block-end: .65rem; }
+    .section > h2, .section-note { margin-block-end: .65rem; }
     .grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: .85rem; }
     .card { grid-column: span 3; min-width: 0; padding: 1rem; background: var(--surface); border: 1px solid var(--border); border-radius: .8rem; }
     .card.full { grid-column: 1 / -1; }
@@ -88,14 +89,34 @@
     .tablewrap { overflow: auto; max-width: 100%; margin-block-start: .65rem; border: 1px solid var(--border); border-radius: .55rem; }
     table { width: 100%; border-collapse: collapse; text-align: start; font-size: .9rem; }
     th, td { text-align: start; padding: .65rem .75rem; vertical-align: top; border-block-end: 1px solid var(--border); }
-    th { background: var(--surface-muted); white-space: nowrap; }
-    tbody tr:last-child td { border-block-end: 0; }
+    thead th { background: var(--surface-muted); white-space: nowrap; }
+    tbody th { background: var(--surface); font-weight: 650; }
+    tbody tr:last-child > * { border-block-end: 0; }
     td code { display: block; min-width: 10rem; max-width: 24rem; white-space: normal; }
     summary { color: var(--accent); cursor: pointer; }
+    .camera-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); }
+    .camera-card { grid-column: auto; padding: 0; overflow: hidden; }
+    .camera-card img, .camera-placeholder {
+      display: block;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      object-fit: contain;
+      background: var(--surface-muted);
+    }
+    .camera-placeholder {
+      display: grid;
+      place-items: center;
+      color: var(--muted);
+      padding: .6rem;
+      font-size: .9rem;
+      text-align: center;
+    }
+    .camera-info { padding: .75rem .85rem; overflow-wrap: anywhere; }
+    .camera-info p { margin-block-start: .3rem; font-size: .88rem; }
     footer { padding-block-start: 1.15rem; font-size: .88rem; }
     #refresh-error:not(:empty) { margin-block-end: 1rem; color: var(--warning); }
     @media (max-width: 64rem) {
-      .card { grid-column: span 6; }
+      .card:not(.camera-card) { grid-column: span 6; }
       .card.side, .card.wide { grid-column: 1 / -1; }
       th:first-child, td:first-child {
         position: sticky;
@@ -103,7 +124,7 @@
         background: var(--surface);
         border-inline-end: 1px solid var(--border);
       }
-      th:first-child { background: var(--surface-muted); }
+      thead th:first-child { background: var(--surface-muted); }
     }
     @media (max-width: 36rem) {
       nav:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -112,7 +133,7 @@
       .policy { grid-template-columns: minmax(0, 1fr); gap: .2rem; }
       .policy dd + dt { margin-block-start: .55rem; }
     }
-    @media (max-width: 23rem) { .card { grid-column: 1 / -1; } }
+    @media (max-width: 23rem) { .card:not(.camera-card) { grid-column: 1 / -1; } }
   </style>
 </head>
 <body>
@@ -127,8 +148,12 @@
     </div>
     <nav aria-label="Bridge sections" hidden id="navigation">
       <a href="#overview">Overview</a>
+      <a href="#recents">Recents</a>
+      <a href="#cameras">Cameras</a>
+      <a href="#saved-clips">Saved clips</a>
       <a href="#homebase">HomeBase</a>
       <a href="#devices">Devices</a>
+      <a href="#discovery">Discovery</a>
       <a href="#diagnostics">Diagnostics</a>
     </nav>
   </div>
@@ -158,6 +183,14 @@ function updateInventory(markup) {
     [table.getAttribute('aria-label'), table.scrollLeft]));
   content.innerHTML = markup;
   inventoryMarkup = markup;
+  for (const image of content.querySelectorAll('.camera-card img')) {
+    image.addEventListener('error', () => {
+      const placeholder = document.createElement('div');
+      placeholder.className = 'camera-placeholder';
+      placeholder.textContent = 'Cached snapshot unavailable';
+      image.replaceWith(placeholder);
+    }, {once: true});
+  }
   for (const detail of content.querySelectorAll('details')) detail.open = openRows.has(detailKey(detail));
   for (const table of content.querySelectorAll('.tablewrap')) {
     table.scrollLeft = tableOffsets.get(table.getAttribute('aria-label')) || 0;
@@ -169,6 +202,170 @@ function detailKey(detail) {
   const cell = detail.closest('td');
   return [detail.closest('.tablewrap').getAttribute('aria-label'),
     cell.parentElement.cells[0].textContent, cell.cellIndex].join('|');
+}
+
+const count = value => Number.isSafeInteger(value) && value >= 0 ? String(value) : 'Not reported';
+const answer = value => value === true ? 'Yes' : value === false ? 'No' : 'Not reported';
+const date = value => typeof value === 'string' && Number.isFinite(Date.parse(value))
+  ? new Date(value).toLocaleString() : 'Not reported';
+
+function discoveryDefinitions(entries) {
+  return `<dl class="policy">${entries.map(([label, value]) =>
+    `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`).join('')}</dl>`;
+}
+
+function discoveryTable(title, headers, rows, size = 'full') {
+  const fields = headers.map(label => `<th scope="col">${esc(label)}</th>`).join('');
+  const body = rows.map(([label, ...values]) => `<tr><th scope="row">${esc(label)}</th>
+    ${values.map(value => `<td>${esc(value)}</td>`).join('')}</tr>`).join('');
+  return `<article class="card ${size}"><h3>${esc(title)}</h3>
+    ${rows.length ? `<div class="tablewrap" tabindex="0" role="region" aria-label="${esc(title)}">
+      <table><thead><tr>${fields}</tr></thead><tbody>${body}</tbody></table></div>`
+      : '<p class="muted">No data reported.</p>'}</article>`;
+}
+
+function addModelCounts(target, rows = []) {
+  for (const { model, count: total } of rows) {
+    if (typeof model !== 'string' || !Number.isSafeInteger(total) || total < 0) continue;
+    target.set(model, (target.get(model) ?? 0) + total);
+  }
+}
+
+function modelDiscovery(data, inventory) {
+  const bridgeDevices = new Map();
+  const bridgeStations = new Map();
+  const nativeDevices = new Map();
+  addModelCounts(bridgeDevices, data.inventoryModels?.devices);
+  addModelCounts(bridgeStations, data.inventoryModels?.stations);
+  for (const [model, total] of Object.entries(inventory?.models ?? {})) {
+    if (Number.isSafeInteger(total) && total >= 0) nativeDevices.set(model, total);
+  }
+  const models = [...new Set([...bridgeDevices.keys(), ...bridgeStations.keys(), ...nativeDevices.keys()])]
+    .sort((left, right) => left.localeCompare(right, undefined, {numeric: true}));
+  return discoveryTable('Discovered models', ['Model', 'Bridge devices', 'Bridge stations', 'Mega inventory'], models.map(model => [
+    model,
+    data.inventoryModels?.devices ? bridgeDevices.get(model) ?? 0 : 'Not reported',
+    data.inventoryModels?.stations ? bridgeStations.get(model) ?? 0 : 'Not reported',
+    inventory?.models ? nativeDevices.get(model) ?? 0 : 'Not reported',
+  ]));
+}
+
+function e10Discovery(mega) {
+  const targeted = mega.e10TargetedOta;
+  const firmware = mega.firmware;
+  const outcomes = {
+    records: 'Records returned',
+    no_offer_reason_only: 'No package offered',
+    not_in_inventory: 'E10 absent from inventory',
+    empty: 'Empty result',
+    empty_object: 'Empty reply object',
+    data_missing: 'Reply data missing',
+    unexpected_reply_shape: 'Unrecognized reply structure',
+    scope_mismatch: 'No record matched the E10',
+    http_response: 'HTTP request rejected',
+    vendor_response: 'Vendor rejected the request',
+    request_failed: 'Request failed',
+  };
+  const result = targeted?.outcome;
+  const status = typeof result === 'string' && Object.hasOwn(outcomes, result) ? outcomes[result]
+    : typeof result === 'string' && /^[a-z_]{1,48}$/.test(result) ? result.replaceAll('_', ' ') : 'Not reported';
+  const checks = [
+    ['Targeted lookup', status],
+    ['HTTP status', count(targeted?.httpStatus)],
+    ['Vendor code', Number.isSafeInteger(targeted?.vendorCode) ? String(targeted.vendorCode) : 'Not reported'],
+    ['Matching records', count(targeted?.recordCount)],
+    ['Package offered by targeted lookup', answer(targeted?.packageOffered)],
+    ['Reported OTA version', mega.e10Ota?.rom_version_name ?? 'Not reported'],
+    ['Firmware research', firmware?.enabled === true ? 'Enabled' : firmware?.enabled === false ? 'Disabled' : 'Not reported'],
+    ['Package saved', answer(firmware?.downloaded)],
+  ];
+  if (firmware?.downloaded === true) {
+    checks.push(['Saved firmware version', firmware.version ?? 'Not reported'],
+      ['Saved size', Number.isSafeInteger(firmware.bytes) ? size(firmware.bytes) : 'Not reported'],
+      ['Vendor size verified', answer(firmware.vendorSizeVerified)],
+      ['Vendor checksum verified', answer(firmware.vendorMd5Verified)]);
+  }
+  if (firmware?.verificationFailed === true) checks.push(['Package verification', 'Failed']);
+  const fields = [
+    ['Response envelope', mega.e10TargetedEnvelopeFields],
+    ['Decoded reply', mega.e10TargetedReplyFields],
+  ].flatMap(([source, reported]) => Object.entries(reported ?? {}).filter(([field, types]) =>
+    /^\$(?:\.[a-z][A-Za-z0-9_]{0,47}|\[\])*$/.test(field) && Array.isArray(types)).map(([field, types]) =>
+      [field, source, types.filter(type => ['array', 'boolean', 'null', 'number', 'object', 'string', 'undefined'].includes(type)).join(', ')]));
+  return `<article class="card full"><h3>Smart Display E10</h3>${discoveryDefinitions(checks)}</article>
+    ${fields.length ? discoveryTable('E10 reply fields', ['Field', 'Source', 'Type'], fields) : ''}`;
+}
+
+function discoveryMarkup(data) {
+  const mega = data.mega ?? {};
+  const inventory = mega.inventory;
+  const catalog = mega.catalogs;
+  const conditions = [
+    ['Last catalog scan', date(mega.updatedAt)],
+    ['Scan status', mega.unavailable === true ? 'Unavailable' : inventory ? 'Inventory reported' : 'Waiting for Mega inventory'],
+    ['Mega devices', count(inventory?.deviceCount)],
+    ['Mega groups', count(inventory?.groupCount)],
+    ['Observed parameter entries', count(inventory?.parameters?.total)],
+    ['Scanned product models', count(catalog?.attempted)],
+    ['Catalogs with no data', count(catalog?.empty)],
+    ['Catalogs that failed', count(catalog?.failed)],
+    ['Device descriptors', mega.descriptors?.unavailable === true ? 'Unavailable' : count(mega.descriptors?.devices)],
+    ['Product description actions', count(mega.thingDescriptions?.actions)],
+    ['Devices checked for updates', count(mega.ota?.requested)],
+    ['OTA packages reported', count(mega.ota?.packages)],
+  ];
+  const stationRows = (data.stationModels ?? []).map(row => [row.model ?? 'Unknown', count(row.properties),
+    count(row.writable), count(row.commands), answer(row.localRecordIndex), answer(row.dateRecordIndex),
+    answer(row.recordCountIndex), answer(row.thumbnailDownload)]);
+  const categories = Object.entries(inventory?.categories ?? {}).sort(([a], [b]) => a.localeCompare(b))
+    .filter(([, total]) => Number.isSafeInteger(total) && total >= 0);
+  return `<section id="discovery" class="section" aria-labelledby="discovery-heading"><h2 id="discovery-heading">Discovery</h2>
+    <div class="grid">
+    <article class="card wide"><h3>Mega catalog scan</h3>${discoveryDefinitions(conditions)}</article>
+    ${discoveryTable('Mega inventory categories', ['Category', 'Devices'], categories, 'side')}
+    ${modelDiscovery(data, inventory)}
+    ${discoveryTable('Station capabilities', ['Model', 'Properties', 'Writable', 'Commands', 'Local recording index',
+      'Date index', 'Recording counts by date', 'Thumbnail retrieval'], stationRows)}
+    ${e10Discovery(mega)}
+    </div></section>`;
+}
+
+async function loadCameraOverview() {
+  try {
+    const response = await fetch('api/cameras', { cache: 'no-store' });
+    if (response.status === 403) {
+      return { message: 'Open the bridge through Home Assistant as an administrator to view cameras and snapshots.' };
+    }
+    if (!response.ok) throw new Error();
+    const result = await response.json();
+    if (!Array.isArray(result.cameras) || !Array.isArray(result.recents)) throw new Error();
+    return result;
+  } catch {
+    return { message: 'Camera snapshots are temporarily unavailable.' };
+  }
+}
+
+function cameraCards(rows = []) {
+  return rows.map(row => {
+    const cacheTime = typeof row.cachedAt === 'string' ? Date.parse(row.cachedAt) : NaN;
+    const available = Number.isFinite(cacheTime) && typeof row.id === 'string' && /^[a-f0-9]{64}$/.test(row.id);
+    const picture = available
+      ? `<img loading="lazy" decoding="async" alt="Cached view from ${esc(row.name)}"
+         src="api/cameras/${row.id}/snapshot?cached=${cacheTime}">`
+      : '<div class="camera-placeholder">No cached snapshot</div>';
+    return `<article class="card camera-card">${picture}<div class="camera-info">
+      <h3>${esc(row.name)}</h3><p class="muted">${esc(row.model)}${available ? ` · Cached ${esc(date(row.cachedAt))}` : ''}</p>
+      </div></article>`;
+  }).join('');
+}
+
+function cameraSection(id, heading, rows, message) {
+  const cards = cameraCards(rows);
+  return `<section id="${id}" class="section" aria-labelledby="${id}-heading">
+    <h2 id="${id}-heading">${heading}</h2>
+    ${id === 'recents' && cards ? '<p class="section-note muted">The latest cached image from each camera, newest first.</p>' : ''}
+    ${cards ? `<div class="grid camera-grid">${cards}</div>` : `<p class="muted">${esc(message)}</p>`}
+    </section>`;
 }
 
 async function load() {
@@ -183,19 +380,29 @@ async function load() {
     health.classList.toggle('ok', Boolean(data.bridge?.available));
     refreshError.textContent = '';
     if (!data.totals) {
-      refreshError.textContent = 'Waiting for bridge inventory.';
+      refreshError.textContent = typeof data.error === 'string' ? data.error : 'Waiting for bridge inventory.';
       if (!inventoryMarkup) content.replaceChildren();
       return;
     }
     navigation.hidden = false;
+    const cameraOverview = await loadCameraOverview();
     const t=data.totals,s=data.snapshotCache||{},m=data.mega||{},hb=data.homeBaseTransition||{},os=m.observedSchemas||{},ip=m.inventory?.parameters||{},snap=pct(t.camerasWithSnapshots,t.cameras),semantic=pct(os.known,os.dataPoints),classifiedPct=pct(os.classified,os.dataPoints),research=pct((os.known||0)+(os.classified||0),os.dataPoints),schemas=Object.entries(os.models||{}).sort(([a,x],[b,y])=>(y.unknown-x.unknown)||a.localeCompare(b)),serverCatalogs=m.catalogs?.available||0,effectiveCatalogs=m.catalogs?.effectiveAvailable??((m.catalogs?.available||0)+(m.catalogs?.synthesized||0)),observedActive=(m.catalogs?.synthesized||0)>0,complexModels=(data.models||[]).filter(r=>r.complexAiProperties?.length),stationModels=new Set((data.stationModels||[]).map(r=>r.model)),deviceModels=new Set((data.models||[]).map(r=>r.model)),yes=v=>v?'<span class="pill">Yes</span>':'—',role=model=>stationModels.has(model)&&deviceModels.has(model)?'Camera + station endpoint':stationModels.has(model)?'HomeBase / station':model==='T87A0'?'Smart display':deviceModels.has(model)?'Camera':'Other';const inventoryCurrent = updateInventory(`
 <section id="overview" class="section" aria-labelledby="overview-heading"><h2 id="overview-heading">Overview</h2><div class="grid">
 <article class="card"><div class="label">Connected devices</div><div class="value">${t.devices}</div><div class="sub">${t.stations} station endpoints</div></article>
 <article class="card"><div class="label">Camera endpoints</div><div class="value">${t.cameras}</div><div class="sub">${t.streamCapableCameras} support livestream</div></article>
 <article class="card"><div class="label">Cached snapshots</div><div class="value">${t.camerasWithSnapshots}/${t.cameras}</div><div class="sub">${snap}% currently populated</div><div class="bar"><i style="width:${snap}%"></i></div></article>
 <article class="card"><div class="label">AI controls</div><div class="value">${t.camerasWithWritableAi}/${t.cameras}</div><div class="sub">${t.camerasWithAi} expose detection metadata</div></article>
-<article class="card full"><h3>Snapshot cache</h3><div class="value">${s.files||0}</div><div class="sub">files · ${size(s.bytes)}</div><p class="muted">Snapshots are the newest push-event images, persisted across restarts. Empty cameras populate after their next supported event.</p></article>
+<article class="card full"><h3>Snapshot cache</h3><div class="value">${s.files||0}</div><div class="sub">files · ${size(s.bytes)}</div>${discoveryDefinitions([['Newest cached file', date(s.newestAt)], ['Oldest cached file', date(s.oldestAt)]])}<p class="muted">Snapshots are the newest push-event images, persisted across restarts. Empty cameras populate after their next supported event.</p></article>
 </div></section>
+${cameraSection('recents', 'Recent snapshots', cameraOverview.recents, cameraOverview.message || 'No cached snapshots yet.')}
+${cameraSection('cameras', 'Cameras', cameraOverview.cameras, cameraOverview.message || 'No cameras reported.')}
+<section id="saved-clips" class="section" aria-labelledby="saved-clips-heading">
+  <h2 id="saved-clips-heading">Saved clips</h2>
+  <article class="card"><h3>HomeBase recordings</h3>
+    <p class="muted">Find recorded events by date and play selected clips in Home Assistant.</p>
+    <a class="saved-link" href="/baiamonte-eufy-security" target="_blank" rel="noopener">Open saved recordings</a>
+  </article>
+</section>
 <section id="homebase" class="section" aria-labelledby="homebase-heading"><h2 id="homebase-heading">HomeBase</h2><div class="grid">
 ${hb.bases?.length?`<article class="card full"><div class="migration-head"><div><div class="eyebrow">HomeBase transition</div><h3>S380 → HomeBase Professional</h3></div><span class="statebadge ${hb.safeToRetireS380?'':'pending'}">${hb.safeToRetireS380?'S380 can be retired':'Parallel migration'}</span></div><div class="tablewrap" tabindex="0" role="region" aria-label="HomeBase transition"><table><thead><tr><th scope="col">Base</th><th scope="col">Assigned cameras</th><th scope="col">Snapshots</th><th scope="col">Streams</th><th scope="col">Recording index</th><th scope="col">Thumbnails</th></tr></thead><tbody>${hb.bases.map(base=>`<tr><td><span class="pill">${esc(base.name)}</span> ${esc(base.model)}</td><td>${base.assignedCameras}</td><td>${base.camerasWithSnapshots}/${base.assignedCameras}</td><td>${base.streamCapableCameras}/${base.assignedCameras}</td><td>${base.localRecordIndex?'Local database':base.generation==='target'?'Account + AIC':'Not advertised'}</td><td>${yes(base.thumbnailDownload)}</td></tr>`).join('')}</tbody></table></div><p class="muted">${esc(hb.note)} ${hb.unassignedDevices?`<span class="warn">${hb.unassignedDevices} device(s) still reference a station that is not in the current inventory.</span>`:'All assigned devices resolve to a currently connected station.'}</p></article>`:''}
 <article class="card full"><h3>HomeBase evidence and video</h3><dl class="policy"><dt>Account recording index</dt><dd>${m.megaAuthenticated?'<span class="pill">Authenticated</span>':'Waiting for Mega authentication'}</dd><dt>Local HomeBase indexes</dt><dd>${t.localRecordIndexStations||0} detailed · ${t.dateRecordIndexStations||0} date indexed</dd><dt>Encrypted saved-video transport</dt><dd>${t.recordingDownloadCameras||0} of ${t.cameras} camera endpoints advertise clip download</dd><dt>Event thumbnails</dt><dd>${t.thumbnailDownloadStations||0} HomeBase endpoints advertise direct thumbnail retrieval · ${s.files||0} latest event images cached</dd><dt>Live video wall</dt><dd>${t.streamCapableCameras} cameras available to the Baiamonte Eufy Security companion for authenticated Home Assistant views</dd></dl><p class="muted">The evidence browser uses HomeBase/account indexes to locate recordings, then requests the encrypted clip or thumbnail through the bridge. Storage paths, cipher material, face IDs and source URLs are never exposed in dashboard data.</p></article>
@@ -204,6 +411,7 @@ ${hb.bases?.length?`<article class="card full"><div class="migration-head"><div>
 <article class="card full"><h3>Product coverage</h3><div class="tablewrap" tabindex="0" role="region" aria-label="Product coverage"><table><thead><tr><th scope="col">Model</th><th scope="col">Count</th><th scope="col">Snapshots</th><th scope="col">Streams</th><th scope="col">PTZ</th><th scope="col">Presets</th><th scope="col">Calibration</th><th scope="col">Tracking</th><th scope="col">Privacy</th><th scope="col">Zoom</th><th scope="col">AI controls</th><th scope="col">AI fields</th><th scope="col">Writable</th></tr></thead><tbody>${data.models.map(r=>`<tr><td><span class="pill">${esc(r.model)}</span></td><td>${r.count}</td><td>${r.snapshots}/${r.count}</td><td>${r.streaming}/${r.count}</td><td>${yes(r.panTilt)}</td><td>${yes(r.presets)}</td><td>${yes(r.calibration)}</td><td>${yes(r.tracking)}</td><td>${yes(r.privacyPosition)}</td><td>${yes(r.zoom)}</td><td>${r.writableAiProperties?.length?`<details><summary>${r.writableAiProperties.length}</summary><code>${r.writableAiProperties.map(esc).join(', ')}</code></details>`:0}</td><td>${r.aiProperties}</td><td>${r.writable}</td></tr>`).join('')}</tbody></table></div><p class="muted">Capabilities are queried from each connected device. PTZ and preset controls are reported only when the bridge advertises their commands; AI controls list writable properties, while AI fields also include read-only event results.</p></article>
 ${complexModels.length?`<article class="card full"><h3>Structured AI fields</h3><div class="tablewrap" tabindex="0" role="region" aria-label="Structured AI fields"><table><thead><tr><th scope="col">Model</th><th scope="col">Field</th><th scope="col">Available</th><th scope="col">Shape</th><th scope="col">Keys / field types</th><th scope="col">Home Assistant</th></tr></thead><tbody>${complexModels.flatMap(r=>r.complexAiProperties.map(p=>`<tr><td><span class="pill">${esc(r.model)}</span></td><td>${esc(p.name)}</td><td>${yes(p.present)}</td><td>${esc(p.shape?.kind)} · ${p.shape?.count||0}</td><td><code>${Object.entries(p.shape?.fieldTypes||{}).map(([k,v])=>`${esc(k)}: ${esc(Array.isArray(v)?v.join('/'):v)}`).join(', ')||'No structured keys observed'}</code></td><td>Diagnostic structure sensor; values are not flattened or made writable</td></tr>`)).join('')}</tbody></table></div><p class="muted">This reports bounded names and types only. Recognition results, face/person identifiers, coordinates, URLs, and other raw AI values are never copied into diagnostics.</p></article>`:''}
 </div></section>
+${discoveryMarkup(data)}
 <section id="diagnostics" class="section" aria-labelledby="diagnostics-heading"><h2 id="diagnostics-heading">Diagnostics</h2><div class="grid">
 ${observedActive?`<article class="card full notice"><strong>Native read catalogs active</strong><p>${effectiveCatalogs} of ${m.catalogs?.attempted||0} connected product catalogs are populated. ${m.catalogs.synthesized} are derived from signed Mega inventory because Eufy's descriptor endpoint returned ${serverCatalogs}; derived points remain read-only and never authorize commands.</p></article>`:''}
 <article class="card side migration"><div class="migration-head"><div><div class="eyebrow">Mega cloud</div><h3>Catalog coverage</h3></div><span class="statebadge ${m.megaAuthenticated?'':'pending'}">${m.megaAuthenticated?'Authenticated':'Pending'}</span></div><div class="migration-score"><strong>${semantic}%</strong><span>semantically named</span></div><div class="stackbar" aria-label="${semantic}% verified, ${classifiedPct}% classified"><i style="width:${semantic}%"></i><b style="width:${classifiedPct}%"></b></div><div class="migration-legend"><span>${os.known||0} verified</span><span class="classified">${os.classified||0} family-classified</span><span class="unresolved">${os.unknown||0} unresolved</span></div><div class="migration-rows"><div class="migration-row"><div class="k">Effective native catalogs</div><div class="v">${effectiveCatalogs} of ${m.catalogs?.attempted||0} populated<small>Official descriptors plus signed observed Mega inventory</small></div></div><div class="migration-row"><div class="k">Official descriptors</div><div class="v">${m.catalogs?.available||0} populated · ${m.catalogs?.requests??(m.catalogs?.attempted||0)} requests<small>${serverCatalogs?'Using writable-mode evidence where offered':'No server write descriptors offered'}</small></div></div><div class="migration-row"><div class="k">App product descriptions</div><div class="v">${m.thingDescriptions?.available||0} products · ${m.thingDescriptions?.properties||0} properties<small>Official settings schema; separate from numeric parameter IDs</small></div></div><div class="migration-row"><div class="k">Observed catalog</div><div class="v">${os.products||0} models · ${os.dataPoints||0} model data points</div></div><div class="migration-row"><div class="k">Unique IDs</div><div class="v">${ip.knownTypes?.length||0} verified · ${ip.classifiedTypes?.length||0} classified · <span class="${ip.unknownTypes?.length?'warn':''}">${ip.unknownTypes?.length||0} unresolved</span><small>${ip.types?.length||0} distinct IDs observed</small></div></div><div class="migration-row"><div class="k">OTA inventory</div><div class="v">${m.ota?.records||0} records<small>E10 package: ${m.firmware?.downloaded?'downloaded':m.firmware?.packageAvailable?'available':'not currently offered'}</small></div></div></div><p class="migration-note">Catalog read path: <strong>Mega native</strong>. Entity inventory/properties: <strong>${m.compatibility?.inventory?'compatibility retained':'Mega native'}</strong>. Controls: <strong>${m.legacyFallbackRequired?'P2P/compatibility retained':'Mega native'}</strong>. Compatibility remains gated to coverage without a proven Mega entity or writable schema.</p></article>
