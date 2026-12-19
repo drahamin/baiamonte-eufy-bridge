@@ -1,3 +1,7 @@
+## 1.6.227 — Separate pages for camera and bridge administration
+
+Keep the existing Supervisor ingress session when opening recordings. Show one bridge section at a time. Use recent rows to jump to each camera’s single snapshot card. Companion 9.6.105 separates Cameras, Events, Recordings, HomeBase, and Admin, and fetches cached camera previews only when visible.
+
 ## 1.6.226 — Classify HomeBase Pro saved-image failures
 
 Report fixed worker failure stages and separate requests that received no reply, received an unmatched reply, or received an invalid image. Keep private storage paths and raw worker output out of diagnostics. Companion 9.6.104 rejects conflicting camera identities when refreshing saved stills.

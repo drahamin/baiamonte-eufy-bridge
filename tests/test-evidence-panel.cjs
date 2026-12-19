@@ -12,6 +12,7 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../custom_components/eu
   crypto: require("node:crypto").webcrypto,
   URL: {createObjectURL() { const url = `blob:fixture-${createdUrls.length}`; createdUrls.push(url); return url; },
     revokeObjectURL(url) { revokedUrls.push(url); }},
+  window: {addEventListener() {}, removeEventListener() {}},
   document: {addEventListener() {}, removeEventListener() {}, createElement(tag) {
     return {tag, addEventListener(_type, handler) { this.onError = handler; }, replaceWith(...nodes) { this.parentElement.replaceChildren(...nodes); }, pause() { this.paused = true; }, removeAttribute(key) { delete this[key]; }, load() {}};
   }},
@@ -31,6 +32,24 @@ test("roster view is admin-only and escapes records, names and warnings", () => 
   assert.doesNotMatch(html, /<script>|<img onerror/);
   assert.match(html, /No unique HA person match/);
   assert.match(html, /empty response does not prove/);
+});
+
+test("pages retain admin boundaries and release live previews on navigation", () => {
+  const panel = new Panel();
+  const containers = ["cameras", "events", "recordings", "homebase", "admin"].map(page => ({dataset:{page}}));
+  panel.shadowRoot = {querySelectorAll(selector) { return selector === "[data-page]" ? containers : []; }};
+  panel._hass = {user:{is_admin:false}};
+  let stopped = 0;
+  panel.stopAllLive = async () => { stopped++; };
+  panel.selectPage("admin", false);
+  assert.deepEqual(containers.filter(section => !section.hidden).map(section => section.dataset.page), ["cameras"]);
+  panel.selectPage("recordings", false);
+  assert.deepEqual(containers.filter(section => !section.hidden).map(section => section.dataset.page), ["recordings"]);
+  assert.equal(stopped, 1);
+  panel._hass.user.is_admin = true;
+  panel.selectPage("admin", false);
+  assert.deepEqual(containers.filter(section => !section.hidden).map(section => section.dataset.page), ["admin"]);
+  assert.equal(stopped, 1);
 });
 
 test("inventory presence and unknown/invalid dates are never called current", () => {
@@ -111,7 +130,12 @@ test("recording controls offer best image and bounded crops without auto media",
  const html=panel.recordMediaMarkup({recognition_image_url:"/best",thumbnail_url:"/old",video_url:"/video",ai:{crops:[{image_url:"/crop",recognition:"<script>"}]}});
  assert.match(html,/data-image="\/best"/);assert.doesNotMatch(html,/data-image="\/old"/);
  assert.match(html,/AI crop/);assert.match(html,/&lt;script&gt;/);assert.doesNotMatch(html,/<img|<video|autoplay/);
- assert.equal((panel.recordMediaMarkup({ai:{crops:Array(20).fill({image_url:"/crop"})}}).match(/AI crop/g)||[]).length,8);
+ const crops = [{image_url:"/best"}, ...Array(20).fill({image_url:"/crop"}),
+   ...Array.from({length:20}, (_,index)=>({image_url:`/crop-${index}`}))];
+ const unique = panel.recordMediaMarkup({recognition_image_url:"/best",ai:{crops}});
+ assert.equal((unique.match(/AI crop/g)||[]).length,8);
+ assert.equal((unique.match(/data-image="\/crop"/g)||[]).length,1);
+ assert.equal((unique.match(/data-image="\/best"/g)||[]).length,1);
 });
 
 test("protected media refuses external, encoded traversal and unexpected routes", async () => {
