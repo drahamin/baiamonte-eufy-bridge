@@ -1,3 +1,4 @@
+import { checkGuestS380ParentName } from "./guestS380ParentIdentity";
 import { extractNativeMegaDashboardCovers, MegaTransition } from "./megaTransition";
 
 describe("native Mega dashboard covers", () => {
@@ -89,4 +90,32 @@ test("Guest discovery publishes a push cover only for the active profile and cam
   await expect(transition.getSharedGuestCameras()).resolves.toMatchObject([
     { device_sn: "camera-a", cover_path: "", cover_time: 0 },
   ]);
+});
+
+describe("Guest S380 parent identity", () => {
+  const expected = "Example HomeBase";
+
+  it("matches a name returned for the exact parent in a Home visible to the Guest", () => {
+    expect(checkGuestS380ParentName([
+      { name: " example homebase ", perHome: true },
+      { name: "", perHome: false },
+    ], expected)).toBe("matched");
+  });
+
+  it("requires a named per-Home parent row", () => {
+    expect(checkGuestS380ParentName([], expected)).toBe("unverified");
+    expect(checkGuestS380ParentName([
+      { name: expected, perHome: false },
+    ], expected)).toBe("unverified");
+  });
+
+  it("distinguishes a different parent name and inconsistent inventory", () => {
+    expect(checkGuestS380ParentName([
+      { name: "Another HomeBase", perHome: true },
+    ], expected)).toBe("mismatched");
+    expect(checkGuestS380ParentName([
+      { name: expected, perHome: true },
+      { name: "Another HomeBase", perHome: false },
+    ], expected)).toBe("conflicting");
+  });
 });

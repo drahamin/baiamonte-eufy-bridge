@@ -29,6 +29,9 @@ configuration:
   guest_s380_saved_download_probe:
     name: Jednorazowy test pobierania S380 dla gościa
     description: Próbuje odczytać jedno nagranie wskazane w świeżym powiadomieniu gościa. Wymaga istniejącej sesji i odbiornika gościa. Raportuje tylko liczniki.
+  guest_expected_s380_name:
+    name: Oczekiwana nazwa HomeBase kamery udostępnionej gościowi
+    description: Opcjonalne porównanie tylko do odczytu z HomeBase w wykazie urządzeń gościa. Zapisywany jest wyłącznie wynik.
   guest_saved_push_continuous:
     name: Utrzymuj połączenie powiadomień gościa
     description: Utrzymuje odbiornik gościa aktywny do wyłączenia i ponawia połączenie po jego utracie.
