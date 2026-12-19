@@ -56,3 +56,23 @@ The same URL pattern applies to `homebase_query`. For an S380 recording date che
 `{"station_serial":"<configured S380 serial>","query":"s380_recording_dates","start_date":"2026-12-10"}`.
 Actions return counts and fixed diagnostics without recording paths, keys, credentials,
 or unfiltered cloud device lists.
+
+
+## Guest recordings and TV snapshots
+
+With `guest_s380_saved_media_archive` enabled, a restored isolated Guest session and
+its continuous push listener can save recordings named by fresh, exactly matched alerts.
+The bridge waits for the clip to settle, keeps at most the newest waiting alert while a
+download is active, and skips duplicate or older events already archived. The existing
+one-shot diagnostic remains counter-only when archiving is disabled. Direct catalog
+reads and backfill are outside this workflow.
+
+The archive requires an accepted command, complete media with a provider end marker,
+and a successful local MP4 decode before publishing. The bridge retains up to eight
+clips for the configured Guest scope and updates the existing image entity with a JPEG
+from the saved clip. For equally dated stills, the higher native pixel count wins.
+No live camera request is part of this workflow. A rejected download pauses archiving
+for the running listener.
+
+Home Assistant administrators can refresh, play and download clips in **Guest recordings**
+on the Eufy panel. The TV continues to consume the cached image entity.

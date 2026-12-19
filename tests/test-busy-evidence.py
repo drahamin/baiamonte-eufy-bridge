@@ -3,6 +3,8 @@ from __future__ import annotations
 import ast
 import asyncio
 from pathlib import Path
+import re
+import stat
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 import pytest
@@ -13,10 +15,17 @@ class Disconnected(Exception):pass
 class HTTPError(Exception):
     status=0
     def __init__(self,*,text="",headers=None):self.text=text;self.headers=headers or {};super().__init__(text)
-web=SimpleNamespace(**{name:type(name,(HTTPError,),{"status":status}) for name,status in [("HTTPConflict",409),("HTTPServiceUnavailable",503),("HTTPBadRequest",400),("HTTPBadGateway",502),("HTTPNotFound",404)]},Request=object,Response=lambda **kwargs: SimpleNamespace(**kwargs))
+web=SimpleNamespace(**{name:type(name,(HTTPError,),{"status":status}) for name,status in [("HTTPConflict",409),("HTTPServiceUnavailable",503),("HTTPBadRequest",400),("HTTPBadGateway",502),("HTTPNotFound",404),("HTTPForbidden",403)]},Request=object,Response=lambda **kwargs: SimpleNamespace(**kwargs),
+    FileResponse=lambda path, **kwargs: SimpleNamespace(path=path, **kwargs),
+    json_response=lambda data, **kwargs: SimpleNamespace(data=data, **kwargs))
 tree=ast.parse((ROOT/"custom_components/eufy_security/http.py").read_text())
-nodes=[n for n in tree.body if isinstance(n,(ast.FunctionDef,ast.ClassDef)) and (getattr(n,"name","")=="bridge_media_error" or getattr(n,"name","") in {"EvidenceThumbnailView","EvidenceAIImageView","EvidenceRecognitionImageView","EvidenceVideoView","EvidenceCachedVideoView"})]
-ns=dict(web=web,FailedCommandException=Failed,WebSocketConnectionException=Disconnected,HomeAssistantView=object,HomeAssistant=object,KEY_HASS="hass",asyncio=asyncio,aiohttp=SimpleNamespace(ClientError=OSError))
+nodes=[n for n in tree.body if isinstance(n,(ast.FunctionDef,ast.ClassDef)) and (getattr(n,"name","")=="bridge_media_error" or getattr(n,"name","") in {"EvidenceThumbnailView","EvidenceAIImageView","EvidenceRecognitionImageView","EvidenceVideoView","EvidenceCachedVideoView","guest_saved_clips","GuestSavedClipsView","GuestSavedClipView"})]
+class GuestCamera:
+    def __init__(self, clips, retired=False):
+        self.saved_clips = clips
+        self.retired = retired
+
+ns=dict(web=web, GuestCamera=GuestCamera, KEY_HASS_USER="user", Path=Path, re=re, stat=stat,FailedCommandException=Failed,WebSocketConnectionException=Disconnected,HomeAssistantView=object,HomeAssistant=object,KEY_HASS="hass",asyncio=asyncio,aiohttp=SimpleNamespace(ClientError=OSError))
 exec(compile(ast.fix_missing_locations(ast.Module(body=[ast.ImportFrom(module="__future__",names=[ast.alias(name="annotations")],level=0),*nodes],type_ignores=[])),"media-errors","exec"),ns)
 @pytest.mark.parametrize("kind,method",[("EvidenceThumbnailView","evidence_thumbnail"),("EvidenceAIImageView","evidence_ai_image"),("EvidenceRecognitionImageView","evidence_recognition_image"),("EvidenceVideoView","evidence_video")])
 @pytest.mark.parametrize("error,status",[(Failed("station_busy"),409),(Disconnected(),503),(Failed("device_not_supported"),400)])
@@ -110,3 +119,48 @@ def test_busy_record_read_retains_roster_time_and_differs_from_real_transport_fa
         assert cached["last_attempt_status"]=="unavailable"
         logger.warning.assert_called_once()
     asyncio.run(exercise())
+
+def test_guest_media_list_and_clip_serve_only_active_guest_assets_to_admins():
+    clip_id, retired_id, unrelated_id = "a" * 64, "b" * 64, "c" * 64
+    timestamp = "2026-12-12T10:00:00+00:00"
+    devices = {
+        "guest": GuestCamera({clip_id: timestamp}),
+        "retired": GuestCamera({retired_id: timestamp}, retired=True),
+        "primary": SimpleNamespace(saved_clips={unrelated_id: timestamp}),
+    }
+    coordinator = SimpleNamespace(devices=devices)
+    file_info = AsyncMock(return_value=SimpleNamespace(st_mode=stat.S_IFREG, st_size=75))
+    hass = SimpleNamespace(async_add_executor_job=file_info)
+    getter = Mock(return_value=coordinator)
+    listing = ns["GuestSavedClipsView"](getter)
+    recording = ns["GuestSavedClipView"](getter)
+
+    class Request(dict):
+        app = {"hass": hass}
+
+    viewer = Request(user=SimpleNamespace(is_admin=False))
+    with pytest.raises(HTTPError) as blocked:
+        asyncio.run(recording.get(viewer, clip_id))
+    assert blocked.value.status == 403
+    getter.assert_not_called()
+
+    admin = Request(user=SimpleNamespace(is_admin=True))
+    response = asyncio.run(listing.get(admin))
+    assert response.data == {"recordings": [
+        {"url": f"/api/baiamonte_eufy/guest_recordings/{clip_id}", "event_time": timestamp},
+    ]}
+    file_info.assert_not_awaited()
+
+    for wrong in (retired_id, unrelated_id, "../clip"):
+        with pytest.raises(HTTPError) as missing:
+            asyncio.run(recording.get(admin, wrong))
+        assert missing.value.status == 404
+    file_info.assert_not_awaited()
+
+    playable = asyncio.run(recording.get(admin, clip_id))
+    assert playable.path.name == f"{clip_id}.mp4"
+    assert playable.headers["Cache-Control"] == "private, no-store"
+    file_info.return_value = SimpleNamespace(st_mode=stat.S_IFLNK, st_size=75)
+    with pytest.raises(HTTPError) as symlink:
+        asyncio.run(recording.get(admin, clip_id))
+    assert symlink.value.status == 404

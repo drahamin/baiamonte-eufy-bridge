@@ -1,3 +1,5 @@
+const guestClipPath = /^\/api\/baiamonte_eufy\/guest_recordings\/[a-f0-9]{64}$/;
+
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 }[char]));
@@ -41,6 +43,8 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
 
   disconnectedCallback() {
     document.removeEventListener("visibilitychange", this._visibilityHandler);
+    this._guestRecordingsLoading?.abort();
+    this._guestRecordingsLoading = null;
     void this.stopAllLive();
     for (const state of this._savedVideos.values()) {
       state.controller?.abort();
@@ -312,6 +316,60 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
     return value;
   }
 
+  guestRecordingsMarkup() {
+    const rows = (this._guestRecordings || []).map(({ url, event_time }) => {
+      const when = new Date(event_time).toLocaleString();
+      return `<li><time>${esc(when)}</time> <button class="video-load" data-video="${esc(url)}">Play saved clip</button></li>`;
+    }).join("");
+    return `<h2>Guest recordings</h2>
+      <button class="load" id="load-guest-recordings" ${this._guestRecordingsLoading ? "disabled" : ""}>Refresh saved clips</button>
+      <p class="sub" role="status">${esc(this._guestRecordingMessage || "")}</p>
+      ${rows ? `<ul>${rows}</ul>` : ""}`;
+  }
+
+  renderGuestRecordings() {
+    const section = this.shadowRoot.querySelector("#guest-recordings");
+    if (!section) return;
+    section.innerHTML = this.guestRecordingsMarkup();
+    section.querySelector("#load-guest-recordings").addEventListener("click", () => this.loadGuestRecordings());
+    section.querySelectorAll(".video-load").forEach(button => button.addEventListener("click", () => this.loadVideo(button)));
+    for (const [path, state] of this._savedVideos) {
+      if (guestClipPath.test(path)) this.updateSavedVideoControls(path, state);
+    }
+  }
+
+  async loadGuestRecordings() {
+    if (!this._hass.user?.is_admin || this._guestRecordingsLoading) return;
+    const controller = new AbortController();
+    this._guestRecordingsLoading = controller;
+    this._guestRecordingMessage = "Reading saved clips…";
+    this.renderGuestRecordings();
+    try {
+      const response = await this._hass.fetchWithAuth("/api/baiamonte_eufy/guest_recordings", { signal: controller.signal });
+      if (!response.ok) throw new Error("Unable to list saved Guest recordings");
+      const { recordings } = await response.json();
+      if (!Array.isArray(recordings) || recordings.length > 8) throw new Error("Invalid saved Guest recordings");
+      if (controller.signal.aborted) return;
+      this._guestRecordings = recordings.filter(record => record && typeof record.url === "string" &&
+        guestClipPath.test(record.url) && typeof record.event_time === "string" && Number.isFinite(Date.parse(record.event_time)));
+      const retained = new Set(this._guestRecordings.map(record => record.url));
+      for (const [path, state] of this._savedVideos) {
+        if (!guestClipPath.test(path) || retained.has(path)) continue;
+        state.controller?.abort();
+        if (state.url) URL.revokeObjectURL(state.url);
+        this._savedVideos.delete(path);
+      }
+      this._guestRecordingMessage = this._guestRecordings.length ? "" : "No Guest clips have been saved yet.";
+    } catch {
+      if (!controller.signal.aborted) this._guestRecordingMessage = "Could not read saved Guest recordings.";
+    } finally {
+      if (this._guestRecordingsLoading === controller) {
+        this._guestRecordingsLoading = null;
+        this.renderGuestRecordings();
+      }
+    }
+  }
+
   async loadProtectedImage(button) {
     button.disabled = true;
     button.textContent = "Loading…";
@@ -342,7 +400,7 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
     buttons.forEach((button, index) => {
       button.disabled = state.status === "loading";
       if (state.status === "loading") {
-        button.textContent = "Downloading from HomeBase…";
+        button.textContent = guestClipPath.test(path) ? "Loading archived clip…" : "Downloading from HomeBase…";
       } else if (state.status === "error") {
         button.textContent = state.message;
       } else if (state.status === "ready") {
@@ -354,7 +412,15 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
           player.src = state.url;
           state.players[index] = player;
         }
-        button.replaceWith(player);
+        if (guestClipPath.test(path)) {
+          const download = document.createElement("a");
+          download.href = state.url;
+          download.download = "eufy-guest-recording.mp4";
+          download.textContent = "Download MP4";
+          button.replaceWith(player, download);
+        } else {
+          button.replaceWith(player);
+        }
       }
     });
   }
@@ -362,8 +428,14 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
   async loadVideo(button) {
     let path;
     try {
-      path = this.protectedEvidencePath(button.dataset.video);
-      if (!path.endsWith("/video")) throw new Error();
+      const route = button.dataset.video;
+      if (typeof route === "string" && guestClipPath.test(route)) {
+        if (!this._hass.user?.is_admin) throw new Error();
+        path = route;
+      } else {
+        path = this.protectedEvidencePath(route);
+        if (!path.endsWith("/video")) throw new Error();
+      }
     } catch {
       button.textContent = "Invalid stored video route";
       return;
@@ -607,6 +679,7 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
       .homebase-tables .table-scroll{max-width:100%;overflow:auto}.homebase-tables table{border-collapse:collapse;width:100%;text-align:left;min-width:650px}.homebase-tables td,.homebase-tables th{padding:12px;border-bottom:1px solid var(--divider-color);vertical-align:top}.homebase-tables summary{cursor:pointer;font-size:18px;font-weight:600;padding:16px 0}.homebase-tables .media{max-width:300px}.homebase-tables img,.homebase-tables video{width:240px;max-height:180px;object-fit:contain}.homebase-tables input{font:inherit;padding:10px;background:var(--card-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color);border-radius:8px}.homebase-tables .load{margin-top:12px}.homebase-tables tr[hidden]{display:none}
       :host{display:block;min-height:100%;background:var(--primary-background-color);color:var(--primary-text-color);font-family:var(--paper-font-body1_-_font-family,system-ui);padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
       *{box-sizing:border-box}main{max-width:1500px;margin:auto;padding:20px}.hero{display:flex;justify-content:space-between;gap:18px;align-items:end;margin-bottom:18px}h1{font-size:clamp(25px,4vw,42px);margin:0}.sub{color:var(--secondary-text-color);margin:6px 0 0}.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:end}.field{display:grid;gap:5px;color:var(--secondary-text-color);font-size:13px}select,button{font:inherit}select,.load{height:42px;border-radius:11px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);padding:0 14px}.load{background:var(--primary-color);color:var(--text-primary-color);border:0;font-weight:700;cursor:pointer}.section{margin:24px 0 10px}.section h2{margin:0 0 4px}.live{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}.camera{padding:0;border:1px solid var(--divider-color);border-radius:16px;overflow:hidden;background:var(--card-background-color);color:var(--primary-text-color)}.camera-preview{position:relative;width:100%;aspect-ratio:16/9;display:grid;place-items:center;background:#05070a}.camera-preview img{width:100%;height:100%;object-fit:cover;display:block}.snapshot-status{position:absolute;z-index:2;top:10px;right:10px;width:13px;height:13px;border:2px solid #fff;border-radius:50%;background:#6f7b8d;box-shadow:0 1px 7px #000}.snapshot-status.current{background:#39d98a}.snapshot-status.stale{background:#ffb020}.snapshot-status.pending{background:#6f7b8d}.snapshot-status.down{background:#ff3b4f}.camera-placeholder{color:#8e98a9;font-size:13px}.camera-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px}.camera-foot>div{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:5px}.camera-foot button,.video-load{border:0;border-radius:9px;padding:8px 10px;margin:0;background:color-mix(in srgb,var(--primary-color) 16%,var(--card-background-color));color:var(--primary-color);font-weight:700;cursor:pointer}.events{display:grid;gap:14px}.event-card{display:grid;grid-template-columns:minmax(260px,40%) 1fr;border:1px solid var(--divider-color);border-radius:17px;overflow:hidden;background:var(--card-background-color)}.media{position:relative;background:#05070a;min-height:180px;display:grid;place-items:center}.media img,.media video{width:100%;height:100%;max-height:430px;object-fit:contain}.media .video-load{position:absolute;bottom:12px;left:12px;background:rgba(12,18,28,.86);color:#fff}.nomedia{color:#99a2b3}.event-copy{padding:16px;min-width:0}.event-head{display:flex;justify-content:space-between;gap:10px}.event-head time,.event-copy p{color:var(--secondary-text-color);font-size:13px}.chips{display:flex;flex-wrap:wrap;gap:6px;margin:11px 0}.chips span{padding:4px 8px;border-radius:999px;background:color-mix(in srgb,var(--primary-color) 15%,transparent);color:var(--primary-color);font-size:12px;font-weight:700}.ai-images{display:flex;gap:8px;overflow:auto;margin:8px 0}.ai-images figure{margin:0;min-width:84px}.ai-images img{width:84px;height:84px;object-fit:cover;border-radius:10px;background:#05070a}.ai-images figcaption{font-size:11px;color:var(--secondary-text-color);max-width:84px}details{border-top:1px solid var(--divider-color);padding-top:10px}summary{cursor:pointer;font-weight:650}pre{white-space:pre-wrap;word-break:break-word;color:var(--secondary-text-color);font-size:12px}.status{padding:24px;border:1px dashed var(--divider-color);border-radius:15px;color:var(--secondary-text-color)}.error{color:var(--error-color)}
+      #guest-recordings li{margin-block:8px}#guest-recordings time{margin-inline-end:8px}#guest-recordings video{display:block;max-width:min(100%,680px);max-height:50vh;margin-block:8px}#guest-recordings a{display:inline-block;margin-block:4px}
       .homebase-tables td.media{display:table-cell;min-height:0;background:transparent;vertical-align:top}.record-media-actions{display:flex;flex-wrap:wrap;gap:6px;max-width:320px}.homebase-tables .media .video-load{position:static;margin:0}.connector-read{margin:8px 0 12px}
       .protected-image-load{border:0;border-radius:9px;padding:9px 12px;background:rgba(12,18,28,.86);color:#fff;font-weight:700;cursor:pointer}.recognized-people{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:8px 0;color:var(--secondary-text-color);font-size:13px}.recognized-person{border:0;padding:4px 9px;border-radius:999px;background:color-mix(in srgb,#39d98a 18%,transparent);color:#39d98a;font:inherit;font-weight:700}.linked-person{cursor:pointer;text-decoration:underline;text-underline-offset:2px}
       @media(max-width:720px){main{padding:14px}.hero{align-items:start;display:grid}.event-card{grid-template-columns:1fr}.live{grid-template-columns:1fr}.event-head{display:grid}.camera-foot{align-items:start;display:grid}.camera-foot>div{justify-content:flex-start}.camera-foot strong{padding:3px 0}}
@@ -618,6 +691,7 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
       <div class="live">${live || '<div class="status">Waiting for Eufy camera entities.</div>'}</div>
       <div id="storage-view">${this.storageMarkup()}</div>
       ${this.homebaseTablesMarkup()}
+      ${this._hass.user?.is_admin ? '<section class="section" id="guest-recordings"></section>' : ""}
       <section class="section"><h2>Evidence timeline</h2><p class="sub">${this._summary ? `${this._summary.count || 0} indexed events · ${esc((this._summary.local_homebase_models || []).join(", ") || "account index")}${(this._summary.warnings || []).length ? ` · fallback: ${(this._summary.warnings || []).map(esc).join(", ")}` : ""}` : "Choose a window and load prior events."}</p></section>
       <div class="events">${this._error ? `<div class="status error">${esc(this._error)}</div>` : this._loading ? '<div class="status">Querying the authenticated account and HomeBase indexes…</div>' : events || '<div class="status">No events loaded.</div>'}</div>
     </main>`;
@@ -634,6 +708,7 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
     this.shadowRoot.querySelector("#refresh-snapshots")?.addEventListener("click", (event) => this.refreshSnapshots(event.currentTarget));
     this.shadowRoot.querySelectorAll(".video-load").forEach((button) => button.addEventListener("click", () => this.loadVideo(button)));
     for (const [path, state] of this._savedVideos) this.updateSavedVideoControls(path, state);
+    this.renderGuestRecordings();
     this.shadowRoot.querySelectorAll(".protected-image-load").forEach((button) => button.addEventListener("click", () => this.loadProtectedImage(button)));
     this.shadowRoot.querySelectorAll(".linked-person").forEach((button) => button.addEventListener("click", () => this.moreInfo(button.dataset.person)));
     this.shadowRoot.querySelectorAll(".camera").forEach((card) => {

@@ -1,3 +1,7 @@
+## 9.6.102 — Play and download archived Guest recordings
+
+Add an administrator-only Guest recordings section and publish validated event stills through the existing image entity.
+
 ## 9.6.101 — Add a Guest camera inventory action option
 
 Expose the Guest-only security-device inventory comparison through the existing administrator action.

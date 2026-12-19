@@ -319,3 +319,38 @@ for (const model of ["T8173", "T817L"]) {
     ]);
   });
 }
+
+test("Guest recordings in the admin panel read only the saved archive and reject foreign URLs", async () => {
+  const panel = new Panel();
+  const requests = [];
+  const url = `/api/baiamonte_eufy/guest_recordings/${"a".repeat(64)}`;
+  const foreign = `https://elsewhere.example/guest_recordings/${"b".repeat(64)}`;
+  panel.renderGuestRecordings = () => {};
+  panel.updateSavedVideoControls = () => {};
+  panel._hass = {
+    user: {is_admin: false},
+    async fetchWithAuth(path) {
+      requests.push(path);
+      if (path === "/api/baiamonte_eufy/guest_recordings") return {
+        ok: true,
+        json: async () => ({recordings: [
+          {url, event_time: "2026-12-12T10:00:00Z"},
+          {url: foreign, event_time: "2026-12-12T10:00:00Z"},
+        ]}),
+      };
+      return {ok: true, blob: async () => ({type: "video/mp4", size: 42})};
+    },
+  };
+  await panel.loadGuestRecordings();
+  await panel.loadVideo({dataset: {video: url}});
+  assert.deepEqual(requests, []);
+  panel._hass.user.is_admin = true;
+  await panel.loadGuestRecordings();
+  assert.equal(panel._guestRecordings.length, 1);
+  assert.match(panel.guestRecordingsMarkup(), /Play saved clip/);
+  assert.doesNotMatch(panel.guestRecordingsMarkup(), /elsewhere/);
+  await panel.loadVideo({dataset: {video: foreign}});
+  await panel.loadVideo({dataset: {video: url}});
+  assert.deepEqual(requests, ["/api/baiamonte_eufy/guest_recordings", url]);
+  assert.equal(panel._savedVideos.get(url).status, "ready");
+});

@@ -35,6 +35,9 @@ configuration:
   guest_s380_saved_download_probe:
     name: Guest S380 single saved download check
     description: Attempt one stored recording named by a fresh Guest alert. Requires the existing Guest session and listener. Reports counters only.
+  guest_s380_saved_media_archive:
+    name: Save Guest recordings and snapshots
+    description: Archive complete recordings named by new notifications for the configured Guest camera. Requires the restored Guest session and continuous push listener.
   guest_regional_history_probe:
     name: Guest regional history check
     description: Queries cloud history once for one shared camera using a restored Guest session. Reports metadata only.

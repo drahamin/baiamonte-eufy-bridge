@@ -82,7 +82,7 @@ class EufySecurityImage(ImageEntity, EufySecurityEntity):
     @property
     def extra_state_attributes(self):
         """Advertise cached evidence without exposing its source URL or device ID."""
-        return {
+        attributes = {
             **EufySecurityEntity.extra_state_attributes.fget(self),
             "event_image_available": self._last_image is not None,
             "snapshot_available": self._last_image is not None,
@@ -94,3 +94,6 @@ class EufySecurityImage(ImageEntity, EufySecurityEntity):
             "snapshot_source": self.product.snapshot_source,
             "connected": bool(self.product.properties.get("connected", True)),
         }
+        if clip_id := getattr(self.product, "saved_clip_id", None):
+            attributes["latest_saved_clip_url"] = f"/api/baiamonte_eufy/guest_recordings/{clip_id}"
+        return attributes

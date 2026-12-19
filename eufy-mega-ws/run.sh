@@ -123,6 +123,7 @@ if bashio::config.has_value 'username' && bashio::config.has_value 'password'; t
     fi
     export BAIAMONTE_BRIDGE_PORT="$BRIDGE_PORT"
     export BAIAMONTE_GUEST_PROFILE_OPTIONS="/data/options.json"
+    export BAIAMONTE_GUEST_ARCHIVE_DIR="/share/baiamonte-eufy/guest-archive"
     export BAIAMONTE_DASHBOARD_PORT="8097"
     export BAIAMONTE_PRO_EVENT_HELPER="/opt/baiamonte-pro-events/pro_event_helper.py"
     export BAIAMONTE_PRO_EVENT_PYTHON="/opt/baiamonte-pro-events/venv/bin/python"

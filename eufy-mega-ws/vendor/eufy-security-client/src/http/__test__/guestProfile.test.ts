@@ -61,6 +61,15 @@ describe("separate read-only Guest profile", () => {
       await fs.writeFile(file, JSON.stringify({ ...settings, guest_regional_history_probe: true }));
       expect((await profile.getClient())?.regionalHistoryProbe).toBe(true);
       expect(login).toHaveBeenCalledTimes(2);
+      const archive = { ...settings, guest_s380_saved_media_archive: true, guest_saved_push_probe: true };
+      await fs.writeFile(file, JSON.stringify(archive));
+      await expect(profile.getClient()).resolves.toBeUndefined();
+      await fs.writeFile(file, JSON.stringify({ ...archive, guest_saved_push_continuous: true }));
+      expect((await profile.getClient())?.savedPushProbe).toMatchObject({ archiveSavedMedia: true, continuous: true });
+      await fs.writeFile(file, JSON.stringify({ ...archive, guest_saved_push_continuous: true, guest_regional_history_probe: true }));
+      await expect(profile.getClient()).resolves.toBeUndefined();
+      expect(login).toHaveBeenCalledTimes(2);
+      await fs.writeFile(file, JSON.stringify({ ...settings, guest_regional_history_probe: true }));
       const saved = await fs.readFile(path.join(dir, "guest-discovery-session.json"), "utf8");
       expect(saved).not.toContain("synthetic");
       expect(saved).not.toContain("654321");

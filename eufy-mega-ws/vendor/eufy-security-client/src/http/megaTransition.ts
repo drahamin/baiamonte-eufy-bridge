@@ -31,6 +31,10 @@ import { observeGuestSavedPush } from "./guestSavedPushProbe";
 import { setTimeout as wait } from "node:timers/promises";
 import type { GuestCatalogMinute, GuestPushProbeOptions } from "./guestProfile";
 import { probeGuestS380Catalog } from "./guestS380Catalog";
+import {
+  archiveGuestSavedMedia, isNewGuestSavedEvent, readGuestSavedPicture,
+  type CompletedGuestMedia, type GuestSavedPicture,
+} from "./guestSavedMedia";
 
 /**
  * Everything specific to the transitional v6 "eufy_mega" backend lives in this single file so it can
@@ -335,6 +339,7 @@ export interface MegaTransitionHost {
   /** The live (legacy) transport, set once by {@link MegaTransition.createTransport}. */
   readonly api: HTTPApi;
   writePersistentData(): void;
+  publishGuestSavedPicture?(camera: string, picture: GuestSavedPicture): void;
   /** Re-emit the 2FA prompt to the consumer (ws / plugin). */
   emitTfaRequest(): void;
   /** Re-emit the captcha prompt to the consumer (ws / plugin). */
@@ -372,6 +377,7 @@ export class MegaTransition {
     binding: string; camera: string; station: string; channel: number; abort: AbortController;
     cover?: NativeMegaDashboardCover;
     continuous?: true;
+    archiveSavedMedia?: true;
   };
   private readonly host: MegaTransitionHost;
   private readonly guestProfile?: GuestDiscoveryProfile;
@@ -622,13 +628,26 @@ export class MegaTransition {
     this.guestHomeBaseCloudScope = undefined;
   }
 
+  public async getArchivedGuestPicture(camera: string): Promise<GuestSavedPicture | undefined> {
+    const active = this.guestPushProbe;
+    const scope = this.guestHomeBaseCloudScope;
+    const root = process.env.BAIAMONTE_GUEST_ARCHIVE_DIR;
+    if (!root || !active?.archiveSavedMedia || active.camera !== camera || active.abort.signal.aborted ||
+        scope?.cameraSerial !== camera || scope.stationSerial !== active.station || scope.channel !== active.channel ||
+        !scope.client.hasValidSession()) return undefined;
+    const picture = await readGuestSavedPicture(root, active.binding, active.camera);
+    if (active === this.guestPushProbe && !active.abort.signal.aborted && scope.client.hasValidSession()) return picture;
+    return undefined;
+  }
+
   public async getSharedGuestCameras(): Promise<DeviceListResponse[]> {
     const primary = this.megaLoggedIn
       ? await this.getMegaApi().then(mega => this.readSharedGuestCameras(mega)).catch(() => []) : [];
     this.guestHomeBaseCloudScope = undefined;
     const profile = await this.guestProfile?.getClient();
     if (this.guestPushProbe && (this.guestPushProbe.binding !== profile?.savedPushProbe?.binding ||
-        this.guestPushProbe.continuous !== profile?.savedPushProbe?.continuous)) this.closeGuestPushProbe();
+        this.guestPushProbe.continuous !== profile?.savedPushProbe?.continuous ||
+        this.guestPushProbe.archiveSavedMedia !== profile?.savedPushProbe?.archiveSavedMedia)) this.closeGuestPushProbe();
     if (!profile) return primary;
     const regionalParent: { serial?: string } | undefined = profile.regionalHistoryProbe ? {} : undefined;
     const guests = await this.readSharedGuestCameras(
@@ -998,16 +1017,76 @@ export class MegaTransition {
             const abort = new AbortController();
             this.guestPushProbe = {
               binding: savedPushProbe.binding, camera: device.device_sn, station: parent, channel, abort,
-              continuous: savedPushProbe.continuous,
+              continuous: savedPushProbe.continuous, archiveSavedMedia: savedPushProbe.archiveSavedMedia,
             };
             const claimDownload = savedPushProbe.claimSavedDownload;
+            const archiveRoot = savedPushProbe.archiveSavedMedia ? process.env.BAIAMONTE_GUEST_ARCHIVE_DIR : undefined;
             const member = guestMembers[0];
-            const canTestDownload = claimDownload && !guestInventoryTruncated && selected && member &&
+            const canDownload = (claimDownload || archiveRoot) && !guestInventoryTruncated && selected && member &&
               !conflictingMembers && !conflictingRoutes && selectors.size === 1 && categories.size <= 1;
-            if (claimDownload && !canTestDownload) {
+            if ((claimDownload || savedPushProbe.archiveSavedMedia) && !canDownload) {
               rootMainLogger.info("Separate Guest S380 saved download", { outcome: "station_scope_unconfirmed" });
             }
             let requestedDownload = false;
+            let newestAttemptedEvent = 0;
+            let pendingRecording: { path: string; eventTime: number } | undefined;
+            let archiveAccessRejected = false;
+            const acceptRecording = ({ path, eventTime }: { path: string; eventTime: number }): void => {
+              if (!canDownload || archiveAccessRejected || abort.signal.aborted || eventTime <= newestAttemptedEvent) return;
+              if (requestedDownload) {
+                if (archiveRoot && (!pendingRecording || pendingRecording.eventTime < eventTime)) {
+                  pendingRecording = { path, eventTime };
+                }
+                return;
+              }
+              requestedDownload = true;
+              newestAttemptedEvent = eventTime;
+              const run = async () => {
+                await wait(Math.max(0, eventTime + 45_000 - Date.now()), undefined, { signal: abort.signal });
+                if (abort.signal.aborted || !mega.isAuthenticatedMember(member.member_user_id)) return;
+                if (archiveRoot) {
+                  if (Date.now() - eventTime > 120_000) return;
+                  if (!await isNewGuestSavedEvent(archiveRoot, savedPushProbe.binding, device.device_sn, eventTime)) return;
+                } else if (!claimDownload || !await claimDownload()) {
+                  rootMainLogger.info("Separate Guest S380 saved download", { outcome: "attempt_unavailable" });
+                  return;
+                }
+                let media: CompletedGuestMedia | undefined;
+                const { key, catalog, saved } = await probeGuestS380Catalog(mega, {
+                  stationSerial: parent, cameraSerial: device.device_sn, channel,
+                  p2pDid: selected.p2pDid, cloudRoute: selected.route, category: [...categories][0],
+                  memberType: 0, memberUserId: member.member_user_id, cipherSelector: [...selectors][0],
+                }, undefined, {
+                  path, signal: abort.signal, onMedia: archiveRoot ? completed => { media = completed; } : undefined,
+                });
+                rootMainLogger.info("Separate Guest S380 saved download", {
+                  cloudResult: key, outcome: catalog, ...saved,
+                });
+                if (archiveRoot && (saved?.outcome === "command_rejected" ||
+                    catalog === "station_membership_unverified")) archiveAccessRejected = true;
+                if (!archiveRoot || !media || abort.signal.aborted || !mega.isAuthenticatedMember(member.member_user_id)) return;
+                try {
+                  const picture = await archiveGuestSavedMedia(
+                    archiveRoot, savedPushProbe.binding, device.device_sn, parent, channel, eventTime, media, abort.signal,
+                  );
+                  if (picture && !abort.signal.aborted && mega.isAuthenticatedMember(member.member_user_id)) {
+                    this.host.publishGuestSavedPicture?.(device.device_sn, picture);
+                    rootMainLogger.info("Separate Guest archived media", { outcome: "stored" });
+                  }
+                } catch {
+                  rootMainLogger.info("Separate Guest archived media", { outcome: "validation_or_write_failed" });
+                }
+              };
+              void run().catch(() => rootMainLogger.info("Separate Guest S380 saved download", {
+                outcome: abort.signal.aborted ? "cancelled" : "probe_failed",
+              })).finally(() => {
+                if (!archiveRoot) return;
+                requestedDownload = false;
+                const next = pendingRecording;
+                pendingRecording = undefined;
+                if (next) acceptRecording(next);
+              });
+            };
             const observe = () => observeGuestSavedPush(mega, { camera: device.device_sn, station: parent, channel },
               isSharedCloudCover, abort.signal, {
                 minutes: savedPushProbe.minutes,
@@ -1020,29 +1099,7 @@ export class MegaTransition {
                   const probe = this.guestPushProbe;
                   if (probe?.abort === abort && cover.time > (probe.cover?.time ?? 0)) probe.cover = cover;
                 },
-                onRecording: ({ path, eventTime }) => {
-                  if (!claimDownload || !canTestDownload || requestedDownload || abort.signal.aborted) return;
-                  requestedDownload = true;
-                  const run = async () => {
-                    await wait(Math.max(0, eventTime + 45_000 - Date.now()), undefined, { signal: abort.signal });
-                    if (abort.signal.aborted || !mega.isAuthenticatedMember(member.member_user_id)) return;
-                    if (!await claimDownload()) {
-                      rootMainLogger.info("Separate Guest S380 saved download", { outcome: "attempt_unavailable" });
-                      return;
-                    }
-                    const { key, catalog, saved } = await probeGuestS380Catalog(mega, {
-                      stationSerial: parent, cameraSerial: device.device_sn, channel,
-                      p2pDid: selected.p2pDid, cloudRoute: selected.route, category: [...categories][0],
-                      memberType: 0, memberUserId: member.member_user_id, cipherSelector: [...selectors][0],
-                    }, undefined, { path, signal: abort.signal });
-                    rootMainLogger.info("Separate Guest S380 saved download", {
-                      cloudResult: key, outcome: catalog, ...saved,
-                    });
-                  };
-                  void run().catch(() => rootMainLogger.info("Separate Guest S380 saved download", {
-                    outcome: abort.signal.aborted ? "cancelled" : "probe_failed",
-                  }));
-                },
+                onRecording: acceptRecording,
               });
             const follow = async () => {
               let retryDelay = 15_000;

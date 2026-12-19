@@ -1,3 +1,4 @@
+import type { GuestSavedPicture } from "./http/guestSavedMedia";
 import { controlWriteSupported } from "./http/controlSupport";
 import { TypedEmitter } from "tiny-typed-emitter";
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "fs";
@@ -1251,6 +1252,19 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
 
     this.handleDevices(merged);
     if (this.devicesLoaded !== undefined) await this.devicesLoaded;
+    for (const guest of guests) {
+      if (guest.baiamonte_separate_guest_profile !== true) continue;
+      const picture = await this.megaTransition.getArchivedGuestPicture(guest.device_sn).catch(() => undefined);
+      if (picture) this.publishGuestSavedPicture(guest.device_sn, picture);
+    }
+  }
+
+  private publishGuestSavedPicture(serial: string, picture: GuestSavedPicture): void {
+    const camera = this.devices[serial];
+    if (camera?.getRawDevice().baiamonte_separate_guest_profile !== true) return;
+    const current = camera.getPropertyValue(PropertyName.DevicePicture);
+    if (current && typeof current === "object" && "savedClipId" in current && current.savedClipId === picture.savedClipId) return;
+    camera.updateProperty(PropertyName.DevicePicture, picture, true);
   }
 
   /** Retry saved covers at a bounded cadence, including stations that previously stayed silent. */
@@ -1474,6 +1488,7 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
         return eufy.api;
       },
       writePersistentData: () => this.writePersistentData(),
+      publishGuestSavedPicture: (camera, picture) => this.publishGuestSavedPicture(camera, picture),
       emitTfaRequest: () => this.onTfaRequest(),
       emitCaptchaRequest: (id: string, captcha: string) => this.onCaptchaRequest(id, captcha),
       legacyConnect: (options?: LoginOptions) => this.legacyConnect(options),
