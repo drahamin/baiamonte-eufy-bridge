@@ -1,4 +1,4 @@
-import { EventFilterType } from "eufy-security-client";
+import { EufySecurity, EventFilterType } from "eufy-security-client";
 
 import { DriverCommand } from "./command.js";
 import { IncomingCommandBase } from "../incoming_message_base.js";
@@ -17,6 +17,11 @@ export interface IncomingCommandSetCaptcha extends IncomingCommandBase {
 
 export interface IncomingCommandInventory extends IncomingCommandBase {
   command: DriverCommand.getInventory;
+}
+
+export interface IncomingCommandHomeBaseCloudQuery extends IncomingCommandBase {
+  command: DriverCommand.queryHomeBaseCloud;
+  request: Parameters<EufySecurity["queryHomeBaseCloud"]>[0];
 }
 
 export interface IncomingCommandPollRefresh extends IncomingCommandBase {
@@ -90,6 +95,7 @@ export interface IncomingCommandIsMqttConnected extends IncomingCommandBase {
 
 export type IncomingMessageDriver =
   | IncomingCommandInventory
+  | IncomingCommandHomeBaseCloudQuery
   | IncomingCommandSetVerifyCode
   | IncomingCommandSetCaptcha
   | IncomingCommandPollRefresh

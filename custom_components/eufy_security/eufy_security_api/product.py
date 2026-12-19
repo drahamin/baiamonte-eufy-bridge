@@ -7,6 +7,7 @@ from typing import Any
 from ..snapshot import dated_picture_evidence
 from .const import EventNameToHandler, MessageField, ProductCommand, ProductType
 from .event import Event
+from .exceptions import HomeBaseQueryRejected
 from .metadata import Metadata
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
@@ -347,7 +348,7 @@ class Station(Product):
         ):
             if event.data.get("returnCode", 0) != 0:
                 self._database_query_local_future.set_exception(
-                    RuntimeError("HomeBase rejected the local recording index")
+                    HomeBaseQueryRejected(event.data["returnCode"], "HomeBase rejected the local recording index")
                 )
             else:
                 self._database_query_local_future.set_result(event.data.get("data", []))
@@ -359,7 +360,7 @@ class Station(Product):
         ):
             if event.data.get("returnCode", 0) != 0:
                 self._database_query_aic_events_future.set_exception(
-                    RuntimeError("HomeBase AIC evidence unavailable")
+                    HomeBaseQueryRejected(event.data["returnCode"], "HomeBase AIC evidence unavailable")
                 )
             else:
                 self._database_query_aic_events_future.set_result(
@@ -371,7 +372,12 @@ class Station(Product):
             self._database_query_by_date_future is not None
             and not self._database_query_by_date_future.done()
         ):
-            self._database_query_by_date_future.set_result(event.data.get("data", []))
+            if event.data.get("returnCode", 0) != 0:
+                self._database_query_by_date_future.set_exception(
+                    HomeBaseQueryRejected(event.data["returnCode"], "HomeBase rejected the recording date index")
+                )
+            else:
+                self._database_query_by_date_future.set_result(event.data.get("data", []))
 
     async def download_image(self, file: str) -> dict:
         """Download one local evidence image from the HomeBase."""

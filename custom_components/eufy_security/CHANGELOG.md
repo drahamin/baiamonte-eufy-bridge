@@ -1,3 +1,7 @@
+## 9.6.100 — Add administrator HomeBase diagnostics
+
+Add runtime actions for station status, saved-recording counts, storage and cloud inventory.
+
 ## 9.6.97 — Use the owned C31 decoder in the camera GUI
 
 - Use the request-owned HomeBase Pro decoder for paired C31 live previews in the Home Assistant camera panel. The camera tile reuses the existing private media queue and closes only its own stream.

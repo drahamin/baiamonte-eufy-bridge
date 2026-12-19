@@ -7,6 +7,10 @@ import { pipeline } from "stream/promises";
 import { HTTPApi } from "./api";
 import { Device } from "./device";
 import {
+  summarizeHomeBaseCloudFailure, summarizeHomeBaseCloudInventory,
+  type HomeBaseCloudQuery, type HomeBaseCloudQueryResult,
+} from "./homebaseCloudQuery";
+import {
   checkGuestS380ParentDescriptor,
   checkGuestS380ParentName,
   summarizeGuestS380DescriptorFailure,
@@ -356,6 +360,8 @@ export class MegaTransition {
   private guestClassicVideoProbeAttempted = false;
   private guestRegionalHistoryProbeAttempted = false;
   private guestS380DescriptorChecked = false;
+  private homeBaseCloudQueryRunning = false;
+  private guestHomeBaseCloudScope?: { client: MegaHTTPApi; stationSerial: string; houseId: string };
   private guestPushProbe?: {
     binding: string; camera: string; station: string; channel: number; abort: AbortController;
     cover?: NativeMegaDashboardCover;
@@ -578,9 +584,37 @@ export class MegaTransition {
     }
   }
 
+  public async queryHomeBaseCloud(request: HomeBaseCloudQuery): Promise<HomeBaseCloudQueryResult> {
+    if (this.homeBaseCloudQueryRunning) return { status: "busy" };
+    const guest = request.profile === "guest" ? this.guestHomeBaseCloudScope : undefined;
+    if (request.profile === "guest" && !guest) return { status: "scope_missing" };
+    const stationSerial = guest?.stationSerial ?? request.stationSerial;
+    const client = guest?.client ?? (this.megaLoggedIn ? this.megaApi : undefined);
+    if (!stationSerial || !client?.hasValidSession()) return { status: "not_ready" };
+    this.homeBaseCloudQueryRunning = true;
+    try {
+      const data = await client.queryHomeBaseCloudInventory(request.query, guest?.houseId ?? "", request.category === "eufy_home");
+      if (!client.hasValidSession() || (guest && guest !== this.guestHomeBaseCloudScope)) return { status: "scope_missing" };
+      const wrapped = recordOf(data).data;
+      const rows = request.query === "hub_inventory"
+        ? (Array.isArray(data) ? data : Array.isArray(wrapped) ? wrapped : findMegaArrayOrUndefined(data, "stations"))
+        : findMegaArrayOrUndefined(data, "devices");
+      return summarizeHomeBaseCloudInventory(rows, request, stationSerial);
+    } catch (error) {
+      return summarizeHomeBaseCloudFailure(error, client.hasValidSession());
+    } finally {
+      this.homeBaseCloudQueryRunning = false;
+    }
+  }
+
+  public clearGuestHomeBaseCloudScope(): void {
+    this.guestHomeBaseCloudScope = undefined;
+  }
+
   public async getSharedGuestCameras(): Promise<DeviceListResponse[]> {
     const primary = this.megaLoggedIn
       ? await this.getMegaApi().then(mega => this.readSharedGuestCameras(mega)).catch(() => []) : [];
+    this.guestHomeBaseCloudScope = undefined;
     const profile = await this.guestProfile?.getClient();
     if (this.guestPushProbe && (this.guestPushProbe.binding !== profile?.savedPushProbe?.binding ||
         this.guestPushProbe.continuous !== profile?.savedPushProbe?.continuous)) this.closeGuestPushProbe();
@@ -854,6 +888,13 @@ export class MegaTransition {
           routeReported: station === "s380" && Boolean(selected),
           channel: reportedChannels.size > 1 ? "ambiguous" : reportedChannels.size ? "reported" : "missing",
         });
+        if (station === "s380" && reportedChannels.size === 1 && !guestInventoryTruncated) {
+          const [stationHome] = stationHomes;
+          const candidateHome = home ?? stationHome ?? "";
+          this.guestHomeBaseCloudScope = {
+            client: mega, stationSerial: parent, houseId: scopes.has(candidateHome) ? candidateHome : "",
+          };
+        }
         if (expectedS380Name) {
           const exactScope = station === "s380" && reportedChannels.size === 1 && !guestInventoryTruncated;
           const result = exactScope ? checkGuestS380ParentName(inScope, expectedS380Name) : "unverified";

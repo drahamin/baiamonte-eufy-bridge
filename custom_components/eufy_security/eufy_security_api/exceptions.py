@@ -8,6 +8,14 @@ class BaseEufySecurityException(Exception):
     """Base exception for module."""
 
 
+class HomeBaseQueryRejected(RuntimeError):
+    """A station returned a nonzero status to a read-only database query."""
+
+    def __init__(self, return_code: object, message: str) -> None:
+        super().__init__(message)
+        self.return_code = return_code if type(return_code) is int else None
+
+
 class DriverNotConnectedException(BaseEufySecurityException):
     """Driver connection exception"""
 

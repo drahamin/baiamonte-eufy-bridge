@@ -59,6 +59,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 ) from exc
         if not isinstance(message, dict):
             raise ServiceValidationError("message must be a JSON object")
+        if message.get("command") == "driver.query_homebase_cloud":
+            await _require_admin(hass, call)
         await _coordinator(hass).send_message(message)
 
     async def handle_force_sync(call: ServiceCall) -> None:
@@ -69,6 +71,20 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     async def handle_search_events(call: ServiceCall) -> dict:
         return await _coordinator(hass).search_evidence(**call.data)
+
+    async def handle_homebase_cloud_query(call: ServiceCall) -> dict:
+        await _require_admin(hass, call)
+        try:
+            return await _coordinator(hass).homebase_cloud_query(**call.data)
+        except ValueError as exc:
+            raise ServiceValidationError(str(exc)) from exc
+
+    async def handle_homebase_query(call: ServiceCall) -> dict:
+        await _require_admin(hass, call)
+        try:
+            return await _coordinator(hass).homebase_query(**call.data)
+        except ValueError as exc:
+            raise ServiceValidationError(str(exc)) from exc
 
     async def handle_homebase_tables(call: ServiceCall) -> dict:
         await _require_admin(hass, call)
@@ -97,6 +113,34 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         )
 
     hass.services.async_register(DOMAIN, "force_sync", handle_force_sync)
+    hass.services.async_register(
+        DOMAIN, "homebase_cloud_query", handle_homebase_cloud_query,
+        schema=vol.Schema({
+            vol.Required("profile"): vol.In(["primary", "guest"]),
+            vol.Required("query"): vol.In(["hub_inventory", "device_descriptor"]),
+            vol.Optional("station_serial"): cv.string,
+            vol.Optional("category"): vol.In(["none", "eufy_home"]),
+            vol.Optional("expected_name"): vol.All(cv.string, vol.Length(min=1, max=128)),
+        }),
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN, "homebase_query", handle_homebase_query,
+        schema=vol.Schema({
+            vol.Required("station_serial"): cv.string,
+            vol.Required("query"): vol.In([
+                "station_status", "s380_recordings", "s380_recording_dates", "s380_storage", "pro_recordings",
+            ]),
+            vol.Optional("start_date"): cv.date,
+            vol.Optional("end_date"): cv.date,
+            vol.Optional("camera_serial"): cv.string,
+            vol.Optional("event_type"): vol.In([0, 1, 2]),
+            vol.Optional("detection_type"): vol.In([0, 1, 2, 4, 8, 128, 256, 512, 1024, 2048]),
+            vol.Optional("storage_type"): vol.In([0, 1, 2]),
+            vol.Optional("max_results"): vol.All(vol.Coerce(int), vol.Range(min=1, max=200)),
+        }),
+        supports_response=SupportsResponse.ONLY,
+    )
     hass.services.async_register(
         DOMAIN, "homebase_tables", handle_homebase_tables,
         schema=vol.Schema({

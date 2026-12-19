@@ -863,6 +863,35 @@ describe("MegaHTTPApi", () => {
       expect(requests.filter(request => request.url.includes("/app/devicerelation/get_devices_info"))).toHaveLength(1);
     });
 
+    it("routes cloud diagnostics to separate documented inventory endpoints on the existing session", async () => {
+      const descriptor = { code: 0, data: { devices: [] } };
+      const { api, requests } = await makeApi([
+        { statusCode: 200, body: JSON.stringify({ code: 0, data: [] }) },
+        { statusCode: 200, body: JSON.stringify(descriptor) },
+        { statusCode: 200, body: JSON.stringify(descriptor) },
+      ]);
+      api.setAuth("synthetic-token", "synthetic-user");
+      (api as any).tokenExpiresAt = Date.now() / 1000 + 3600;
+
+      expect(await api.queryHomeBaseCloudInventory("hub_inventory", "", false)).toEqual([]);
+      await api.queryHomeBaseCloudInventory("device_descriptor", "synthetic-home", false);
+      await api.queryHomeBaseCloudInventory("device_descriptor", "synthetic-home", true);
+
+      expect(requests).toHaveLength(3);
+      expect(requests[0].url).toBe("https://security-app-eu.eufylife.com/v3/app/get_hub_list");
+      expect(requests[0].headers).toMatchObject({ category: "eufy_security", "app-tab": "eufy_security" });
+      expect(requests[1].url).toContain("/app/devicerelation/get_devices_info");
+      expect(requests[1].headers).not.toHaveProperty("category");
+      expect(requests[2].headers.category).toBe("eufy_home");
+      expect(requests.every(request => request.headers.authorization === "synthetic-token")).toBe(true);
+    });
+
+    it("does not fetch inventory or start a login when the current session is missing", async () => {
+      const { api, gotStub } = await makeApi([]);
+      await expect(api.queryHomeBaseCloudInventory("hub_inventory", "", false)).rejects.toThrow("active session");
+      expect(gotStub).not.toHaveBeenCalled();
+    });
+
     it("queries batch ROM metadata without invoking an upgrade", async () => {
       const response = megaEncryptBody(
         JSON.stringify({ rom_versions: [] }),
