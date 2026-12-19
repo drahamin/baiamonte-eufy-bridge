@@ -1,3 +1,7 @@
+## 1.6.221 — Verify the Guest camera in security inventory
+
+Compare the configured camera, parent and channel against the existing Guest account’s security-device list. Report only match status and counts.
+
 ## 1.6.220 — Add HomeBase inventory diagnostics
 
 Report exact-station presence through the existing primary or separate Guest cloud session. Return fixed statuses and counts.

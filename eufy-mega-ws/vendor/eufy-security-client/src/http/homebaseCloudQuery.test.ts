@@ -1,4 +1,4 @@
-import { summarizeHomeBaseCloudFailure, summarizeHomeBaseCloudInventory } from "./homebaseCloudQuery";
+import { summarizeGuestCameraInventory, summarizeHomeBaseCloudFailure, summarizeHomeBaseCloudInventory } from "./homebaseCloudQuery";
 
 describe("scoped cloud HomeBase query results", () => {
   const hub = { station_sn: "TARGET1234", station_name: "Test Base", member: { account: "private" } };
@@ -15,6 +15,22 @@ describe("scoped cloud HomeBase query results", () => {
       [hub, { ...hub, device_sn: "CAMERA123", device_name: "Test Base" }],
       { profile: "guest", query: "device_descriptor", expectedName: "Test Base" }, hub.station_sn,
     )).toEqual({ status: "ok", stationPresent: false, matchingRows: 0, nameMatch: "absent" });
+  });
+
+  it("checks only the exact Guest camera, its parent and its channel", () => {
+    const exact = { device_sn: "CAMERA123", station_sn: hub.station_sn, device_channel: 3, member: "private" };
+    expect(summarizeGuestCameraInventory(
+      [{ ...exact, device_sn: "ANOTHER" }, exact], "CAMERA123", hub.station_sn, 3,
+    )).toEqual({ status: "ok", cameraPresent: true, matchingRows: 1, parent: "matched", channel: "matched" });
+    expect(summarizeGuestCameraInventory(
+      [exact, { ...exact, device_channel: 8 }], "CAMERA123", hub.station_sn, 3,
+    )).toEqual({ status: "ok", cameraPresent: true, matchingRows: 2, parent: "matched", channel: "unverified" });
+    expect(summarizeGuestCameraInventory(
+      [exact, { ...exact, station_sn: "ANOTHER" }], "CAMERA123", hub.station_sn, 3,
+    )).toEqual({ status: "ok", cameraPresent: true, matchingRows: 2, parent: "unverified", channel: "unverified" });
+    expect(summarizeGuestCameraInventory(
+      [{ ...exact, device_sn: "ANOTHER" }], "CAMERA123", hub.station_sn, 3,
+    )).toEqual({ status: "ok", cameraPresent: false, matchingRows: 0, parent: "unverified", channel: "unverified" });
   });
 
   it("distinguishes missing inventory and vendor rejection from a true empty result", () => {

@@ -639,7 +639,8 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
 
   public async queryHomeBaseCloud(request: HomeBaseCloudQuery): Promise<HomeBaseCloudQueryResult> {
     if (!request || !["primary", "guest"].includes(request.profile) ||
-        !["hub_inventory", "device_descriptor"].includes(request.query) ||
+        !["hub_inventory", "device_descriptor", "guest_camera_inventory"].includes(request.query) ||
+        (request.query === "guest_camera_inventory" && request.profile !== "guest") ||
         (request.category !== undefined && (request.query !== "device_descriptor" ||
           !["none", "eufy_home"].includes(request.category))) ||
         (request.expectedName !== undefined && (typeof request.expectedName !== "string" || request.expectedName.length > 128))) {

@@ -117,7 +117,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         DOMAIN, "homebase_cloud_query", handle_homebase_cloud_query,
         schema=vol.Schema({
             vol.Required("profile"): vol.In(["primary", "guest"]),
-            vol.Required("query"): vol.In(["hub_inventory", "device_descriptor"]),
+            vol.Required("query"): vol.In(["hub_inventory", "device_descriptor", "guest_camera_inventory"]),
             vol.Optional("station_serial"): cv.string,
             vol.Optional("category"): vol.In(["none", "eufy_home"]),
             vol.Optional("expected_name"): vol.All(cv.string, vol.Length(min=1, max=128)),

@@ -606,6 +606,7 @@ homebase_cloud_query:
           options:
             - hub_inventory
             - device_descriptor
+            - guest_camera_inventory
     station_serial:
       name: HomeBase serial
       description: Required for the primary profile. The Guest profile uses its configured camera's resolved S380 parent.

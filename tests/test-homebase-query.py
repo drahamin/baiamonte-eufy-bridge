@@ -168,3 +168,14 @@ def test_cloud_controls_keep_station_target_and_profile_separate():
     state._api.homebase_cloud_query.assert_awaited_once_with(
         {"profile": "guest", "query": "device_descriptor", "category": "eufy_home", "expectedName": "Test Base"},
     )
+
+
+def test_guest_camera_inventory_uses_the_guest_scope_only():
+    state = fixture()
+    with pytest.raises(ValueError, match="separate Guest profile"):
+        asyncio.run(cloud_query(state, profile="primary", query="guest_camera_inventory", station_serial="s380"))
+
+    asyncio.run(cloud_query(state, profile="guest", query="guest_camera_inventory"))
+    state._api.homebase_cloud_query.assert_awaited_once_with(
+        {"profile": "guest", "query": "guest_camera_inventory"},
+    )
