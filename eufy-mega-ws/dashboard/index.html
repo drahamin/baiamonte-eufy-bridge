@@ -5,25 +5,244 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Baiamonte eufy Bridge</title>
   <style>
-    :root{color-scheme:dark;--bg:#0c1118;--panel:#151d27;--line:#263445;--text:#edf4fb;--muted:#91a2b5;--blue:#2f9cf4;--cyan:#49d5ca;--green:#54d38a;--amber:#ffbf5b}*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 90% 0,#16385a 0,transparent 28rem),var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,sans-serif}.wrap{max-width:1180px;margin:auto;padding:28px 18px 48px}header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:24px}.brand{display:flex;align-items:center;gap:14px}.mark{width:48px;height:48px;border-radius:15px;background:linear-gradient(145deg,var(--blue),var(--cyan));display:grid;place-items:center;font-weight:850;font-size:21px;box-shadow:0 10px 35px #2f9cf444}.eyebrow{color:var(--cyan);font-size:12px;font-weight:750;letter-spacing:.12em;text-transform:uppercase}h1{margin:2px 0 0;font-size:clamp(22px,4vw,34px);letter-spacing:-.03em}.status{padding:8px 12px;border:1px solid var(--line);border-radius:999px;color:var(--muted)}.status.ok{color:var(--green);border-color:#2d6849}.grid{display:grid;grid-template-columns:repeat(12,1fr);gap:14px}.card{grid-column:span 3;background:linear-gradient(145deg,#17212d,#111923);border:1px solid var(--line);border-radius:18px;padding:18px;min-width:0}.wide{grid-column:span 8}.side{grid-column:span 4}.full{grid-column:1/-1}.label{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.08em}.value{font-size:32px;font-weight:780;margin-top:5px;letter-spacing:-.04em}.sub{color:var(--muted);margin-top:3px}.bar{height:7px;border-radius:10px;background:#263342;overflow:hidden;margin-top:12px}.bar i{height:100%;display:block;background:linear-gradient(90deg,var(--blue),var(--cyan));border-radius:inherit}h2{font-size:18px;margin:0 0 14px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--muted);font-size:12px;font-weight:650}.pill{display:inline-block;padding:3px 8px;border-radius:999px;background:#213043;color:#c8dbed;font-size:12px}.policy{display:grid;grid-template-columns:auto 1fr;gap:9px 14px}.policy dt{color:var(--muted)}.policy dd{margin:0}.notice{border-color:#795f2e;background:linear-gradient(145deg,#2b261b,#171a20);display:flex;gap:12px;align-items:flex-start}.notice strong{color:var(--amber)}.notice p{margin:2px 0 0;color:var(--muted)}.coverage{min-width:90px}.coverage .bar{margin-top:4px}details summary{cursor:pointer;color:var(--amber)}details code{display:block;max-width:420px;margin-top:7px;white-space:normal;overflow-wrap:anywhere;color:#c8dbed}.warn{color:var(--amber)}.muted{color:var(--muted)}.migration-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.migration-head h2{margin:2px 0 0}.statebadge{border:1px solid #2d6849;border-radius:999px;color:var(--green);font-size:12px;font-weight:700;padding:5px 9px;white-space:nowrap}.statebadge.pending{border-color:#795f2e;color:var(--amber)}.migration-score{display:flex;align-items:baseline;gap:9px;margin-top:18px}.migration-score strong{font-size:36px;letter-spacing:-.05em}.migration-score span{color:var(--muted)}.stackbar{display:flex;height:9px;margin:8px 0 10px;overflow:hidden;border-radius:999px;background:#263342}.stackbar i{background:linear-gradient(90deg,var(--blue),var(--cyan))}.stackbar b{background:#516b87}.migration-legend{display:flex;flex-wrap:wrap;gap:6px 12px;color:var(--muted);font-size:11px}.migration-legend span:before{content:'';display:inline-block;width:7px;height:7px;margin-right:5px;border-radius:50%;background:var(--blue)}.migration-legend .classified:before{background:#516b87}.migration-legend .unresolved:before{background:var(--amber)}.migration-rows{margin-top:17px;border-top:1px solid var(--line)}.migration-row{display:grid;grid-template-columns:minmax(108px,.8fr) minmax(0,1.2fr);gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}.migration-row .k{color:var(--muted)}.migration-row .v{min-width:0}.migration-row small{display:block;color:var(--muted);margin-top:2px}.migration-note{margin:14px 0 0;color:var(--muted);font-size:12px}.migration-note strong{color:var(--amber)}footer{margin-top:18px;color:var(--muted);font-size:12px}@media(max-width:850px){.card{grid-column:span 6}.wide,.side{grid-column:1/-1}}@media(max-width:520px){header{align-items:flex-start;flex-direction:column}.card{grid-column:1/-1}.tablewrap{overflow:auto}.notice{display:block}.migration-row{grid-template-columns:1fr}.migration-row .v{font-size:16px}}
+    :root {
+      color-scheme: light dark;
+      --background: #f3f5f7;
+      --surface: #fff;
+      --surface-muted: #edf2f5;
+      --border: #d6dfe5;
+      --text: #17232d;
+      --muted: #4e606e;
+      --accent: #006b9c;
+      --accent-surface: #e1f2fc;
+      --positive: #20603d;
+      --positive-surface: #e3f4e9;
+      --warning: #814500;
+      --warning-surface: #fff0d9;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --background: #11171c;
+        --surface: #1b242c;
+        --surface-muted: #222f39;
+        --border: #3b4b58;
+        --text: #eff5f8;
+        --muted: #b5c3ce;
+        --accent: #8bd8ff;
+        --accent-surface: #243f50;
+        --positive: #a3ecc1;
+        --positive-surface: #223d30;
+        --warning: #ffcc83;
+        --warning-surface: #432f1c;
+      }
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; background: var(--background); color: var(--text); font: 1rem/1.5 system-ui, sans-serif; }
+    h1, h2, h3, p, dl, dd { margin: 0; }
+    h1 { font-size: clamp(1.5rem, 4vw, 2.25rem); line-height: 1.2; }
+    h2 { font-size: 1.3rem; }
+    h3 { font-size: 1.05rem; }
+    p, dd, code { overflow-wrap: anywhere; }
+    button, a, summary { -webkit-tap-highlight-color: transparent; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .shell { width: min(100%, 92rem); margin-inline: auto; padding-inline: clamp(1rem, 3vw, 2rem); }
+    header { background: var(--surface); border-bottom: 1px solid var(--border); }
+    .headline { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; padding-block: 1.25rem 1rem; }
+    .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
+    .status, .statebadge, .pill { display: inline-block; border-radius: 1rem; padding: .2rem .65rem; font-size: .85rem; font-weight: 650; white-space: normal; }
+    .status, .statebadge.pending { background: var(--warning-surface); color: var(--warning); }
+    .status.ok, .statebadge, .pill { background: var(--positive-surface); color: var(--positive); }
+    button, nav a { display: inline-flex; align-items: center; min-height: 44px; padding: .45rem .8rem; color: var(--accent); font: inherit; font-weight: 650; text-decoration: none; }
+    button { border: 1px solid var(--border); border-radius: .55rem; background: var(--surface); cursor: pointer; }
+    button[aria-disabled="true"] { opacity: .7; cursor: wait; }
+    button:hover:not([aria-disabled="true"]), nav a:hover, nav a[aria-current="location"] { background: var(--accent-surface); }
+    nav { display: flex; flex-wrap: wrap; gap: .2rem .5rem; padding-block-end: .55rem; }
+    nav[hidden] { display: none; }
+    nav a { border-radius: .55rem; }
+    main { padding-block: 1.25rem 2rem; }
+    .section + .section { margin-block-start: 1.75rem; }
+    .section > h2 { margin-block-end: .65rem; }
+    .grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: .85rem; }
+    .card { grid-column: span 3; min-width: 0; padding: 1rem; background: var(--surface); border: 1px solid var(--border); border-radius: .8rem; }
+    .card.full { grid-column: 1 / -1; }
+    .card.wide { grid-column: span 8; }
+    .card.side { grid-column: span 4; }
+    .label, .k { font-weight: 650; }
+    .value, .migration-score strong { font-size: clamp(1.55rem, 4vw, 2rem); font-weight: 700; font-variant-numeric: tabular-nums; }
+    .sub, .eyebrow, .muted, footer, small, .migration-legend { color: var(--muted); }
+    .warn { color: var(--warning); }
+    .card p, .migration-note, .migration-legend { margin-block-start: .65rem; }
+    .eyebrow { font-size: .84rem; }
+    .notice { background: var(--accent-surface); }
+    .migration-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .65rem; }
+    .migration-score { display: flex; flex-wrap: wrap; align-items: baseline; gap: .45rem; margin-block-start: .65rem; }
+    .migration-legend { display: flex; flex-wrap: wrap; gap: .35rem .9rem; }
+    .migration-rows { margin-block-start: .65rem; }
+    .migration-row { padding-block: .65rem; border-block-start: 1px solid var(--border); }
+    small { display: block; }
+    .bar, .stackbar { margin-block-start: .45rem; height: .35rem; display: flex; overflow: hidden; background: var(--surface-muted); border-radius: .4rem; }
+    .bar i, .stackbar i, .stackbar b { display: block; background: var(--accent); }
+    .stackbar b { background: var(--positive); }
+    .policy { display: grid; grid-template-columns: minmax(10rem, 1fr) minmax(0, 2fr); gap: .6rem 1rem; margin-block-start: .65rem; }
+    dt { font-weight: 650; overflow-wrap: anywhere; }
+    .tablewrap { overflow: auto; max-width: 100%; margin-block-start: .65rem; border: 1px solid var(--border); border-radius: .55rem; }
+    table { width: 100%; border-collapse: collapse; text-align: start; font-size: .9rem; }
+    th, td { text-align: start; padding: .65rem .75rem; vertical-align: top; border-block-end: 1px solid var(--border); }
+    th { background: var(--surface-muted); white-space: nowrap; }
+    tbody tr:last-child td { border-block-end: 0; }
+    td code { display: block; min-width: 10rem; max-width: 24rem; white-space: normal; }
+    summary { color: var(--accent); cursor: pointer; }
+    footer { padding-block-start: 1.15rem; font-size: .88rem; }
+    #refresh-error:not(:empty) { margin-block-end: 1rem; color: var(--warning); }
+    @media (max-width: 64rem) {
+      .card { grid-column: span 6; }
+      .card.side, .card.wide { grid-column: 1 / -1; }
+      th:first-child, td:first-child {
+        position: sticky;
+        inset-inline-start: 0;
+        background: var(--surface);
+        border-inline-end: 1px solid var(--border);
+      }
+      th:first-child { background: var(--surface-muted); }
+    }
+    @media (max-width: 36rem) {
+      nav:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .grid { gap: .65rem; }
+      .card { padding: .8rem; }
+      .policy { grid-template-columns: minmax(0, 1fr); gap: .2rem; }
+      .policy dd + dt { margin-block-start: .55rem; }
+    }
+    @media (max-width: 23rem) { .card { grid-column: 1 / -1; } }
   </style>
 </head>
-<body><main class="wrap"><header><div class="brand"><div class="mark">Be</div><div><div class="eyebrow">Home Assistant integration</div><h1>Baiamonte eufy Bridge</h1></div></div><div id="health" class="status">Loading…</div></header><section id="content" class="grid"></section><footer id="updated"></footer></main>
+<body>
+<header>
+  <div class="shell">
+    <div class="headline">
+      <h1>Baiamonte eufy Bridge</h1>
+      <div class="actions">
+        <span id="health" class="status" role="status">Connecting to bridge…</span>
+        <button type="button" id="refresh">Refresh status</button>
+      </div>
+    </div>
+    <nav aria-label="Bridge sections" hidden id="navigation">
+      <a href="#overview">Overview</a>
+      <a href="#homebase">HomeBase</a>
+      <a href="#devices">Devices</a>
+      <a href="#diagnostics">Diagnostics</a>
+    </nav>
+  </div>
+</header>
+<main class="shell">
+  <p id="refresh-error" role="status"></p>
+  <div id="content" aria-busy="true"><p>Loading bridge inventory…</p></div>
+  <footer id="updated"></footer>
+</main>
 <script>
 const esc=v=>String(v??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pct=(a,b)=>b?Math.round(a/b*100):0;const size=n=>n?`${(n/1048576).toFixed(1)} MB`:'0 MB';
-async function load(){const health=document.querySelector('#health'),content=document.querySelector('#content');try{const data=await fetch('api/status',{cache:'no-store'}).then(r=>r.json());health.textContent=data.bridge?.available?'Bridge online':'Bridge unavailable';health.className='status '+(data.bridge?.available?'ok':'');if(!data.totals){content.innerHTML=`<article class="card full"><h2>Starting</h2><div class="warn">${esc(data.error||'Waiting for inventory')}</div></article>`;return}const t=data.totals,s=data.snapshotCache||{},m=data.mega||{},hb=data.homeBaseTransition||{},os=m.observedSchemas||{},ip=m.inventory?.parameters||{},snap=pct(t.camerasWithSnapshots,t.cameras),semantic=pct(os.known,os.dataPoints),classifiedPct=pct(os.classified,os.dataPoints),research=pct((os.known||0)+(os.classified||0),os.dataPoints),schemas=Object.entries(os.models||{}).sort(([a,x],[b,y])=>(y.unknown-x.unknown)||a.localeCompare(b)),serverCatalogs=m.catalogs?.available||0,effectiveCatalogs=m.catalogs?.effectiveAvailable??((m.catalogs?.available||0)+(m.catalogs?.synthesized||0)),observedActive=(m.catalogs?.synthesized||0)>0,complexModels=(data.models||[]).filter(r=>r.complexAiProperties?.length),stationModels=new Set((data.stationModels||[]).map(r=>r.model)),deviceModels=new Set((data.models||[]).map(r=>r.model)),yes=v=>v?'<span class="pill">Yes</span>':'—',role=model=>stationModels.has(model)&&deviceModels.has(model)?'Camera + station endpoint':stationModels.has(model)?'HomeBase / station':model==='T87A0'?'Smart display':deviceModels.has(model)?'Camera':'Other';content.innerHTML=`
+const health = document.querySelector('#health');
+const content = document.querySelector('#content');
+const refresh = document.querySelector('#refresh');
+const navigation = document.querySelector('#navigation');
+const updated = document.querySelector('#updated');
+const refreshError = document.querySelector('#refresh-error');
+let inventoryMarkup;
+let loading = false;
+
+function updateInventory(markup) {
+  if (markup === inventoryMarkup) return true;
+  if (content.contains(document.activeElement)) return false;
+  const openRows = new Set([...content.querySelectorAll('details[open]')].map(detailKey));
+  const tableOffsets = new Map([...content.querySelectorAll('.tablewrap')].map(table =>
+    [table.getAttribute('aria-label'), table.scrollLeft]));
+  content.innerHTML = markup;
+  inventoryMarkup = markup;
+  for (const detail of content.querySelectorAll('details')) detail.open = openRows.has(detailKey(detail));
+  for (const table of content.querySelectorAll('.tablewrap')) {
+    table.scrollLeft = tableOffsets.get(table.getAttribute('aria-label')) || 0;
+  }
+  return true;
+}
+
+function detailKey(detail) {
+  const cell = detail.closest('td');
+  return [detail.closest('.tablewrap').getAttribute('aria-label'),
+    cell.parentElement.cells[0].textContent, cell.cellIndex].join('|');
+}
+
+async function load() {
+  if (loading) return;
+  loading = true;
+  refresh.setAttribute('aria-disabled', 'true');
+  try {
+    const response = await fetch('api/status', { cache: 'no-store' });
+    if (!response.ok) throw new Error('Status unavailable');
+    const data = await response.json();
+    health.textContent = data.bridge?.available ? 'Bridge online' : 'Bridge unavailable';
+    health.classList.toggle('ok', Boolean(data.bridge?.available));
+    refreshError.textContent = '';
+    if (!data.totals) {
+      refreshError.textContent = 'Waiting for bridge inventory.';
+      if (!inventoryMarkup) content.replaceChildren();
+      return;
+    }
+    navigation.hidden = false;
+    const t=data.totals,s=data.snapshotCache||{},m=data.mega||{},hb=data.homeBaseTransition||{},os=m.observedSchemas||{},ip=m.inventory?.parameters||{},snap=pct(t.camerasWithSnapshots,t.cameras),semantic=pct(os.known,os.dataPoints),classifiedPct=pct(os.classified,os.dataPoints),research=pct((os.known||0)+(os.classified||0),os.dataPoints),schemas=Object.entries(os.models||{}).sort(([a,x],[b,y])=>(y.unknown-x.unknown)||a.localeCompare(b)),serverCatalogs=m.catalogs?.available||0,effectiveCatalogs=m.catalogs?.effectiveAvailable??((m.catalogs?.available||0)+(m.catalogs?.synthesized||0)),observedActive=(m.catalogs?.synthesized||0)>0,complexModels=(data.models||[]).filter(r=>r.complexAiProperties?.length),stationModels=new Set((data.stationModels||[]).map(r=>r.model)),deviceModels=new Set((data.models||[]).map(r=>r.model)),yes=v=>v?'<span class="pill">Yes</span>':'—',role=model=>stationModels.has(model)&&deviceModels.has(model)?'Camera + station endpoint':stationModels.has(model)?'HomeBase / station':model==='T87A0'?'Smart display':deviceModels.has(model)?'Camera':'Other';const inventoryCurrent = updateInventory(`
+<section id="overview" class="section" aria-labelledby="overview-heading"><h2 id="overview-heading">Overview</h2><div class="grid">
 <article class="card"><div class="label">Connected devices</div><div class="value">${t.devices}</div><div class="sub">${t.stations} station endpoints</div></article>
 <article class="card"><div class="label">Camera endpoints</div><div class="value">${t.cameras}</div><div class="sub">${t.streamCapableCameras} support livestream</div></article>
 <article class="card"><div class="label">Cached snapshots</div><div class="value">${t.camerasWithSnapshots}/${t.cameras}</div><div class="sub">${snap}% currently populated</div><div class="bar"><i style="width:${snap}%"></i></div></article>
 <article class="card"><div class="label">AI controls</div><div class="value">${t.camerasWithWritableAi}/${t.cameras}</div><div class="sub">${t.camerasWithAi} expose detection metadata</div></article>
-${hb.bases?.length?`<article class="card full"><div class="migration-head"><div><div class="eyebrow">HomeBase transition</div><h2>S380 → HomeBase Professional</h2></div><span class="statebadge ${hb.safeToRetireS380?'':'pending'}">${hb.safeToRetireS380?'S380 can be retired':'Parallel migration'}</span></div><div class="tablewrap"><table><thead><tr><th>Base</th><th>Assigned cameras</th><th>Snapshots</th><th>Streams</th><th>Recording index</th><th>Thumbnails</th></tr></thead><tbody>${hb.bases.map(base=>`<tr><td><span class="pill">${esc(base.name)}</span> ${esc(base.model)}</td><td>${base.assignedCameras}</td><td>${base.camerasWithSnapshots}/${base.assignedCameras}</td><td>${base.streamCapableCameras}/${base.assignedCameras}</td><td>${base.localRecordIndex?'Local database':base.generation==='target'?'Account + AIC':'Not advertised'}</td><td>${yes(base.thumbnailDownload)}</td></tr>`).join('')}</tbody></table></div><p class="muted">${esc(hb.note)} ${hb.unassignedDevices?`<span class="warn">${hb.unassignedDevices} device(s) still reference a station that is not in the current inventory.</span>`:'All assigned devices resolve to a currently connected station.'}</p></article>`:''}
-<article class="card full"><h2>HomeBase evidence and video</h2><div class="policy"><dt>Account recording index</dt><dd>${m.megaAuthenticated?'<span class="pill">Authenticated</span>':'Waiting for Mega authentication'}</dd><dt>Local HomeBase indexes</dt><dd>${t.localRecordIndexStations||0} detailed · ${t.dateRecordIndexStations||0} date indexed</dd><dt>Encrypted saved-video transport</dt><dd>${t.recordingDownloadCameras||0} of ${t.cameras} camera endpoints advertise clip download</dd><dt>Event thumbnails</dt><dd>${t.thumbnailDownloadStations||0} HomeBase endpoints advertise direct thumbnail retrieval · ${s.files||0} latest event images cached</dd><dt>Live video wall</dt><dd>${t.streamCapableCameras} cameras available to the Baiamonte Eufy Security companion for authenticated Home Assistant views</dd></div><p class="muted">The evidence browser uses HomeBase/account indexes to locate recordings, then requests the encrypted clip or thumbnail through the bridge. Storage paths, cipher material, face IDs and source URLs are never exposed in dashboard data.</p></article>
+<article class="card full"><h3>Snapshot cache</h3><div class="value">${s.files||0}</div><div class="sub">files · ${size(s.bytes)}</div><p class="muted">Snapshots are the newest push-event images, persisted across restarts. Empty cameras populate after their next supported event.</p></article>
+</div></section>
+<section id="homebase" class="section" aria-labelledby="homebase-heading"><h2 id="homebase-heading">HomeBase</h2><div class="grid">
+${hb.bases?.length?`<article class="card full"><div class="migration-head"><div><div class="eyebrow">HomeBase transition</div><h3>S380 → HomeBase Professional</h3></div><span class="statebadge ${hb.safeToRetireS380?'':'pending'}">${hb.safeToRetireS380?'S380 can be retired':'Parallel migration'}</span></div><div class="tablewrap" tabindex="0" role="region" aria-label="HomeBase transition"><table><thead><tr><th scope="col">Base</th><th scope="col">Assigned cameras</th><th scope="col">Snapshots</th><th scope="col">Streams</th><th scope="col">Recording index</th><th scope="col">Thumbnails</th></tr></thead><tbody>${hb.bases.map(base=>`<tr><td><span class="pill">${esc(base.name)}</span> ${esc(base.model)}</td><td>${base.assignedCameras}</td><td>${base.camerasWithSnapshots}/${base.assignedCameras}</td><td>${base.streamCapableCameras}/${base.assignedCameras}</td><td>${base.localRecordIndex?'Local database':base.generation==='target'?'Account + AIC':'Not advertised'}</td><td>${yes(base.thumbnailDownload)}</td></tr>`).join('')}</tbody></table></div><p class="muted">${esc(hb.note)} ${hb.unassignedDevices?`<span class="warn">${hb.unassignedDevices} device(s) still reference a station that is not in the current inventory.</span>`:'All assigned devices resolve to a currently connected station.'}</p></article>`:''}
+<article class="card full"><h3>HomeBase evidence and video</h3><dl class="policy"><dt>Account recording index</dt><dd>${m.megaAuthenticated?'<span class="pill">Authenticated</span>':'Waiting for Mega authentication'}</dd><dt>Local HomeBase indexes</dt><dd>${t.localRecordIndexStations||0} detailed · ${t.dateRecordIndexStations||0} date indexed</dd><dt>Encrypted saved-video transport</dt><dd>${t.recordingDownloadCameras||0} of ${t.cameras} camera endpoints advertise clip download</dd><dt>Event thumbnails</dt><dd>${t.thumbnailDownloadStations||0} HomeBase endpoints advertise direct thumbnail retrieval · ${s.files||0} latest event images cached</dd><dt>Live video wall</dt><dd>${t.streamCapableCameras} cameras available to the Baiamonte Eufy Security companion for authenticated Home Assistant views</dd></dl><p class="muted">The evidence browser uses HomeBase/account indexes to locate recordings, then requests the encrypted clip or thumbnail through the bridge. Storage paths, cipher material, face IDs and source URLs are never exposed in dashboard data.</p></article>
+</div></section>
+<section id="devices" class="section" aria-labelledby="devices-heading"><h2 id="devices-heading">Devices</h2><div class="grid">
+<article class="card full"><h3>Product coverage</h3><div class="tablewrap" tabindex="0" role="region" aria-label="Product coverage"><table><thead><tr><th scope="col">Model</th><th scope="col">Count</th><th scope="col">Snapshots</th><th scope="col">Streams</th><th scope="col">PTZ</th><th scope="col">Presets</th><th scope="col">Calibration</th><th scope="col">Tracking</th><th scope="col">Privacy</th><th scope="col">Zoom</th><th scope="col">AI controls</th><th scope="col">AI fields</th><th scope="col">Writable</th></tr></thead><tbody>${data.models.map(r=>`<tr><td><span class="pill">${esc(r.model)}</span></td><td>${r.count}</td><td>${r.snapshots}/${r.count}</td><td>${r.streaming}/${r.count}</td><td>${yes(r.panTilt)}</td><td>${yes(r.presets)}</td><td>${yes(r.calibration)}</td><td>${yes(r.tracking)}</td><td>${yes(r.privacyPosition)}</td><td>${yes(r.zoom)}</td><td>${r.writableAiProperties?.length?`<details><summary>${r.writableAiProperties.length}</summary><code>${r.writableAiProperties.map(esc).join(', ')}</code></details>`:0}</td><td>${r.aiProperties}</td><td>${r.writable}</td></tr>`).join('')}</tbody></table></div><p class="muted">Capabilities are queried from each connected device. PTZ and preset controls are reported only when the bridge advertises their commands; AI controls list writable properties, while AI fields also include read-only event results.</p></article>
+${complexModels.length?`<article class="card full"><h3>Structured AI fields</h3><div class="tablewrap" tabindex="0" role="region" aria-label="Structured AI fields"><table><thead><tr><th scope="col">Model</th><th scope="col">Field</th><th scope="col">Available</th><th scope="col">Shape</th><th scope="col">Keys / field types</th><th scope="col">Home Assistant</th></tr></thead><tbody>${complexModels.flatMap(r=>r.complexAiProperties.map(p=>`<tr><td><span class="pill">${esc(r.model)}</span></td><td>${esc(p.name)}</td><td>${yes(p.present)}</td><td>${esc(p.shape?.kind)} · ${p.shape?.count||0}</td><td><code>${Object.entries(p.shape?.fieldTypes||{}).map(([k,v])=>`${esc(k)}: ${esc(Array.isArray(v)?v.join('/'):v)}`).join(', ')||'No structured keys observed'}</code></td><td>Diagnostic structure sensor; values are not flattened or made writable</td></tr>`)).join('')}</tbody></table></div><p class="muted">This reports bounded names and types only. Recognition results, face/person identifiers, coordinates, URLs, and other raw AI values are never copied into diagnostics.</p></article>`:''}
+</div></section>
+<section id="diagnostics" class="section" aria-labelledby="diagnostics-heading"><h2 id="diagnostics-heading">Diagnostics</h2><div class="grid">
 ${observedActive?`<article class="card full notice"><strong>Native read catalogs active</strong><p>${effectiveCatalogs} of ${m.catalogs?.attempted||0} connected product catalogs are populated. ${m.catalogs.synthesized} are derived from signed Mega inventory because Eufy's descriptor endpoint returned ${serverCatalogs}; derived points remain read-only and never authorize commands.</p></article>`:''}
-<article class="card wide"><h2>Product coverage</h2><div class="tablewrap"><table><thead><tr><th>Model</th><th>Count</th><th>Snapshots</th><th>Streams</th><th>PTZ</th><th>Presets</th><th>Calibration</th><th>Tracking</th><th>Privacy</th><th>Zoom</th><th>AI controls</th><th>AI fields</th><th>Writable</th></tr></thead><tbody>${data.models.map(r=>`<tr><td><span class="pill">${esc(r.model)}</span></td><td>${r.count}</td><td>${r.snapshots}/${r.count}</td><td>${r.streaming}/${r.count}</td><td>${yes(r.panTilt)}</td><td>${yes(r.presets)}</td><td>${yes(r.calibration)}</td><td>${yes(r.tracking)}</td><td>${yes(r.privacyPosition)}</td><td>${yes(r.zoom)}</td><td>${r.writableAiProperties?.length?`<details><summary>${r.writableAiProperties.length}</summary><code>${r.writableAiProperties.map(esc).join(', ')}</code></details>`:0}</td><td>${r.aiProperties}</td><td>${r.writable}</td></tr>`).join('')}</tbody></table></div><p class="muted">Capabilities are queried from each connected device. PTZ and preset controls are reported only when the bridge advertises their commands; AI controls list writable properties, while AI fields also include read-only event results.</p></article>
-${complexModels.length?`<article class="card full"><h2>Structured AI fields</h2><div class="tablewrap"><table><thead><tr><th>Model</th><th>Field</th><th>Available</th><th>Shape</th><th>Keys / field types</th><th>Home Assistant</th></tr></thead><tbody>${complexModels.flatMap(r=>r.complexAiProperties.map(p=>`<tr><td><span class="pill">${esc(r.model)}</span></td><td>${esc(p.name)}</td><td>${yes(p.present)}</td><td>${esc(p.shape?.kind)} · ${p.shape?.count||0}</td><td><code>${Object.entries(p.shape?.fieldTypes||{}).map(([k,v])=>`${esc(k)}: ${esc(Array.isArray(v)?v.join('/'):v)}`).join(', ')||'No structured keys observed'}</code></td><td>Diagnostic structure sensor; values are not flattened or made writable</td></tr>`)).join('')}</tbody></table></div><p class="muted">This reports bounded names and types only. Recognition results, face/person identifiers, coordinates, URLs, and other raw AI values are never copied into diagnostics.</p></article>`:''}
-<article class="card side migration"><div class="migration-head"><div><div class="eyebrow">Mega cloud</div><h2>Catalog coverage</h2></div><span class="statebadge ${m.megaAuthenticated?'':'pending'}">${m.megaAuthenticated?'Authenticated':'Pending'}</span></div><div class="migration-score"><strong>${semantic}%</strong><span>semantically named</span></div><div class="stackbar" aria-label="${semantic}% verified, ${classifiedPct}% classified"><i style="width:${semantic}%"></i><b style="width:${classifiedPct}%"></b></div><div class="migration-legend"><span>${os.known||0} verified</span><span class="classified">${os.classified||0} family-classified</span><span class="unresolved">${os.unknown||0} unresolved</span></div><div class="migration-rows"><div class="migration-row"><div class="k">Effective native catalogs</div><div class="v">${effectiveCatalogs} of ${m.catalogs?.attempted||0} populated<small>Official descriptors plus signed observed Mega inventory</small></div></div><div class="migration-row"><div class="k">Official descriptors</div><div class="v">${m.catalogs?.available||0} populated · ${m.catalogs?.requests??(m.catalogs?.attempted||0)} requests<small>${serverCatalogs?'Using writable-mode evidence where offered':'No server write descriptors offered'}</small></div></div><div class="migration-row"><div class="k">App product descriptions</div><div class="v">${m.thingDescriptions?.available||0} products · ${m.thingDescriptions?.properties||0} properties<small>Official settings schema; separate from numeric parameter IDs</small></div></div><div class="migration-row"><div class="k">Observed catalog</div><div class="v">${os.products||0} models · ${os.dataPoints||0} model data points</div></div><div class="migration-row"><div class="k">Unique IDs</div><div class="v">${ip.knownTypes?.length||0} verified · ${ip.classifiedTypes?.length||0} classified · <span class="${ip.unknownTypes?.length?'warn':''}">${ip.unknownTypes?.length||0} unresolved</span><small>${ip.types?.length||0} distinct IDs observed</small></div></div><div class="migration-row"><div class="k">OTA inventory</div><div class="v">${m.ota?.records||0} records<small>E10 package: ${m.firmware?.downloaded?'downloaded':m.firmware?.packageAvailable?'available':'not currently offered'}</small></div></div></div><p class="migration-note">Catalog read path: <strong>Mega native</strong>. Entity inventory/properties: <strong>${m.compatibility?.inventory?'compatibility retained':'Mega native'}</strong>. Controls: <strong>${m.legacyFallbackRequired?'P2P/compatibility retained':'Mega native'}</strong>. Compatibility remains gated to coverage without a proven Mega entity or writable schema.</p></article>
-<article class="card full"><h2>Observed Mega schema coverage</h2><div class="tablewrap"><table><thead><tr><th>Model</th><th>Role</th><th>Data points</th><th>Verified</th><th>Classified</th><th>Unresolved IDs</th><th>Coverage</th><th>Access</th></tr></thead><tbody>${schemas.length?schemas.map(([model,r])=>{const coverage=pct((r.known||0)+(r.classified||0),r.dataPoints),ids=Array.isArray(r.unresolvedDetails)&&r.unresolvedDetails.length?r.unresolvedDetails:(r.unknownIds||[]).map(id=>({id,profiles:[],shapes:[]})),classified=Array.isArray(r.classifiedIds)?r.classifiedIds:[];return`<tr><td><span class="pill">${esc(model)}</span></td><td>${role(model)}</td><td>${r.dataPoints}</td><td>${r.known||0}</td><td>${classified.length?`<details><summary>${r.classified||classified.length}</summary><code>${classified.map(x=>`${esc(x.id)}: ${esc(x.name)} [${(x.profiles||[]).map(esc).join('/')||'untyped'}]`).join(', ')}</code></details>`:0}</td><td>${ids.length?`<details><summary>${r.unknown}</summary><code>${ids.map(x=>`${esc(x.id)} [${(x.profiles||[]).map(esc).join('/')||'untyped'}]${Array.isArray(x.shapes)&&x.shapes.length?` ${x.shapes.map(esc).join(' / ')}`:''}`).join(', ')}</code></details>`:r.unknown}</td><td class="coverage">${coverage}%<div class="bar"><i style="width:${coverage}%"></i></div></td><td>Observed fields are read-only</td></tr>`}).join(''):'<tr><td colspan="8" class="muted">Waiting for native Mega inventory.</td></tr>'}</tbody></table></div><p class="muted">Verified means the field has direct parser or payload evidence. Classified means its feature family is known but its exact semantics are not; it remains non-writable. Unresolved IDs have neither. Bracketed profiles and object field/type fingerprints contain no raw values.</p></article>
-<article class="card side"><h2>Snapshot cache</h2><div class="value">${s.files||0}</div><div class="sub">files · ${size(s.bytes)}</div><p class="muted">Snapshots are the newest push-event images, persisted across restarts. Empty cameras populate after their next supported event.</p></article>
-<article class="card wide"><h2>Transport policy</h2><dl class="policy">${Object.entries(data.policy||{}).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></article>`;document.querySelector('#updated').textContent=`Updated ${new Date(data.generatedAt).toLocaleString()} · Schema ${data.bridge.schema} · Refreshes every 30 seconds`;}catch(e){health.textContent='Dashboard error';content.innerHTML=`<article class="card full"><div class="warn">${esc(e.message)}</div></article>`}}load();setInterval(load,30000);
-</script></body></html>
+<article class="card side migration"><div class="migration-head"><div><div class="eyebrow">Mega cloud</div><h3>Catalog coverage</h3></div><span class="statebadge ${m.megaAuthenticated?'':'pending'}">${m.megaAuthenticated?'Authenticated':'Pending'}</span></div><div class="migration-score"><strong>${semantic}%</strong><span>semantically named</span></div><div class="stackbar" aria-label="${semantic}% verified, ${classifiedPct}% classified"><i style="width:${semantic}%"></i><b style="width:${classifiedPct}%"></b></div><div class="migration-legend"><span>${os.known||0} verified</span><span class="classified">${os.classified||0} family-classified</span><span class="unresolved">${os.unknown||0} unresolved</span></div><div class="migration-rows"><div class="migration-row"><div class="k">Effective native catalogs</div><div class="v">${effectiveCatalogs} of ${m.catalogs?.attempted||0} populated<small>Official descriptors plus signed observed Mega inventory</small></div></div><div class="migration-row"><div class="k">Official descriptors</div><div class="v">${m.catalogs?.available||0} populated · ${m.catalogs?.requests??(m.catalogs?.attempted||0)} requests<small>${serverCatalogs?'Using writable-mode evidence where offered':'No server write descriptors offered'}</small></div></div><div class="migration-row"><div class="k">App product descriptions</div><div class="v">${m.thingDescriptions?.available||0} products · ${m.thingDescriptions?.properties||0} properties<small>Official settings schema; separate from numeric parameter IDs</small></div></div><div class="migration-row"><div class="k">Observed catalog</div><div class="v">${os.products||0} models · ${os.dataPoints||0} model data points</div></div><div class="migration-row"><div class="k">Unique IDs</div><div class="v">${ip.knownTypes?.length||0} verified · ${ip.classifiedTypes?.length||0} classified · <span class="${ip.unknownTypes?.length?'warn':''}">${ip.unknownTypes?.length||0} unresolved</span><small>${ip.types?.length||0} distinct IDs observed</small></div></div><div class="migration-row"><div class="k">OTA inventory</div><div class="v">${m.ota?.records||0} records<small>E10 package: ${m.firmware?.downloaded?'downloaded':m.firmware?.packageAvailable?'available':'not currently offered'}</small></div></div></div><p class="migration-note">Catalog read path: <strong>Mega native</strong>. Entity inventory/properties: <strong>${m.compatibility?.inventory?'compatibility retained':'Mega native'}</strong>. Controls: <strong>${m.legacyFallbackRequired?'P2P/compatibility retained':'Mega native'}</strong>. Compatibility remains gated to coverage without a proven Mega entity or writable schema.</p></article>
+<article class="card wide"><h3>Transport policy</h3><dl class="policy">${Object.entries(data.policy||{}).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></article>
+<article class="card full"><h3>Observed Mega schema coverage</h3><div class="tablewrap" tabindex="0" role="region" aria-label="Observed Mega schema coverage"><table><thead><tr><th scope="col">Model</th><th scope="col">Role</th><th scope="col">Data points</th><th scope="col">Verified</th><th scope="col">Classified</th><th scope="col">Unresolved IDs</th><th scope="col">Coverage</th><th scope="col">Access</th></tr></thead><tbody>${schemas.length?schemas.map(([model,r])=>{const coverage=pct((r.known||0)+(r.classified||0),r.dataPoints),ids=Array.isArray(r.unresolvedDetails)&&r.unresolvedDetails.length?r.unresolvedDetails:(r.unknownIds||[]).map(id=>({id,profiles:[],shapes:[]})),classified=Array.isArray(r.classifiedIds)?r.classifiedIds:[];return`<tr><td><span class="pill">${esc(model)}</span></td><td>${role(model)}</td><td>${r.dataPoints}</td><td>${r.known||0}</td><td>${classified.length?`<details><summary>${r.classified||classified.length}</summary><code>${classified.map(x=>`${esc(x.id)}: ${esc(x.name)} [${(x.profiles||[]).map(esc).join('/')||'untyped'}]`).join(', ')}</code></details>`:0}</td><td>${ids.length?`<details><summary>${r.unknown}</summary><code>${ids.map(x=>`${esc(x.id)} [${(x.profiles||[]).map(esc).join('/')||'untyped'}]${Array.isArray(x.shapes)&&x.shapes.length?` ${x.shapes.map(esc).join(' / ')}`:''}`).join(', ')}</code></details>`:r.unknown}</td><td class="coverage">${coverage}%<div class="bar"><i style="width:${coverage}%"></i></div></td><td>Observed fields are read-only</td></tr>`}).join(''):'<tr><td colspan="8" class="muted">Waiting for native Mega inventory.</td></tr>'}</tbody></table></div><p class="muted">Verified means the field has direct parser or payload evidence. Classified means its feature family is known but its exact semantics are not; it remains non-writable. Unresolved IDs have neither. Bracketed profiles and object field/type fingerprints contain no raw values.</p></article>
+
+</div></section>`);
+    if (inventoryCurrent) {
+      updated.textContent = `Updated ${new Date(data.generatedAt).toLocaleString()} · Schema ${data.bridge.schema} · Refreshes every 30 seconds`;
+    }
+  } catch {
+    health.textContent = 'Status unavailable';
+    health.classList.remove('ok');
+    refreshError.textContent = inventoryMarkup
+      ? 'Could not refresh. The last available inventory is shown below.'
+      : 'Could not load bridge inventory. Use Refresh status to try again.';
+    if (!inventoryMarkup) content.replaceChildren();
+  } finally {
+    loading = false;
+    refresh.removeAttribute('aria-disabled');
+    content.setAttribute('aria-busy', 'false');
+  }
+}
+
+function markSection() {
+  for (const link of navigation.querySelectorAll('a')) {
+    if (link.hash === (location.hash || '#overview')) link.setAttribute('aria-current', 'location');
+    else link.removeAttribute('aria-current');
+  }
+}
+
+refresh.addEventListener('click', load);
+window.addEventListener('hashchange', markSection);
+markSection();
+load().then(() => {
+  const target = document.getElementById(location.hash.slice(1));
+  target?.scrollIntoView();
+});
+setInterval(load, 30_000);
+</script>
+</body>
+</html>
