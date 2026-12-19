@@ -6,7 +6,12 @@ import { pipeline } from "stream/promises";
 
 import { HTTPApi } from "./api";
 import { Device } from "./device";
-import { checkGuestS380ParentDescriptor, checkGuestS380ParentName } from "./guestS380ParentIdentity";
+import {
+  checkGuestS380ParentDescriptor,
+  checkGuestS380ParentName,
+  summarizeGuestS380DescriptorFailure,
+  type GuestS380DescriptorFailure,
+} from "./guestS380ParentIdentity";
 import { MegaHTTPApi, buildObservedMegaProductCatalogs, megaLoginHash, summarizeMegaHouseInventory } from "./megaApi";
 import { rootMainLogger } from "../logging";
 import type { HTTPApiPersistentData, LoginOptions } from "./interfaces";
@@ -858,18 +863,27 @@ export class MegaTransition {
             const [stationHome] = stationHomes;
             const expectedHome = home ?? stationHome ?? "";
             const scopedHome = scopes.has(expectedHome) ? expectedHome : "";
-            const reportDescriptor = (value: string): void => {
+            const reportDescriptor = (value: string, failure?: GuestS380DescriptorFailure): void => {
               rootMainLogger.info("Separate Guest S380 parent descriptor", {
-                result: value, scope: scopedHome ? "home" : "account",
+                result: value, scope: scopedHome ? "home" : "account", ...failure,
               });
             };
             // One Guest descriptor read even when the camera comes from the default inventory.
             // Keep it off the discovery and push-registration path.
             void mega.getDeviceDetailsDecrypted(scopedHome).then(details => {
-              reportDescriptor(mega.hasValidSession()
-                ? checkGuestS380ParentDescriptor(findMegaArray(details, "devices"), parent, expectedHome, expectedS380Name)
-                : "unavailable");
-            }).catch(() => reportDescriptor("unavailable"));
+              if (!mega.hasValidSession()) {
+                reportDescriptor("unavailable", { reason: "session_invalid" });
+                return;
+              }
+              const rows = findMegaArrayOrUndefined(details, "devices");
+              if (!rows) {
+                reportDescriptor("unavailable", { reason: "descriptor_array_missing" });
+                return;
+              }
+              reportDescriptor(checkGuestS380ParentDescriptor(rows, parent, expectedHome, expectedS380Name));
+            }).catch(error => {
+              reportDescriptor("unavailable", summarizeGuestS380DescriptorFailure(error, mega.hasValidSession()));
+            });
           }
         }
         if (catalogMinute && !this.guestDateProbeAttempted && station === "s380" && selected &&

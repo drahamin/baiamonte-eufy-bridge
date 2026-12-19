@@ -1006,7 +1006,7 @@ export class MegaHTTPApi {
       parsed = JSON.parse(responseText) as MegaResult;
     } catch {
       throw Object.assign(new Error(`${host}${path} → HTTP ${resp.statusCode}, non-JSON body (${responseText.length} bytes)`),
-        { httpStatus: resp.statusCode as number });
+        { httpStatus: resp.statusCode as number, requestStage: bootstrap ? "key_exchange" : "endpoint" });
     }
     if (rejectRedirects && (!parsed || typeof parsed !== "object" || Array.isArray(parsed))) {
       throw Object.assign(new Error("Unexpected security gateway response envelope"),
@@ -1102,6 +1102,7 @@ export class MegaHTTPApi {
     if (result.code !== 0 || (rejectRedirects && httpStatus !== 200)) {
       throw Object.assign(new Error(`key/exchange failed on ${host}: ${result.code}`), {
         httpStatus, vendorCode: Number.isSafeInteger(result.code) ? result.code : undefined,
+        requestStage: "key_exchange",
       });
     }
     if (security && token !== this.authToken) throw new Error("Security identity authentication changed during exchange");
@@ -1248,7 +1249,13 @@ export class MegaHTTPApi {
   public async callDecrypted(service: string, path: string, payload: unknown = {}, category?: "eufy_home"): Promise<unknown> {
     const { result, identity } = await this.callWithIdentity(this.clusterHost(service), path, payload,
       undefined, undefined, category ? { category } : undefined);
-    if (result.code !== 0) throw new Error(`${path} failed: ${result.code} ${result.msg}`);
+    if (result.code !== 0) {
+      throw Object.assign(new Error(`${path} failed: ${result.code} ${result.msg}`), {
+        vendorCode: Number.isSafeInteger(result.code) ? result.code : undefined,
+        httpStatus: megaResponseStatus.get(result),
+        requestStage: "endpoint",
+      });
+    }
     if (typeof result.data !== "string") {
       rootHTTPLogger.warn("MegaApi response data is not an encrypted string (protocol drift?)", { path });
       return result.data;

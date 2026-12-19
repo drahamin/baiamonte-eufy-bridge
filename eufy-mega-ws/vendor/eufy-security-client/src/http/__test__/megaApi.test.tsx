@@ -834,6 +834,17 @@ describe("MegaHTTPApi", () => {
       expect(requests.at(-1)!.url).toContain("/app/devicerelation/get_devices_info");
     });
 
+    it("retains numeric HTTP and vendor metadata on a device descriptor error", async () => {
+      const { api, requests } = await makeApi([
+        { statusCode: 401, body: JSON.stringify({ code: 10017, msg: "synthetic refusal", data: null }) },
+      ]);
+
+      await expect(api.getDeviceDetailsDecrypted()).rejects.toMatchObject({
+        vendorCode: 10017, httpStatus: 401, requestStage: "endpoint",
+      });
+      expect(requests.filter(request => request.url.includes("/app/devicerelation/get_devices_info"))).toHaveLength(1);
+    });
+
     it("queries batch ROM metadata without invoking an upgrade", async () => {
       const response = megaEncryptBody(
         JSON.stringify({ rom_versions: [] }),

@@ -1,4 +1,8 @@
-import { checkGuestS380ParentDescriptor, checkGuestS380ParentName } from "./guestS380ParentIdentity";
+import {
+  checkGuestS380ParentDescriptor,
+  checkGuestS380ParentName,
+  summarizeGuestS380DescriptorFailure,
+} from "./guestS380ParentIdentity";
 import { DeviceType } from "./types";
 import { extractNativeMegaDashboardCovers, MegaTransition } from "./megaTransition";
 
@@ -150,5 +154,33 @@ describe("Guest S380 Home descriptor", () => {
 
   it("rejects an oversize descriptor response", () => {
     expect(inspect(Array.from({ length: 2049 }, () => parent))).toBe("unverified");
+  });
+});
+
+describe("Guest S380 descriptor failure diagnostics", () => {
+  const classify = summarizeGuestS380DescriptorFailure;
+
+  it("keeps the status and vendor code without retaining response text or headers", () => {
+    expect(classify({
+      vendorCode: 10017, httpStatus: 200, requestStage: "endpoint",
+      headers: { authorization: "private" }, message: "private",
+    }, true)).toEqual({ reason: "vendor_response", vendorCode: 10017, httpStatus: 200, requestStage: "endpoint" });
+    expect(classify({ httpStatus: 401, requestStage: "key_exchange", message: "private" }, true))
+      .toEqual({ reason: "http_response", httpStatus: 401, requestStage: "key_exchange" });
+  });
+
+  it("reports an expired session with safe status metadata", () => {
+    expect(classify({ httpStatus: 401 }, false)).toEqual({ reason: "session_invalid", httpStatus: 401 });
+    expect(classify(undefined, false)).toEqual({ reason: "session_invalid" });
+  });
+
+  it("distinguishes a timed-out request, network error, and malformed response", () => {
+    expect(classify({ name: "TimeoutError", url: "private" }, true)).toEqual({ reason: "transport_timeout" });
+    expect(classify({ code: "ENOTFOUND" }, true)).toEqual({ reason: "transport_error" });
+    expect(classify(new SyntaxError("private"), true)).toEqual({ reason: "invalid_response" });
+  });
+
+  it("discards unknown code strings and out-of-range numeric metadata", () => {
+    expect(classify({ vendorCode: 1000000, httpStatus: 604, code: "private" }, true)).toEqual({ reason: "unknown" });
   });
 });
