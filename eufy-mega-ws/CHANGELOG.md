@@ -1,3 +1,7 @@
+## 1.6.224 — Responsive bridge admin dashboard
+
+Organize bridge status, HomeBase, devices, and diagnostics into sections. Add manual refresh and improve navigation and table readability on narrow screens.
+
 ## 1.6.223 — Archive completed Guest event clips
 
 Add opt-in, bounded storage for complete acknowledged Guest clips and native-resolution snapshots from fresh, exact-camera alerts.
