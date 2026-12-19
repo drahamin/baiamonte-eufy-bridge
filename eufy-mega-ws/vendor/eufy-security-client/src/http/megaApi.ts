@@ -1251,7 +1251,7 @@ export class MegaHTTPApi {
       undefined, undefined, category ? { category } : undefined);
     if (result.code !== 0) {
       throw Object.assign(new Error(`${path} failed: ${result.code} ${result.msg}`), {
-        vendorCode: result.code,
+        vendorCode: Number.isSafeInteger(result.code) ? result.code : undefined,
         httpStatus: megaResponseStatus.get(result),
         requestStage: "endpoint",
       });
