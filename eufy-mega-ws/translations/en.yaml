@@ -44,6 +44,9 @@ configuration:
   guest_s380_date_catalog_minute:
     name: Guest S380 catalog minute
     description: One saved-event minute as ISO 8601 with time zone. Blank disables this read-only diagnostic.
+  guest_expected_s380_name:
+    name: Expected Guest camera HomeBase name
+    description: Optional read-only comparison against the exact HomeBase in Guest inventory. Logs the match result only.
   guest_saved_push_continuous:
     name: Keep Guest notifications connected
     description: Keep the scoped Guest listener active until disabled and reconnect after a connection loss.

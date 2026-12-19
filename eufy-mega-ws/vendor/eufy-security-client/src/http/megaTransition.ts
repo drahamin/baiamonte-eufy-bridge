@@ -6,6 +6,7 @@ import { pipeline } from "stream/promises";
 
 import { HTTPApi } from "./api";
 import { Device } from "./device";
+import { checkGuestS380ParentName } from "./guestS380ParentIdentity";
 import { MegaHTTPApi, buildObservedMegaProductCatalogs, megaLoginHash, summarizeMegaHouseInventory } from "./megaApi";
 import { rootMainLogger } from "../logging";
 import type { HTTPApiPersistentData, LoginOptions } from "./interfaces";
@@ -580,7 +581,7 @@ export class MegaTransition {
     if (!profile) return primary;
     const regionalParent: { serial?: string } | undefined = profile.regionalHistoryProbe ? {} : undefined;
     const guests = await this.readSharedGuestCameras(
-      profile.client, profile.camera, profile.savedPushProbe, profile.catalogMinute, regionalParent,
+      profile.client, profile.camera, profile.savedPushProbe, profile.catalogMinute, regionalParent, profile.expectedS380Name,
     );
     if (guests.length !== 1) {
       this.closeGuestPushProbe();
@@ -656,7 +657,7 @@ export class MegaTransition {
 
   private async readSharedGuestCameras(mega: MegaHTTPApi, camera?: string, savedPushProbe?: GuestPushProbeOptions,
                                        catalogMinute?: GuestCatalogMinute,
-                                       regionalParent?: { serial?: string }): Promise<DeviceListResponse[]> {
+                                       regionalParent?: { serial?: string }, expectedS380Name?: string): Promise<DeviceListResponse[]> {
     const rows = new Map<string, DeviceListResponse>();
     let pushScopeVerified = false;
     const guestInventory = new Map<string, { parents: Set<string>; homes: Set<string> }>();
@@ -671,6 +672,8 @@ export class MegaTransition {
       type?: number;
       p2pDid: string;
       route: string;
+      name: string;
+      perHome: boolean;
       category?: string;
       stationMembers?: Record<string, unknown>[];
     }[] = [];
@@ -727,6 +730,8 @@ export class MegaTransition {
               home: scope ?? statedHome,
               type: typeof row.device_type === "number" ? row.device_type : undefined,
               p2pDid: safeString(row.p2p_did).trim(),
+              name: safeString(row.device_name),
+              perHome: source === "homeScoped",
               route: [row.app_conn, row.p2p_conn].flatMap(value =>
                 typeof value === "string" && value.length <= 4096 && value.trim() ? [value.trim()] : []
               )[0] ?? "",
@@ -843,6 +848,11 @@ export class MegaTransition {
           routeReported: station === "s380" && Boolean(selected),
           channel: reportedChannels.size > 1 ? "ambiguous" : reportedChannels.size ? "reported" : "missing",
         });
+        if (expectedS380Name) {
+          const result = station === "s380" && reportedChannels.size === 1 && !guestInventoryTruncated
+            ? checkGuestS380ParentName(inScope, expectedS380Name) : "unverified";
+          rootMainLogger.info("Separate Guest S380 parent identity", { result });
+        }
         if (catalogMinute && !this.guestDateProbeAttempted && station === "s380" && selected &&
             reportedChannels.size === 1 && channel >= 0 && channel <= 99) {
           this.guestDateProbeAttempted = true;

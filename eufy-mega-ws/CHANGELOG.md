@@ -1,3 +1,7 @@
+## 1.6.216 — Verify the HomeBase reported for a Guest camera
+
+Add an opt-in comparison against the HomeBase name in the existing Guest per-Home inventory. Report the match without logging names, device identifiers or channels. The check does not start media or change listener behavior.
+
 ## 1.6.215 — Complete live startup before requesting video
 
 - Wait for the HomeBase Pro call acknowledgment and local ICE signaling before issuing the single T8214 live start.

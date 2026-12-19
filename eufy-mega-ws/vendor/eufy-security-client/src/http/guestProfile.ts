@@ -72,6 +72,7 @@ interface GuestProfileSession {
   catalogMinute?: GuestCatalogMinute;
   classicVideoProbe?: true;
   regionalHistoryProbe?: true;
+  expectedS380Name?: string;
 }
 
 /** The optional Guest account has its own session and login challenge. */
@@ -121,6 +122,10 @@ export class GuestDiscoveryProfile {
       const mega = new MegaHTTPApi({ ab: options.country });
       await mega.init();
       const ready: GuestProfileSession = { client: mega, camera: options.camera };
+      const expectedS380Name = raw.guest_expected_s380_name;
+      if (typeof expectedS380Name === "string" && expectedS380Name.trim() && expectedS380Name.length <= 128) {
+        ready.expectedS380Name = expectedS380Name.trim();
+      }
       if (raw.guest_saved_push_probe === true) {
         const minutes = raw.guest_saved_push_probe_minutes ?? 10;
         if (typeof minutes === "number" && Number.isSafeInteger(minutes) && minutes >= 10 && minutes <= 960) {
