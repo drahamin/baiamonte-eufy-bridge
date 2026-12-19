@@ -1,3 +1,7 @@
+## 9.6.103 — Give HomeBase Pro saved snapshots time to finish
+
+Queue exact HomeBase Pro saved images within the existing refresh window and publish successful images as they arrive. Keep the existing fast deadline for other thumbnails and preserve newer cached frames when a stored read finishes late.
+
 ## 9.6.102 — Play and download archived Guest recordings
 
 Add an administrator-only Guest recordings section and publish validated event stills through the existing image entity.

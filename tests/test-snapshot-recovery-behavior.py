@@ -149,3 +149,88 @@ def test_table_fallback_retains_real_dates_and_excludes_other_days():
     assert not within("2026-11-22T12:00:00Z",start,end)
     assert not within(None,start,end)
     assert not within("invalid",start,end)
+
+
+def test_exact_pro_thumbnails_queue_with_their_own_budget_and_keep_newer_stills():
+    async def exercise():
+        from contextlib import asynccontextmanager
+        from contextvars import ContextVar
+
+        budget = ContextVar("thumbnail_budget")
+        observed = {}
+        first_started = asyncio.Event()
+        release_first = asyncio.Event()
+        cloud_persisted = asyncio.Event()
+
+        @asynccontextmanager
+        async def track_timeout(seconds):
+            token = budget.set(seconds)
+            try:
+                yield
+            finally:
+                budget.reset(token)
+
+        async_api = SimpleNamespace(
+            timeout=track_timeout, Lock=asyncio.Lock, Semaphore=asyncio.Semaphore,
+            create_task=asyncio.create_task, as_completed=asyncio.as_completed,
+            gather=asyncio.gather, TimeoutError=asyncio.TimeoutError,
+        )
+        ns = dict(
+            asyncio=async_api, datetime=datetime, timezone=timezone,
+            product_snapshot_bytes=lambda device: device.properties["picture"]["data"],
+            snapshot_source_has_capture_time=lambda _: True,
+            evidence_identity=lambda retained: (retained["serial"], retained["station"], None),
+            FailedCommandException=RuntimeError, WebSocketConnectionException=ConnectionError,
+            aiohttp=SimpleNamespace(ClientError=OSError),
+        )
+        refresh = extract("custom_components/eufy_security/coordinator.py", "_refresh_latest_snapshots_unlocked", ns)
+        now = datetime.now(timezone.utc)
+        old = now - timedelta(days=2)
+        devices = {}
+        for name, station in (("first", "pro"), ("second", "pro"), ("cloud", "s380")):
+            devices[name] = SimpleNamespace(
+                serial_no=name, name=name, is_camera=True, image_last_updated=old,
+                snapshot_source="push_event", properties={
+                    "stationSerialNumber": station, "picture": {"data": b"old"},
+                },
+                notify_state_update=cloud_persisted.set if name == "cloud" else lambda: None,
+            )
+        events = [{"event_id": key, "thumbnail_url": "/protected/" + key, "start": now.isoformat()} for key in devices]
+        retained = {key: {"serial": key, "station": device.properties["stationSerialNumber"]}
+                    for key, device in devices.items()}
+
+        async def search(**_):
+            return {"events": events, "warnings": []}
+
+        async def thumbnail(key):
+            observed[key] = budget.get()
+            if key == "first":
+                first_started.set()
+                await release_first.wait()
+            return b"saved event", "image/jpeg"
+
+        coordinator = SimpleNamespace(
+            devices=devices, stations={"pro": SimpleNamespace(model="T9000"), "s380": SimpleNamespace(model="T8030")},
+            search_evidence=search, evidence_thumbnail=thumbnail, _evidence_records=retained,
+            _last_snapshot_event_ids={}, hass=SimpleNamespace(loop=asyncio.get_running_loop()),
+            _targeted_snapshot_refresh_at={}, _device_channel=lambda _: None,
+            _snapshot_name=lambda s: s, _valid_snapshot=lambda b: bool(b),
+            _schedule_snapshot_cache_write=lambda: None, async_set_updated_data=lambda _: None, data={},
+        )
+        refresh_task = asyncio.create_task(refresh(coordinator, source="latest", recover_missing=False))
+        try:
+            await asyncio.wait_for(asyncio.gather(first_started.wait(), cloud_persisted.wait()), timeout=1)
+            assert observed == {"first": 100, "cloud": 8}
+            assert devices["cloud"].properties["picture"]["data"] == b"saved event"
+            devices["first"].image_last_updated = now + timedelta(seconds=5)
+            devices["first"].properties["picture"]["data"] = b"newer push event"
+        finally:
+            release_first.set()
+            result = await asyncio.wait_for(refresh_task, timeout=1)
+        assert observed == {"first": 100, "cloud": 8, "second": 100}
+        assert result["updated"] == 2 and result["unchanged"] == 1 and result["thumbnail_failures"] == 0
+        assert result["scheduled_live_captures"] == 0
+        assert devices["first"].properties["picture"]["data"] == b"newer push event"
+        assert devices["second"].properties["picture"]["data"] == b"saved event"
+
+    asyncio.run(exercise())

@@ -1223,44 +1223,83 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                 continue
             pending_thumbnails.append((device, event, event_id, event_time))
 
-        # Download independent event thumbnails concurrently. A broken signed
-        # URL for one camera must not make every later camera wait fifteen
-        # seconds in series or hold the whole refresh service for minutes.
+        # HomeBase Pro reads share one bridge control slot. Queue exact stored
+        # events before starting their deadline so waiting for another image
+        # cannot consume the 63 seconds available to the station download.
         thumbnail_semaphore = asyncio.Semaphore(4)
+        pro_thumbnail_slot = asyncio.Lock()
+
+        def is_pro_thumbnail(device, event_id):
+            serial, station, channel = evidence_identity(self._evidence_records.get(event_id, {}))
+            if not station or station != device.properties.get("stationSerialNumber"):
+                return False
+            camera_matches = serial == device.serial_no if serial else (
+                channel is not None and channel == self._device_channel(device)
+            )
+            return camera_matches and str(getattr(self.stations.get(station), "model", "")).startswith("T9000")
 
         async def download_thumbnail(item):
             device, event, event_id, event_time = item
             try:
-                async with thumbnail_semaphore, asyncio.timeout(8):
-                    content, content_type = await self.evidence_thumbnail(event_id)
+                if is_pro_thumbnail(device, event_id):
+                    # Allow one signed cloud attempt, Pro admission and the
+                    # stored-image worker within the overall refresh budget.
+                    async with pro_thumbnail_slot, thumbnail_semaphore, asyncio.timeout(100):
+                        content, content_type = await self.evidence_thumbnail(event_id)
+                else:
+                    async with thumbnail_semaphore, asyncio.timeout(8):
+                        content, content_type = await self.evidence_thumbnail(event_id)
             except (ValueError, RuntimeError, asyncio.TimeoutError, FailedCommandException, WebSocketConnectionException, aiohttp.ClientError):
                 return None
             if not self._valid_snapshot(content):
                 return None
             return device, event, event_id, event_time, content, content_type
 
-        thumbnail_results = await asyncio.gather(
-            *(download_thumbnail(item) for item in pending_thumbnails)
-        )
-        thumbnail_failures = sum(result is None for result in thumbnail_results)
-        for thumbnail in thumbnail_results:
-            if thumbnail is None:
-                continue
-            device, event, event_id, event_time, content, content_type = thumbnail
-            device.properties["picture"] = {
-                "data": content,
-                "type": {"mime": content_type},
-            }
-            # Retrieval time cannot turn an undated stored image into a fresh capture.
-            device.image_last_updated = event_time
-            device.snapshot_source = event.get("source") or "hybrid_index"
-            self._last_snapshot_event_ids[device.serial_no] = event_id
-            device.notify_state_update()
-            # Persist successful cameras incrementally. A slow or unavailable
-            # camera later in the estate must not delay durability for the
-            # images already delivered to Home Assistant.
-            self._schedule_snapshot_cache_write()
-            updated += 1
+        tasks = [asyncio.create_task(download_thumbnail(item)) for item in pending_thumbnails]
+        completed_count = 0
+        try:
+            # Also bound manual refreshes when many cameras share the Pro.
+            for completed in asyncio.as_completed(tasks, timeout=240):
+                thumbnail = await completed
+                completed_count += 1
+                if thumbnail is None:
+                    thumbnail_failures += 1
+                    continue
+                device, event, event_id, event_time, content, content_type = thumbnail
+                if self.devices.get(device.serial_no) is not device:
+                    continue
+                current_time = getattr(device, "image_last_updated", None)
+                if current_time is not None and current_time.tzinfo is None:
+                    current_time = current_time.replace(tzinfo=timezone.utc)
+                if (
+                    current_time is not None
+                    and snapshot_source_has_capture_time(getattr(device, "snapshot_source", None))
+                    and (event_time is None or current_time >= event_time)
+                    and self._valid_snapshot(product_snapshot_bytes(device))
+                ):
+                    # A live or push image can arrive while the saved file is
+                    # queued. Recheck its capture time before writing the cache.
+                    unchanged += 1
+                    continue
+                device.properties["picture"] = {
+                    "data": content,
+                    "type": {"mime": content_type},
+                }
+                device.image_last_updated = event_time
+                device.snapshot_source = event.get("source") or "hybrid_index"
+                self._last_snapshot_event_ids[device.serial_no] = event_id
+                device.notify_state_update()
+                # Fast covers are published while a slow HomeBase is pending.
+                self._schedule_snapshot_cache_write()
+                updated += 1
+        except asyncio.TimeoutError:
+            thumbnail_failures += len(tasks) - completed_count
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
 
         if updated:
             self.async_set_updated_data(self.data)
