@@ -1256,9 +1256,12 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             return device, event, event_id, event_time, content, content_type
 
         tasks = [asyncio.create_task(download_thumbnail(item)) for item in pending_thumbnails]
+        completed_count = 0
         try:
-            for completed in asyncio.as_completed(tasks):
+            # Also bound manual refreshes when many cameras share the Pro.
+            for completed in asyncio.as_completed(tasks, timeout=240):
                 thumbnail = await completed
+                completed_count += 1
                 if thumbnail is None:
                     thumbnail_failures += 1
                     continue
@@ -1289,6 +1292,8 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                 # Fast covers are published while a slow HomeBase is pending.
                 self._schedule_snapshot_cache_write()
                 updated += 1
+        except asyncio.TimeoutError:
+            thumbnail_failures += len(tasks) - completed_count
         finally:
             for task in tasks:
                 if not task.done():
