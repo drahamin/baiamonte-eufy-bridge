@@ -1,3 +1,7 @@
+## 1.6.217 — Check Guest HomeBase details when inventory omits its name
+
+When the configured Guest identity check has an exact S380 and camera channel but cannot confirm the station name, run one read-only device details lookup through that Guest session. Use a known Home scope where available and compare only the exact parent. Report the result and scope without IDs, names or media requests.
+
 ## 1.6.216 — Verify the HomeBase reported for a Guest camera
 
 Add an opt-in comparison against the HomeBase name in the existing Guest per-Home inventory. Report the match without logging names, device identifiers or channels. The check does not start media or change listener behavior.

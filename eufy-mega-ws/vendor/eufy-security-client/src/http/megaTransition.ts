@@ -6,7 +6,7 @@ import { pipeline } from "stream/promises";
 
 import { HTTPApi } from "./api";
 import { Device } from "./device";
-import { checkGuestS380ParentName } from "./guestS380ParentIdentity";
+import { checkGuestS380ParentDescriptor, checkGuestS380ParentName } from "./guestS380ParentIdentity";
 import { MegaHTTPApi, buildObservedMegaProductCatalogs, megaLoginHash, summarizeMegaHouseInventory } from "./megaApi";
 import { rootMainLogger } from "../logging";
 import type { HTTPApiPersistentData, LoginOptions } from "./interfaces";
@@ -350,6 +350,7 @@ export class MegaTransition {
   private guestDateProbeAttempted = false;
   private guestClassicVideoProbeAttempted = false;
   private guestRegionalHistoryProbeAttempted = false;
+  private guestS380DescriptorChecked = false;
   private guestPushProbe?: {
     binding: string; camera: string; station: string; channel: number; abort: AbortController;
     cover?: NativeMegaDashboardCover;
@@ -849,9 +850,27 @@ export class MegaTransition {
           channel: reportedChannels.size > 1 ? "ambiguous" : reportedChannels.size ? "reported" : "missing",
         });
         if (expectedS380Name) {
-          const result = station === "s380" && reportedChannels.size === 1 && !guestInventoryTruncated
-            ? checkGuestS380ParentName(inScope, expectedS380Name) : "unverified";
+          const exactScope = station === "s380" && reportedChannels.size === 1 && !guestInventoryTruncated;
+          const result = exactScope ? checkGuestS380ParentName(inScope, expectedS380Name) : "unverified";
           rootMainLogger.info("Separate Guest S380 parent identity", { result });
+          if (exactScope && result === "unverified" && !this.guestS380DescriptorChecked) {
+            this.guestS380DescriptorChecked = true;
+            const [stationHome] = stationHomes;
+            const expectedHome = home ?? stationHome ?? "";
+            const scopedHome = scopes.has(expectedHome) ? expectedHome : "";
+            const reportDescriptor = (value: string): void => {
+              rootMainLogger.info("Separate Guest S380 parent descriptor", {
+                result: value, scope: scopedHome ? "home" : "account",
+              });
+            };
+            // One Guest descriptor read even when the camera comes from the default inventory.
+            // Keep it off the discovery and push-registration path.
+            void mega.getDeviceDetailsDecrypted(scopedHome).then(details => {
+              reportDescriptor(mega.hasValidSession()
+                ? checkGuestS380ParentDescriptor(findMegaArray(details, "devices"), parent, expectedHome, expectedS380Name)
+                : "unavailable");
+            }).catch(() => reportDescriptor("unavailable"));
+          }
         }
         if (catalogMinute && !this.guestDateProbeAttempted && station === "s380" && selected &&
             reportedChannels.size === 1 && channel >= 0 && channel <= 99) {
