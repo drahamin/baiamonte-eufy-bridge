@@ -1,3 +1,8 @@
+## 9.6.99 — Enable camera telemetry
+
+- Enable supported camera battery, charging, connection, Wi-Fi, and event statistics sensors by default.
+- Enable existing camera telemetry disabled by the integration while honoring user and device settings.
+
 ## 9.6.98 — Schedule camera stills by power source
 
 - Capture wired cameras hourly and battery or solar cameras every six hours when their battery is above 60%.
