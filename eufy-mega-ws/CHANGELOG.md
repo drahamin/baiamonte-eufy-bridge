@@ -1,3 +1,7 @@
+## 1.6.223 — Archive completed Guest event clips
+
+Add opt-in, bounded storage for complete acknowledged Guest clips and native-resolution snapshots from fresh, exact-camera alerts.
+
 ## 1.6.222 — Add S380 inventory details and distinguish saved-download outcomes
 
 Report validated cloud-reported model and versions for one exact HomeBase. Require a successful command acknowledgment, video and the end marker before reporting a Guest saved transfer as successful.
