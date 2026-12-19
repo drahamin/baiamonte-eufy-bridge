@@ -63,6 +63,20 @@ describe("bounded Pro worker lifetime", () => {
     await expect(result).rejects.toThrow("16 MB");
     expect(jest.getTimerCount()).toBe(0);
   });
+  it("reports only allowlisted stored image outcomes and waits for worker exit", async () => {
+    const p = child();
+    const result = runProRtcHelper("python", "helper", { mode: "image" });
+    const failure = expect(result).rejects.toMatchObject({
+      message: "HomeBase Pro stored image worker failed",
+      stage: "worker_exit",
+      outcome: "unmatched_reply",
+    });
+    p.stderr.emit("data", Buffer.from("[pro-events] Pro stored image outcome: /private/owner/path\n"));
+    p.stderr.emit("data", Buffer.from("[pro-events] Pro stored image outcome: unmatched_reply\n"));
+    p.emit("close", 1);
+    await failure;
+    expect(jest.getTimerCount()).toBe(0);
+  });
   it("logs only fixed failure and sanitized recording diagnostics before WS error serialization", async () => {
     const warn = jest.spyOn(rootHTTPLogger, "warn").mockImplementation(() => undefined);
     const p = child();

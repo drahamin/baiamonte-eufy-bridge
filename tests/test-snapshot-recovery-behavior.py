@@ -79,6 +79,72 @@ def test_recovery_uses_capture_time_and_preserves_cooldown_and_last_frame():
     asyncio.run(exercise())
 
 
+def test_saved_stills_require_consistent_identity_or_a_unique_exact_name():
+    async def exercise():
+        ns = dict(asyncio=asyncio, datetime=datetime, timezone=timezone,
+                  product_snapshot_bytes=lambda device: device.picture,
+                  snapshot_source_has_capture_time=lambda _: True)
+        extract("custom_components/eufy_security/snapshot.py", "evidence_identity", ns)
+        refresh = extract("custom_components/eufy_security/coordinator.py", "_refresh_latest_snapshots_unlocked", ns)
+        now = datetime.now(timezone.utc)
+        devices = {
+            serial: SimpleNamespace(serial_no=serial, name=name, is_camera=True, picture=b"old",
+                image_last_updated=None, properties={"stationSerialNumber": "hub", "channel": channel},
+                notify_state_update=lambda: None)
+            for serial, name, channel in [
+                ("east", "Backyard East", 1), ("west", "Backyard West", 2),
+                ("back", "Backyard", 3), ("drive", "Driveway", 4),
+                ("shed1", "Shed", 5), ("shed2", "Shed", 6),
+                ("office", "Office Doorbell", 7), ("side1", "Side Entry", 8),
+                ("side2", "Side Gate", 8),
+            ]
+        }
+        records = {
+            "wrong_station": {"device_sn": "west", "station_sn": "other", "channel": 2},
+            "wrong_channel": {"device_sn": "east", "station_sn": "hub", "channel": 2},
+            "exact_west": {"device_sn": "west", "station_sn": "hub", "channel": 2},
+            "named_back": {},
+            "ambiguous": {},
+            "partial": {},
+            "doorbell": {"device_sn": "other-doorbell"},
+            "channel_drive": {"station_sn": "hub", "channel": 4},
+            "shared_channel": {"station_sn": "hub", "channel": 8},
+        }
+        events = [
+            {"event_id": key, "device_name": name, "thumbnail_url": f"/protected/{key}", "start": now.isoformat()}
+            for key, name in [
+                ("wrong_station", "Backyard West"), ("wrong_channel", "Backyard East"),
+                ("exact_west", "Backyard"), ("named_back", "Backyard"),
+                ("ambiguous", "Shed"), ("partial", "East"), ("doorbell", "Old Doorbell"),
+                ("channel_drive", "Previous driveway name"), ("shared_channel", "Side Entry"),
+            ]
+        ]
+        downloaded = []
+
+        async def search(**kwargs):
+            return {"events": events}
+
+        async def thumbnail(key):
+            downloaded.append(key)
+            return b"new", "image/jpeg"
+
+        coordinator = SimpleNamespace(
+            devices=devices, stations={}, hass=SimpleNamespace(loop=asyncio.get_running_loop()),
+            search_evidence=search, evidence_thumbnail=thumbnail, _evidence_records=records,
+            _targeted_snapshot_refresh_at={}, _last_snapshot_event_ids={},
+            _snapshot_name=lambda name: (name or "").lower(), _valid_snapshot=lambda _: True,
+            _device_channel=lambda device: device.properties["channel"],
+            _schedule_snapshot_cache_write=lambda: None, async_set_updated_data=lambda _: None, data={},
+        )
+        result = await refresh(coordinator, source="latest", recover_missing=False)
+        assert set(downloaded) == {"exact_west", "named_back", "channel_drive"}
+        assert result["updated"] == 3
+        assert result["matched_by_serial"] == result["matched_by_channel"] == result["matched_by_name"] == 1
+        assert all(devices[key].image_last_updated is None for key in ("east", "shed1", "shed2", "office", "side1", "side2"))
+
+    asyncio.run(exercise())
+
+
 def test_rejected_thumbnail_does_not_abort_other_camera_updates():
     async def exercise():
         class Rejected(Exception): pass

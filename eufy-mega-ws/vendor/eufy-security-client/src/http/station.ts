@@ -5,7 +5,7 @@ import { DatabaseReadWatchdog } from "../p2p/databaseWatchdog";
 import { TypedEmitter } from "tiny-typed-emitter";
 import { ChildProcessWithoutNullStreams, spawn } from "child_process";
 import { PassThrough, Readable } from "stream";
-import { proWebLiveDiagnostics, runProRtcHelper } from "./proRtcHelper";
+import { ProStoredImageError, proWebLiveDiagnostics, runProRtcHelper } from "./proRtcHelper";
 import { bindProRecordingInterval, parseProRecordingProbe } from "./proRecordingProbe";
 const { format } = require("date-and-time");
 
@@ -16118,22 +16118,28 @@ export class Station extends TypedEmitter<StationEvents> {
       }
       this.proOperation = "stored-image";
       const now = new Date();
+      let failureStage: "request" | "invalid_response" | "invalid_image" | "delivery" = "request";
       this.proReadCompletion = this.runProRequest(helper, now, now, 1, { mode: "image", file: cover_path })
         .then((response) => {
+          failureStage = "invalid_response";
           const value = (response as { data?: { image?: { data?: unknown } } })?.data?.image?.data;
           if (typeof value !== "string" || value.length > 11_184_816 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) {
             throw new Error("Invalid Pro evidence image response");
           }
+          failureStage = "invalid_image";
           const bytes = Buffer.from(value, "base64");
           if (bytes.length > 8 * 1024 * 1024 || !(bytes.subarray(0, 3).equals(Buffer.from([255,216,255])) ||
               bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])) ||
               (bytes.subarray(0, 4).toString() === "RIFF" && bytes.subarray(8, 12).toString() === "WEBP"))) {
             throw new Error("Invalid Pro evidence image bytes");
           }
+          failureStage = "delivery";
           this.onImageDownload(cover_path, bytes);
         })
-        .catch(() => {
-          rootHTTPLogger.warn("HomeBase Pro stored image unavailable");
+        .catch((error: unknown) => {
+          rootHTTPLogger.warn("HomeBase Pro stored image unavailable", error instanceof ProStoredImageError
+            ? { stage: error.stage, ...(error.outcome && { outcome: error.outcome }) }
+            : { stage: failureStage });
           this.onImageDownload(cover_path, Buffer.alloc(0));
         })
         .finally(() => {
