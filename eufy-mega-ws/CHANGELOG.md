@@ -1,3 +1,7 @@
+## 1.6.230 — Report Guest push listener liveness
+
+While the continuous Guest push listener is registered, log counts every 15 minutes: pushes received, those for the exact camera, those for other devices, minutes since the last push, and whether the socket is open. Include the received count when the listener ends. Counts only, with no identifiers, payloads or media requests, and no change to registration, filtering, download admission or retries.
+
 ## 1.6.229 — Recover expired cached snapshots in Recents
 
 If a cached image changed after the camera list loaded, read the latest cache reference for that exact camera and retry the preview once. Keep the administrator ingress check, revision match and cached-only image source.

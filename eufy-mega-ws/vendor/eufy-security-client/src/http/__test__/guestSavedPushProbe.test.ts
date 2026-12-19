@@ -2,7 +2,10 @@ import { EventEmitter } from "node:events";
 import { InternalLogger, LogLevel, rootMainLogger, setLoggingLevel } from "../../logging";
 import { PushNotificationService } from "../../push/service";
 import type { PushMessage } from "../../push/models";
-import { guestSavedPushFields, guestSavedPushNotice, guestSavedPushReferenceForm, observeGuestSavedPush } from "../guestSavedPushProbe";
+import {
+  GUEST_PUSH_LIVENESS_INTERVAL_MS, guestSavedPushFields, guestSavedPushNotice, guestSavedPushReferenceForm,
+  observeGuestSavedPush,
+} from "../guestSavedPushProbe";
 import type { MegaHTTPApi } from "../megaApi";
 import { StorageType } from "../types";
 
@@ -167,6 +170,60 @@ test("continuous mode keeps receiving after the diagnostic window and renews a c
     expect(push.close).toHaveBeenCalled();
   } finally {
     controller.abort();
+    jest.useRealTimers();
+  }
+});
+
+test("reports listener liveness as counts, separating other devices from the exact camera", async () => {
+  jest.useFakeTimers();
+  const controller = new AbortController();
+  try {
+    const { push, mega } = fixture();
+    const onLiveness = jest.fn();
+    const result = observeGuestSavedPush(mega, scope, acceptsCover, controller.signal, {
+      minutes: 10, continuous: true, onLiveness,
+    });
+    await Promise.resolve();
+    push.emit("message", { ...message(Date.now()), device_sn: "before-registration" });
+    push.emit("connect", "fixture-push-token");
+    await Promise.resolve();
+    await jest.advanceTimersByTimeAsync(GUEST_PUSH_LIVENESS_INTERVAL_MS);
+    expect(onLiveness.mock.calls).toEqual([[{
+      minutesSinceRegistration: 15, receivedCount: 0, cameraNoticeCount: 0, otherDeviceCount: 0,
+      minutesSinceLastPush: null, socketOpen: true,
+    }]]);
+    push.emit("message", { ...message(Date.now()), device_sn: "other-device" });
+    push.emit("message", { ...message(Date.now()), device_sn: "" });
+    push.emit("message", message(Date.now()));
+    await jest.advanceTimersByTimeAsync(GUEST_PUSH_LIVENESS_INTERVAL_MS);
+    expect(onLiveness).toHaveBeenCalledTimes(2);
+    expect(onLiveness.mock.calls[1][0]).toEqual({
+      minutesSinceRegistration: 30, receivedCount: 3, cameraNoticeCount: 1, otherDeviceCount: 2,
+      minutesSinceLastPush: 15, socketOpen: true,
+    });
+    expect(JSON.stringify(onLiveness.mock.calls)).not.toMatch(/fixture-|other-device|vendor/);
+    push.emit("close");
+    await expect(result).resolves.toMatchObject({ status: "listener_disconnected", receivedCount: 3 });
+    await jest.advanceTimersByTimeAsync(2 * GUEST_PUSH_LIVENESS_INTERVAL_MS);
+    expect(onLiveness).toHaveBeenCalledTimes(2);
+  } finally {
+    controller.abort();
+    jest.useRealTimers();
+  }
+});
+
+test("sends no liveness reports and keeps the result shape unchanged without the option", async () => {
+  jest.useFakeTimers();
+  try {
+    const { push, mega } = fixture();
+    const result = observeGuestSavedPush(mega, scope, acceptsCover, new AbortController().signal);
+    await Promise.resolve();
+    push.emit("connect", "fixture-push-token");
+    await Promise.resolve();
+    push.emit("message", message(Date.now()));
+    await jest.advanceTimersByTimeAsync(10 * 60_000);
+    await expect(result).resolves.not.toHaveProperty("receivedCount");
+  } finally {
     jest.useRealTimers();
   }
 });
