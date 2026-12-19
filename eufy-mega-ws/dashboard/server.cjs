@@ -2,9 +2,17 @@
 
 const http = require("http");
 const fs = require("fs");
+const { createHmac, randomBytes } = require("node:crypto");
 const path = require("path");
 const { WebSocket } = require(process.env.BAIAMONTE_WS_MODULE || "/usr/src/app/node_modules/eufy-security-ws/node_modules/ws");
 const { summarizeHomeBaseTransition } = require("./homebase-transition.cjs");
+
+const { isAdminIngress, readCachedSnapshot, cameraOverview } = require("./camera-overview.cjs");
+
+const snapshotDirectory = "/data/snapshots";
+const cameraKey = randomBytes(32);
+let privateCameras = new Map();
+let statusRefresh;
 
 const dashboardPort = Number(process.env.BAIAMONTE_DASHBOARD_PORT || 8099);
 const bridgePort = Number(process.env.BAIAMONTE_BRIDGE_PORT || 3000);
@@ -266,11 +274,10 @@ function groupModels(items) {
 }
 
 function snapshotCacheStatus() {
-  const directory = "/data/snapshots";
   try {
-    const stats = fs.readdirSync(directory)
+    const stats = fs.readdirSync(snapshotDirectory)
       .filter((name) => name.endsWith(".img"))
-      .map((name) => fs.statSync(path.join(directory, name)))
+      .map((name) => fs.statSync(path.join(snapshotDirectory, name)))
       .filter((item) => item.isFile());
     const modified = stats.map((item) => item.mtimeMs);
     return {
@@ -347,6 +354,7 @@ async function buildStatus() {
       const writablePtzPropertyNames = ptzPropertyNames.filter((name) => metadata[name] && metadata[name].writeable);
       deviceRows.push({
         serialNumber: device.serialNumber,
+        name: typeof properties.name === "string" ? properties.name.trim().slice(0, 100) : "",
         stationSerialNumber: properties.stationSerialNumber,
         model: device.model,
         type: device.type,
@@ -393,6 +401,10 @@ async function buildStatus() {
   });
 
   const cameras = capabilities.deviceRows.filter((item) => item.model !== "T87A0");
+  privateCameras = new Map(cameras.map(camera => [
+    createHmac("sha256", cameraKey).update(camera.serialNumber).digest("hex"),
+    { name: camera.name || camera.model || "Camera", model: camera.model || "Unknown", serialNumber: camera.serialNumber },
+  ]));
   const modelCapabilities = new Map();
   for (const item of capabilities.deviceRows) {
     const key = `${item.model}:${item.type}`;
@@ -493,10 +505,9 @@ async function buildStatus() {
 
 async function currentStatus() {
   if (cache && Date.now() - cacheTime < 30000) return cache;
-  try {
-    cache = await buildStatus();
-  } catch (error) {
-    cache = {
+  statusRefresh ??= buildStatus().catch(error => {
+    privateCameras = new Map();
+    return {
       brand: "Baiamonte eufy Bridge",
       generatedAt: new Date().toISOString(),
       bridge: { available: false, port: bridgePort, schema: 21 },
@@ -504,13 +515,52 @@ async function currentStatus() {
       mega: megaStatus(),
       snapshotCache: snapshotCacheStatus(),
     };
+  }).then(status => {
+    cache = status;
+    cacheTime = Date.now();
+    return status;
+  }).finally(() => { statusRefresh = undefined; });
+  return statusRefresh;
+}
+
+async function serveCameraOverview(request, response, imageId, expectedTime) {
+  if (!isAdminIngress(request)) {
+    response.writeHead(403, { "Cache-Control": "no-store" }).end();
+    return;
   }
-  cacheTime = Date.now();
-  return cache;
+  if (request.method !== "GET") {
+    response.writeHead(405, { Allow: "GET", "Cache-Control": "no-store" }).end();
+    return;
+  }
+  if (!imageId) {
+    const status = await currentStatus();
+    response.writeHead(status.bridge.available ? 200 : 503, {
+      "Content-Type": "application/json; charset=utf-8", "Cache-Control": "private, no-store",
+    }).end(JSON.stringify(await cameraOverview(privateCameras, snapshotDirectory)));
+    return;
+  }
+  const camera = privateCameras.get(imageId);
+  const image = camera && await readCachedSnapshot(snapshotDirectory, camera.serialNumber, expectedTime);
+  if (!image) {
+    response.writeHead(404, { "Cache-Control": "no-store" }).end();
+    return;
+  }
+  response.writeHead(200, {
+    "Content-Type": image.contentType, "Content-Length": image.bytes.length,
+    "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+  }).end(image.bytes);
 }
 
 http.createServer(async (request, response) => {
-  const pathname = new URL(request.url, "http://localhost").pathname;
+  const url = new URL(request.url, "http://localhost");
+  const { pathname } = url;
+  const cameraImage = /\/api\/cameras\/([a-f0-9]{64})\/snapshot$/.exec(pathname);
+  if (pathname.endsWith("/api/cameras") || cameraImage) {
+    const cached = url.searchParams.get("cached");
+    const expectedTime = cached && /^\d{13}$/.test(cached) ? Number(cached) : undefined;
+    await serveCameraOverview(request, response, cameraImage?.[1], expectedTime);
+    return;
+  }
   if (pathname.endsWith("/api/status")) {
     response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
     response.end(JSON.stringify(await currentStatus()));
