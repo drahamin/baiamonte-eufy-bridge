@@ -1716,13 +1716,13 @@ export class MegaHTTPApi {
   }
 
   /** Rich per-device descriptors used by the v6 app to decide which properties/actions exist. */
-  public async getDeviceDetailsDecrypted(houseId = "", attribute = 7): Promise<unknown> {
+  public async getDeviceDetailsDecrypted(houseId = "", attribute = 7, category?: "eufy_home"): Promise<unknown> {
     if (!Number.isInteger(attribute) || attribute < 0 || attribute > 255) throw new Error("invalid attribute");
     if (houseId.length > 128) throw new Error("houseId is too long");
     return this.callDecrypted("devicerelation", "/app/devicerelation/get_devices_info", {
       house_id: houseId,
       attribute,
-    });
+    }, category);
   }
 
   /** Batch-query current OTA metadata without starting an upgrade. */

@@ -834,6 +834,24 @@ describe("MegaHTTPApi", () => {
       expect(requests.at(-1)!.url).toContain("/app/devicerelation/get_devices_info");
     });
 
+    it("adds the Guest device relation category without changing the descriptor body", async () => {
+      const data = megaEncryptBody(JSON.stringify({ devices: [] }), sharedKeyToAesKey(fakeIdentity().sharedKey));
+      const reply = { statusCode: 200, body: JSON.stringify({ code: 0, msg: "ok", data }) };
+      const { api, requests } = await makeApi([reply, reply]);
+
+      await api.getDeviceDetailsDecrypted();
+      await api.getDeviceDetailsDecrypted("", 7, "eufy_home");
+
+      const [defaultRequest, guestRequest] = requests.filter(request =>
+        request.url.includes("/app/devicerelation/get_devices_info"));
+      expect(defaultRequest.headers).not.toHaveProperty("category");
+      expect(guestRequest.headers).toMatchObject({ category: "eufy_home" });
+      const body = (request: typeof defaultRequest) =>
+        JSON.parse(megaDecrypt(request.body!, fakeIdentity().sharedKey));
+      expect(body(guestRequest)).toEqual({ house_id: "", attribute: 7 });
+      expect(body(guestRequest)).toEqual(body(defaultRequest));
+    });
+
     it("retains numeric HTTP and vendor metadata on a device descriptor error", async () => {
       const { api, requests } = await makeApi([
         { statusCode: 401, body: JSON.stringify({ code: 10017, msg: "synthetic refusal", data: null }) },
