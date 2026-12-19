@@ -10,6 +10,7 @@ import { EufySecurityEvents, EufySecurityConfig, EufySecurityPersistentData } fr
 import { HTTPApi } from "./http/api";
 import { aicSnapshotCaptureTime, pictureWithCaptureEvidence, snapshotCaptureTime, snapshotRequestKey, SnapshotEvidenceSource } from "./http/snapshotMetadata";
 import { isSharedCloudCover, MegaTransition, MegaTransitionHost } from "./http/megaTransition";
+import type { HomeBaseCloudQuery, HomeBaseCloudQueryResult } from "./http/homebaseCloudQuery";
 import { readGuestCover } from "./http/guestMedia";
 import {
   Devices,
@@ -634,6 +635,24 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
     if (this.stationsLoaded) await this.stationsLoaded;
     if (Object.keys(this.stations).includes(stationSN)) return this.stations[stationSN];
     throw new StationNotFoundError("Station doesn't exists", { context: { station: stationSN } });
+  }
+
+  public async queryHomeBaseCloud(request: HomeBaseCloudQuery): Promise<HomeBaseCloudQueryResult> {
+    if (!request || !["primary", "guest"].includes(request.profile) ||
+        !["hub_inventory", "device_descriptor"].includes(request.query) ||
+        (request.category !== undefined && (request.query !== "device_descriptor" ||
+          !["none", "eufy_home"].includes(request.category))) ||
+        (request.expectedName !== undefined && (typeof request.expectedName !== "string" || request.expectedName.length > 128))) {
+      return { status: "unsupported" };
+    }
+    if (request.profile === "primary") {
+      const serial = request.stationSerial;
+      const station = typeof serial === "string" && Object.hasOwn(this.stations, serial) ? this.stations[serial] : undefined;
+      if (!station || !["T8030", "T9000"].includes(station.getModel())) return { status: "scope_missing" };
+    } else if (request.stationSerial !== undefined) {
+      return { status: "scope_missing" };
+    }
+    return this.megaTransition.queryHomeBaseCloud(request);
   }
 
   public getApi(): HTTPApi {
@@ -1374,6 +1393,7 @@ export class EufySecurity extends TypedEmitter<EufySecurityEvents> {
 
     this.savePushPersistentIds();
 
+    this.megaTransition.clearGuestHomeBaseCloudScope();
     this.megaTransition.closeGuestPushProbe();
     this.pushService.close();
     this.mqttService.close();

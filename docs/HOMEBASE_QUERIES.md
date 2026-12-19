@@ -1,0 +1,49 @@
+# HomeBase diagnostic queries
+
+Use **Developer Tools → Actions**, the authenticated Home Assistant WebSocket
+`call_service` command with response collection, or the Home Assistant REST API.
+Both actions require a Home Assistant administrator. The station and cloud operations below
+accept runtime inputs. There is no raw opcode, arbitrary URL, arbitrary header, separate login,
+permission change, or live/capture operation in either action.
+
+The cloud action requires a companion and bridge that advertise this feature. The station action
+uses the installed bridge's existing station reads.
+
+| Action | Query | Target and runtime inputs | Result |
+| --- | --- | --- | --- |
+| `eufy_security.homebase_query` | `station_status` | Exact primary-inventory S380 or Pro serial | Cached firmware, connection, storage metadata presence and query choices |
+| | `s380_recordings`, `s380_recording_dates` | Exact S380, one to seven station-local calendar dates, optional paired camera and supported event/detection/storage filters | Received and attributed row counts, or a station return code |
+| | `s380_storage` | Exact S380 | Acknowledges the storage request; read updated telemetry with `station_status` |
+| | `pro_recordings` | Exact Pro, one to seven UTC calendar dates, optional paired camera and limit | AIC row counts; camera attribution is local because the Pro request reads its station index |
+| `eufy_security.homebase_cloud_query` | `hub_inventory` | `primary` plus an exact local station serial, or `guest` plus its currently discovered S380 parent | Exact target presence and optional name match using Eufy's security inventory |
+| | `device_descriptor` | The same profile and target rules; optional `category` of `none` or `eufy_home` | Exact target presence and optional name match, or safe error stage and response codes |
+
+Only one diagnostic cloud read is admitted at a time. The Guest action uses the existing
+separate session and its confirmed camera-parent scope. It returns `scope_missing` if that
+scope cannot be established. A cloud result of `stationPresent: false` means that this
+response did not include the target. It does not establish permission for a different
+endpoint or for live video.
+
+## A/B inventory test
+
+First run `hub_inventory` with `profile: primary`, the verified Barbadori S380 serial,
+and `expected_name: Barbadori`. Then use `profile: guest` and
+`expected_name: Warehouse Solar` with no supplied serial. Each call compares only the
+parent established for that session. An owner result for Barbadori alone validates the read,
+while a camera-only Guest comparison on the **same** hub isolates the effect of account scope.
+
+Example for the Guest check using a Home Assistant administrator token already stored in
+your environment:
+
+```sh
+curl --fail-with-body --silent --show-error \
+  -H "Authorization: Bearer ${HA_ADMIN_TOKEN}" \
+  -H "Content-Type: application/json" \
+  --data '{"profile":"guest","query":"hub_inventory","expected_name":"Warehouse Solar"}' \
+  "${HA_URL}/api/services/eufy_security/homebase_cloud_query?return_response"
+```
+
+The same URL pattern applies to `homebase_query`. For an S380 recording date check, use
+`{"station_serial":"<configured S380 serial>","query":"s380_recording_dates","start_date":"2026-12-10"}`.
+Actions return counts and fixed diagnostics without recording paths, keys, credentials,
+or unfiltered cloud device lists.

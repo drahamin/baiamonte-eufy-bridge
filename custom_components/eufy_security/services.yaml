@@ -517,3 +517,110 @@ homebase_tables:
       description: A calendar date in the selected S380 HomeBase's local timezone. Requires its station serial.
       selector:
         date:
+
+homebase_query:
+  name: Run a read-only HomeBase query
+  description: Administrator only. Queries one registered HomeBase without opening media or changing station or camera settings.
+  fields:
+    station_serial:
+      name: HomeBase serial
+      required: true
+      selector:
+        text:
+    query:
+      name: Query
+      required: true
+      selector:
+        select:
+          options:
+            - station_status
+            - s380_recordings
+            - s380_recording_dates
+            - s380_storage
+            - pro_recordings
+    start_date:
+      name: First recording date
+      description: Required for recording queries. S380 dates use the station calendar and Pro dates use UTC.
+      selector:
+        date:
+    end_date:
+      name: Last recording date
+      description: Defaults to the first date. At most seven calendar days.
+      selector:
+        date:
+    camera_serial:
+      name: Camera serial
+      description: Optional camera from the selected HomeBase. For Pro this filters attribution in the result.
+      selector:
+        text:
+    event_type:
+      name: S380 event filter
+      description: "0 for all events, 1 for video, or 2 for alerts."
+      selector:
+        number:
+          min: 0
+          max: 2
+          mode: box
+    detection_type:
+      name: S380 detection filter
+      description: "A supported filter value. Use 0 to omit the filter."
+      selector:
+        number:
+          min: 0
+          max: 2048
+          mode: box
+    storage_type:
+      name: S380 storage filter
+      description: "0 for no filter, 1 for local storage, or 2 for cloud storage."
+      selector:
+        number:
+          min: 0
+          max: 2
+          mode: box
+    max_results:
+      name: Pro result limit
+      description: Defaults to 100. Applies only to Pro recording metadata.
+      selector:
+        number:
+          min: 1
+          max: 200
+          mode: box
+
+homebase_cloud_query:
+  name: Inspect HomeBase cloud inventory
+  description: Administrator only. Uses an existing session and returns only target-match evidence and numeric failure details.
+  fields:
+    profile:
+      name: Account profile
+      required: true
+      selector:
+        select:
+          options:
+            - primary
+            - guest
+    query:
+      name: Query
+      required: true
+      selector:
+        select:
+          options:
+            - hub_inventory
+            - device_descriptor
+    station_serial:
+      name: HomeBase serial
+      description: Required for the primary profile. The Guest profile uses its configured camera's resolved S380 parent.
+      selector:
+        text:
+    expected_name:
+      name: Expected HomeBase name
+      description: Confirms a name locally. The name is not sent to Eufy.
+      selector:
+        text:
+    category:
+      name: Device descriptor category
+      description: Device descriptor only. Omit the header or send the documented home category.
+      selector:
+        select:
+          options:
+            - none
+            - eufy_home

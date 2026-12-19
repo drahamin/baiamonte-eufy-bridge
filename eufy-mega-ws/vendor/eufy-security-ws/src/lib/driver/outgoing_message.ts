@@ -1,9 +1,10 @@
-import { EventRecordResponse } from "eufy-security-client";
+import { EufySecurity, EventRecordResponse } from "eufy-security-client";
 
 import { DriverCommand } from "./command.js";
 import { LogLevelName } from "../logging.js";
 
 export interface DriverResultTypes {
+  [DriverCommand.queryHomeBaseCloud]: Awaited<ReturnType<EufySecurity["queryHomeBaseCloud"]>>;
   [DriverCommand.getInventory]: { connected: boolean; devices: string[]; stations: string[]; connections: Record<string, { reason: string; updatedAt: string } | null> };
   [DriverCommand.setVerifyCode]: { result?: boolean };
   [DriverCommand.setCaptcha]: { result?: boolean };

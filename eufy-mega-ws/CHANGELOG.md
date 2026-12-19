@@ -1,3 +1,7 @@
+## 1.6.220 — Add HomeBase inventory diagnostics
+
+Report exact-station presence through the existing primary or separate Guest cloud session. Return fixed statuses and counts.
+
 ## 1.6.219 — Classify the Guest HomeBase descriptor request as home inventory
 
 Send the existing device-relation category on the opt-in Guest descriptor check. Preserve the request body, primary-account callers, listener, and camera behavior.

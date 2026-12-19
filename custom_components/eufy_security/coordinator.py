@@ -29,9 +29,11 @@ from .eufy_security_api.exceptions import (
     CaptchaRequiredException,
     DriverNotConnectedException,
     FailedCommandException,
+    HomeBaseQueryRejected,
     MultiFactorCodeRequiredException,
     WebSocketConnectionException,
 )
+from .eufy_security_api.product import GuestCamera
 from .live_diagnostic import configured_c31, observe_c31_live
 from .model import Config
 from .native_connector import connector_info
@@ -90,6 +92,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         self._evidence_records: dict[str, dict] = {}
         self._homebase_rosters: dict[str, dict] = {}
         self._pro_evidence_lock = asyncio.Lock()
+        self._homebase_queries: set[str] = set()
         self._pro_image_cache: dict[tuple[str, str, str], tuple[float, dict, int]] = {}
         self._person_recovery_pending: dict[str, datetime] = {}
         self._person_recovery_last: dict[str, float] = {}
@@ -643,6 +646,152 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             "warnings": warnings,
             "events": result,
         }
+
+    async def homebase_cloud_query(
+        self,
+        *,
+        profile: str,
+        query: str,
+        station_serial: str | None = None,
+        category: str | None = None,
+        expected_name: str | None = None,
+    ) -> dict:
+        """Compare exact station inventory without selecting another account or opening media."""
+        if not self.available:
+            raise ValueError("Bridge is unavailable.")
+        if profile == "primary":
+            station = self.stations.get(station_serial) if station_serial else None
+            if station is None or station.model not in {"T8030", "T9000"}:
+                raise ValueError("Select an exact configured S380 or HomeBase Pro serial.")
+        elif station_serial is not None:
+            raise ValueError("The Guest query uses only the separate Guest camera's resolved parent.")
+        if category is not None and query != "device_descriptor":
+            raise ValueError("The category option applies only to device descriptors.")
+
+        request = {
+            "profile": profile, "query": query,
+            **({"stationSerial": station_serial} if station_serial is not None else {}),
+            **({"category": category} if category is not None else {}),
+            **({"expectedName": expected_name} if expected_name is not None else {}),
+        }
+        try:
+            return await self._api.homebase_cloud_query(request)
+        except (WebSocketConnectionException, DriverNotConnectedException):
+            return {"status": "bridge_unavailable"}
+
+    async def homebase_query(
+        self,
+        *,
+        station_serial: str,
+        query: str,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        camera_serial: str | None = None,
+        event_type: int | None = None,
+        detection_type: int | None = None,
+        storage_type: int | None = None,
+        max_results: int | None = None,
+    ) -> dict:
+        """Run one known read-only query against one primary-inventory HomeBase."""
+        station = self.stations.get(station_serial)
+        if station is None or station.model not in {"T8030", "T9000"}:
+            raise ValueError("Select an exact configured S380 or HomeBase Pro serial.")
+        if not self.available:
+            raise ValueError("Bridge is unavailable.")
+
+        supported = (
+            {"station_status", "s380_recordings", "s380_recording_dates", "s380_storage"}
+            if station.model == "T8030" else {"station_status", "pro_recordings"}
+        )
+        if query not in supported:
+            raise ValueError("This query is not supported by the selected HomeBase model.")
+
+        response = {"station_model": station.model, "query": query}
+        recording_query = query in {"s380_recordings", "s380_recording_dates", "pro_recordings"}
+        if not recording_query and any(
+            value is not None for value in (start_date, end_date, camera_serial, event_type, detection_type, storage_type, max_results)
+        ):
+            raise ValueError("Recording parameters require a recording query.")
+        if query == "station_status":
+            return {
+                **response, "status": "ok", "firmware": station.software_version,
+                "connected": station.properties.get("connected"),
+                "emmc_info_present": bool(station.properties.get("storageInfoEmmc")),
+                "disk_info_present": bool(station.properties.get("storageInfoHdd")),
+                "supported_queries": sorted(supported),
+            }
+
+        if recording_query:
+            end_date = end_date or start_date
+            if (start_date is None or end_date is None or end_date == date.max
+                    or not 0 <= (end_date - start_date).days <= 6):
+                raise ValueError("Enter a recording date range of one to seven days.")
+            if query == "pro_recordings" and any(value is not None for value in (event_type, detection_type, storage_type)):
+                raise ValueError("These filter fields are only supported by S380 recording queries.")
+            if query != "pro_recordings" and max_results is not None:
+                raise ValueError("A result limit is only supported by the Pro recording query.")
+
+            camera_ids = {
+                device.serial_no for device in self.devices.values()
+                if not isinstance(device, GuestCamera)
+                and device.properties.get("stationSerialNumber") == station_serial
+                and device.is_camera
+            }
+            if camera_serial and camera_serial not in camera_ids:
+                raise ValueError("Enter a camera from the selected HomeBase's primary inventory.")
+            if not camera_ids:
+                raise ValueError("No eligible paired cameras are registered on this HomeBase.")
+
+        if station_serial in self._homebase_queries:
+            return {**response, "status": "busy"}
+        self._homebase_queries.add(station_serial)
+        try:
+            if query == "s380_storage":
+                await self._api.get_storage_info(station_serial)
+                return {**response, "status": "requested"}
+
+            if query == "pro_recordings":
+                if self._pro_evidence_lock.locked():
+                    return {**response, "status": "busy"}
+                start = datetime.combine(start_date, datetime.min.time(), tzinfo=timezone.utc)
+                end = datetime.combine(end_date + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc)
+                async with self._pro_evidence_lock:
+                    catalog = await station.database_query_aic_events(start.isoformat(), end.isoformat(), max_results or 100)
+                if not isinstance(catalog, dict):
+                    return {**response, "status": "invalid_response"}
+                records = join_aic_event_data(catalog)
+            else:
+                method = station.database_query_by_date if query == "s380_recording_dates" else station.database_query_local
+                records = await method(
+                    [camera_serial] if camera_serial else sorted(camera_ids),
+                    start_date.strftime("%Y%m%d"), end_date.strftime("%Y%m%d"),
+                    event_type or 0, detection_type or 0, storage_type or 0,
+                )
+
+            if not isinstance(records, list):
+                return {**response, "status": "invalid_response"}
+            requested_cameras = {camera_serial} if camera_serial else camera_ids
+            exact_records = sum(
+                1 for row in records if isinstance(row, dict)
+                and row.get("station_sn") in (None, "", station_serial)
+                and row.get("device_sn") in requested_cameras
+            )
+            return {
+                **response, "status": "ok", "records_received": len(records),
+                "records_attributed_to_requested_cameras": exact_records,
+            }
+        except HomeBaseQueryRejected as exc:
+            return {**response, "status": "station_rejected", "return_code": exc.return_code}
+        except (WebSocketConnectionException, DriverNotConnectedException):
+            return {**response, "status": "bridge_unavailable"}
+        except asyncio.TimeoutError:
+            return {**response, "status": "timeout"}
+        except FailedCommandException as exc:
+            return {**response, "status": "busy" if exc.error_code == "station_busy" else "command_failed"}
+        except RuntimeError:
+            return {**response, "status": "command_failed"}
+        finally:
+            self._homebase_queries.remove(station_serial)
 
     async def homebase_tables(
         self, *, days: int = 1, station_serial: str = "", recording_date: date | None = None

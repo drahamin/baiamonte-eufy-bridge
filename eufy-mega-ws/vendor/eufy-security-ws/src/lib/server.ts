@@ -179,7 +179,7 @@ export class Client {
         this.sendResultSuccess(msg.messageId, {
           state: {
             ...await dumpState(this.driver, this.schemaVersion),
-            ...(this.schemaVersion >= 21 && { capabilities: { exclusiveLivestream: true, queuedC31Livestream: true } }),
+            ...(this.schemaVersion >= 21 && { capabilities: { exclusiveLivestream: true, queuedC31Livestream: true, homeBaseCloudQuery: true } }),
           },
         });
         this.receiveEvents = true;

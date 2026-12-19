@@ -125,6 +125,9 @@ class ApiClient:
         self._mfa_future = asyncio.get_running_loop().create_future()
         result = await self._start_listening()
         capabilities = result[MessageField.STATE.value].get("capabilities")
+        self._homebase_cloud_query_supported = (
+            isinstance(capabilities, dict) and capabilities.get("homeBaseCloudQuery") is True
+        )
         self.queued_c31_livestream = (
             isinstance(capabilities, dict) and capabilities.get("queuedC31Livestream") is True
         )
@@ -637,6 +640,14 @@ class ApiClient:
                             serial_no=serial_no, device_serial_no=device_serial_no),
             response_timeout=65,
         )
+
+    async def homebase_cloud_query(self, request: dict) -> dict:
+        """Call the bridge's validated inventory diagnostic, when the bridge advertises it."""
+        if not getattr(self, "_homebase_cloud_query_supported", False):
+            return {"status": "bridge_update_required"}
+        message = OutgoingMessage(OutgoingMessageType.query_homebase_cloud)
+        message.content["request"] = request
+        return await self._send_message_get_response(message, response_timeout=20)
 
     async def get_storage_info(self, serial_no: str) -> None:
         """Request current HomeBase storage information."""

@@ -23,6 +23,8 @@ the former `fuatakgun/eufy_security` package does not rename entities or break a
 - Optional persistence of each camera's last valid JPEG/PNG/WebP event image in the add-on's private
   `/data/snapshots` directory. Enabled by default.
 
+For runtime station and account inventory troubleshooting, see [HomeBase diagnostic queries](docs/HOMEBASE_QUERIES.md).
+
 ## Important backend boundary
 
 This is a **hybrid v6 bridge**, not the unreleased native eufy Mega library. The public upstream code
