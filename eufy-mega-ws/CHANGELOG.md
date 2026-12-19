@@ -1,3 +1,7 @@
+## 1.6.222 — Add S380 inventory details and distinguish saved-download outcomes
+
+Report validated cloud-reported model and versions for one exact HomeBase. Require a successful command acknowledgment, video and the end marker before reporting a Guest saved transfer as successful.
+
 ## 1.6.221 — Verify the Guest camera in security inventory
 
 Compare the configured camera, parent and channel against the existing Guest account’s security-device list. Report only match status and counts.

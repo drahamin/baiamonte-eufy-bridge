@@ -64,6 +64,40 @@ it.each([0, -104])("observes one saved-file request and reports the exact comman
   expect(session.dispose).toHaveBeenCalledTimes(1);
 });
 
+it.each([
+  [0, "media_and_end_marker"],
+  [-104, "command_rejected"],
+  [undefined, "acknowledgment_missing"],
+] as const)("requires the correlated saved-download acknowledgment after media drains (%s)", async (code, outcome) => {
+  const path = "/zx/emmcdata/Camera02/202612/20261215103211/20261215103211.zxvideo";
+  const send = jest.fn((request, customData) => {
+    const video = Readable.from([Buffer.alloc(24)]);
+    session.emit("download started", target.channel, {}, video, Readable.from([]));
+    session.emit("guest saved download end");
+    video.once("end", () => {
+      session.emit("command", { command_type: request.commandType, channel: request.channel, return_code: 0, customData: {} });
+      if (code === undefined) {
+        session.emit("close");
+      } else {
+        session.emit("command", { command_type: request.commandType, channel: request.channel, return_code: code, customData });
+      }
+    });
+  });
+  const session = Object.assign(new EventEmitter(), {
+    getGuestCatalogConnectionProgress: () => ({ cloudRouteCount: 1 }),
+    connect: jest.fn(), isConnected: () => true, hasAuthenticatedGuestCatalogSession: () => true,
+    dispose: jest.fn(), sendCommandWithString: send, sendCommandWithStringPayload: jest.fn(),
+  });
+  jest.mocked(P2PClientProtocol).mockImplementationOnce(() => session as unknown as P2PClientProtocol);
+  const result = await probeGuestS380Catalog(client() as unknown as MegaHTTPApi, target, undefined,
+    { path, signal: new AbortController().signal });
+  expect(result.saved).toEqual({ outcome, commandCode: code, videoBytes: 24, endMarker: true });
+  expect(JSON.stringify(result)).not.toContain(path);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(session.sendCommandWithStringPayload).not.toHaveBeenCalled();
+  expect(session.dispose).toHaveBeenCalledTimes(1);
+});
+
 it("asks only for the exact station key and stops on a missing key or unverified station membership", async () => {
   const mega = client();
   mega.getGuestStationConnectionKey.mockResolvedValueOnce(undefined);

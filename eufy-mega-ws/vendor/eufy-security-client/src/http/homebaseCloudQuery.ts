@@ -23,6 +23,11 @@ export type HomeBaseCloudQueryResult =
       stationPresent: boolean;
       matchingRows: number;
       nameMatch: "matched" | "mismatched" | "conflicting" | "absent" | "not_requested";
+      cloudReportedHub?: {
+        model?: string;
+        firmware?: string;
+        hardware?: string;
+      };
     };
 
 export function summarizeHomeBaseCloudInventory(
@@ -35,19 +40,36 @@ export function summarizeHomeBaseCloudInventory(
   const idField = hubs ? "station_sn" : "device_sn";
   const nameField = hubs ? "station_name" : "device_name";
   let matchingRows = 0;
+  let matchingHub: Record<string, unknown> | undefined;
   const names = new Set<string>();
   for (const entry of rows) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
     const row = entry as Record<string, unknown>;
     if (row[idField] !== stationSerial || (hubs && row.device_sn)) continue;
     matchingRows++;
+    if (hubs) matchingHub = row;
     const name = row[nameField];
     if (typeof name === "string" && name.trim()) names.add(name.trim().toLowerCase());
   }
   const expectedName = query.expectedName?.trim().toLowerCase();
   const nameMatch = !expectedName ? "not_requested" : !names.size ? "absent"
     : names.size > 1 ? "conflicting" : names.has(expectedName) ? "matched" : "mismatched";
-  return { status: "ok", stationPresent: matchingRows > 0, matchingRows, nameMatch };
+  const inventory = { status: "ok", stationPresent: matchingRows > 0, matchingRows, nameMatch } satisfies HomeBaseCloudQueryResult;
+  if (!matchingHub || matchingRows !== 1) return inventory;
+
+  const model = matchingHub.station_model;
+  const firmware = cloudVersion(matchingHub.main_sw_version);
+  const hardware = cloudVersion(matchingHub.main_hw_version);
+  const cloudReportedHub = {
+    ...(model === "T8030" || model === "T9000" ? { model } : {}),
+    ...(firmware ? { firmware } : {}),
+    ...(hardware ? { hardware } : {}),
+  };
+  return Object.keys(cloudReportedHub).length ? { ...inventory, cloudReportedHub } : inventory;
+}
+
+function cloudVersion(value: unknown): string | undefined {
+  return typeof value === "string" && value === value.trim() && /^(?:[vV])?\d{1,5}(?:\.\d{1,5}){1,5}$/.test(value) ? value : undefined;
 }
 
 export function summarizeGuestCameraInventory(
