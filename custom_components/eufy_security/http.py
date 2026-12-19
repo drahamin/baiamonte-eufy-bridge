@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import re
+import stat
+from pathlib import Path
 from contextlib import suppress
 
 import aiohttp
@@ -16,6 +18,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .eufy_security_api.exceptions import FailedCommandException, WebSocketConnectionException
 from .eufy_security_api.owned_preview import BOUNDARY, OUTPUT_CHUNK_BYTES, open_owned_mjpeg
+from .eufy_security_api.product import GuestCamera
 
 
 def bridge_media_error(error):
@@ -30,6 +33,60 @@ def bridge_media_error(error):
             return web.HTTPBadRequest(text="HomeBase does not support this media request")
         return web.HTTPBadGateway(text="HomeBase media request failed")
     return web.HTTPServiceUnavailable(text="Security bridge is currently unavailable", headers={"Retry-After": "30"})
+
+
+def guest_saved_clips(request: web.Request, coordinator_getter) -> dict[str, str]:
+    user = request.get(KEY_HASS_USER)
+    if user is None or not user.is_admin:
+        raise web.HTTPForbidden()
+    coordinator = coordinator_getter(request.app[KEY_HASS])
+    return {clip_id: captured_at for device in coordinator.devices.values()
+            if isinstance(device, GuestCamera) and not device.retired
+            for clip_id, captured_at in device.saved_clips.items()}
+
+
+class GuestSavedClipsView(HomeAssistantView):
+    """List already archived Guest clips for an administrator."""
+
+    url = "/api/baiamonte_eufy/guest_recordings"
+    name = "api:baiamonte_eufy:guest_recordings:list"
+    requires_auth = True
+
+    def __init__(self, coordinator_getter) -> None:
+        self._coordinator_getter = coordinator_getter
+
+    async def get(self, request: web.Request) -> web.Response:
+        clips = guest_saved_clips(request, self._coordinator_getter)
+        recordings = [
+            {"url": f"{self.url}/{clip_id}", "event_time": captured_at}
+            for clip_id, captured_at in sorted(clips.items(), key=lambda item: item[1], reverse=True)
+        ]
+        return web.json_response({"recordings": recordings}, headers={"Cache-Control": "private, no-store"})
+
+
+class GuestSavedClipView(HomeAssistantView):
+    """Serve an archived clip of a currently registered Guest camera."""
+
+    url = "/api/baiamonte_eufy/guest_recordings/{clip_id}"
+    name = "api:baiamonte_eufy:guest_recordings:clip"
+    requires_auth = True
+
+    def __init__(self, coordinator_getter) -> None:
+        self._coordinator_getter = coordinator_getter
+
+    async def get(self, request: web.Request, clip_id: str) -> web.StreamResponse:
+        clips = guest_saved_clips(request, self._coordinator_getter)
+        if not re.fullmatch(r"[a-f0-9]{64}", clip_id) or clip_id not in clips:
+            raise web.HTTPNotFound()
+        hass = request.app[KEY_HASS]
+        clip = Path("/share/baiamonte-eufy/guest-archive") / f"{clip_id}.mp4"
+        try:
+            info = await hass.async_add_executor_job(clip.lstat)
+        except OSError:
+            raise web.HTTPNotFound() from None
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 52 * 1024 * 1024:
+            raise web.HTTPNotFound()
+        return web.FileResponse(clip, headers={"Content-Type": "video/mp4", "Cache-Control": "private, no-store"})
 
 
 class EvidenceThumbnailView(HomeAssistantView):
@@ -338,6 +395,8 @@ class OwnedPreviewView(HomeAssistantView):
 def register_evidence_views(hass: HomeAssistant, coordinator_getter) -> None:
     """Register the protected media routes once."""
     hass.http.register_view(OwnedPreviewView())
+    hass.http.register_view(GuestSavedClipsView(coordinator_getter))
+    hass.http.register_view(GuestSavedClipView(coordinator_getter))
     hass.http.register_view(EvidenceThumbnailView(coordinator_getter))
     hass.http.register_view(EvidenceVideoView(coordinator_getter))
     hass.http.register_view(EvidenceCachedVideoView(coordinator_getter))

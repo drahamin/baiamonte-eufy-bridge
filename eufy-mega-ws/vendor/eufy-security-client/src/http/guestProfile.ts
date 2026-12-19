@@ -45,6 +45,7 @@ export interface GuestPushProbeOptions {
   minutes: number;
   continuous?: true;
   claimSavedDownload?: () => Promise<boolean>;
+  archiveSavedMedia?: true;
 }
 
 export interface GuestCatalogMinute {
@@ -139,7 +140,14 @@ export class GuestDiscoveryProfile {
       const catalogConfigured = typeof raw.guest_s380_date_catalog_minute === "string" &&
         raw.guest_s380_date_catalog_minute !== "";
       const restored = state?.status === "ready" && mega.hasValidSession();
-      if (raw.guest_s380_saved_download_probe === true) {
+      if (raw.guest_s380_saved_media_archive === true) {
+        if (!restored || !ready.savedPushProbe?.continuous || catalogConfigured || raw.debug === true ||
+            raw.guest_classic_video_probe === true || raw.guest_regional_history_probe === true) {
+          status("saved_download_requires_existing_guest_listener");
+          return undefined;
+        }
+        ready.savedPushProbe.archiveSavedMedia = true;
+      } else if (raw.guest_s380_saved_download_probe === true) {
         if (!restored || !ready.savedPushProbe || catalogConfigured || raw.debug === true ||
             raw.guest_classic_video_probe === true || raw.guest_regional_history_probe === true) {
           status("saved_download_requires_existing_guest_listener");

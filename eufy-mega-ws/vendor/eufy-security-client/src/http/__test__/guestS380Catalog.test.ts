@@ -70,6 +70,7 @@ it.each([
   [undefined, "acknowledgment_missing"],
 ] as const)("requires the correlated saved-download acknowledgment after media drains (%s)", async (code, outcome) => {
   const path = "/zx/emmcdata/Camera02/202612/20261215103211/20261215103211.zxvideo";
+  const onMedia = jest.fn();
   const send = jest.fn((request, customData) => {
     const video = Readable.from([Buffer.alloc(24)]);
     session.emit("download started", target.channel, {}, video, Readable.from([]));
@@ -90,9 +91,11 @@ it.each([
   });
   jest.mocked(P2PClientProtocol).mockImplementationOnce(() => session as unknown as P2PClientProtocol);
   const result = await probeGuestS380Catalog(client() as unknown as MegaHTTPApi, target, undefined,
-    { path, signal: new AbortController().signal });
+    { path, signal: new AbortController().signal, onMedia });
   expect(result.saved).toEqual({ outcome, commandCode: code, videoBytes: 24, endMarker: true });
   expect(JSON.stringify(result)).not.toContain(path);
+  if (code === 0) expect(onMedia).toHaveBeenCalledWith({ video: Buffer.alloc(24), audio: Buffer.alloc(0), metadata: {} });
+  else expect(onMedia).not.toHaveBeenCalled();
   expect(send).toHaveBeenCalledTimes(1);
   expect(session.sendCommandWithStringPayload).not.toHaveBeenCalled();
   expect(session.dispose).toHaveBeenCalledTimes(1);

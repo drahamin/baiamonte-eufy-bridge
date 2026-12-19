@@ -1,11 +1,12 @@
 import { P2PClientProtocol, P2P_CONNECTION_TIMEOUT_MS, S380_GUEST_CATALOG_CHANNEL, S380_GUEST_DATE_CHANNEL } from "../p2p/session";
-import type { DatabaseQueryByDate, DatabaseQueryLocal, P2PCloseReason } from "../p2p/interfaces";
+import type { DatabaseQueryByDate, DatabaseQueryLocal, P2PCloseReason, StreamMetadata } from "../p2p/interfaces";
 import type { CommandResult, CustomData } from "../p2p/models";
 import { guestS380SavedPath, homeBase3RecordingPath } from "../p2p/recording";
 import { CommandType, DatabaseReturnCode, FilterStorageType } from "../p2p/types";
 import type { MegaHTTPApi } from "./megaApi";
 import { DeviceType } from "./types";
 import type { Readable } from "node:stream";
+import { MAX_GUEST_MEDIA_BYTES, type CompletedGuestMedia } from "./guestSavedMedia";
 
 export interface GuestS380CatalogTarget {
   stationSerial: string;
@@ -44,9 +45,15 @@ interface SavedDownloadObservation {
   endMarker: boolean;
 }
 
+interface GuestSavedTransfer {
+  path: string;
+  signal: AbortSignal;
+  onMedia?: (media: CompletedGuestMedia) => void;
+}
+
 export async function probeGuestS380Catalog(mega: MegaHTTPApi, target: GuestS380CatalogTarget,
                                             dateScope?: GuestS380DateScope,
-                                            saved?: { path: string; signal: AbortSignal }): Promise<CatalogProbeResult> {
+                                            saved?: GuestSavedTransfer): Promise<CatalogProbeResult> {
   if (!/^[A-Z0-9]{8,32}$/.test(target.cameraSerial) || target.cameraSerial === target.stationSerial ||
       !Number.isInteger(target.channel) || target.channel < 0 || target.channel > 99) return { key: "invalid_camera_scope" };
   if (saved && (dateScope || saved.signal.aborted || !guestS380SavedPath(target.channel, saved.path))) {
@@ -158,9 +165,9 @@ export async function probeGuestS380Catalog(mega: MegaHTTPApi, target: GuestS380
   }
 }
 
-/** Observe one saved-file transfer. Raw bytes and recording references never leave this probe. */
+/** Observe one transfer. Only a completed, acknowledged transfer can yield media. */
 function observeGuestDownload(session: P2PClientProtocol, channel: number, user: string,
-                              saved: { path: string; signal: AbortSignal }): Promise<SavedDownloadObservation> {
+                              saved: GuestSavedTransfer): Promise<SavedDownloadObservation> {
   return new Promise(resolve => {
     const request: CustomData = {};
     let videoBytes = 0;
@@ -168,6 +175,12 @@ function observeGuestDownload(session: P2PClientProtocol, channel: number, user:
     let endMarker = false;
     let streamDrained = false;
     let video: Readable | undefined;
+    let audio: Readable | undefined;
+    let metadata: StreamMetadata | undefined;
+    let audioDrained = !saved.onMedia;
+    let audioBytes = 0;
+    const videoChunks: Buffer[] = [];
+    const audioChunks: Buffer[] = [];
     let done = false;
 
     const finish = (outcome: string) => {
@@ -181,10 +194,17 @@ function observeGuestDownload(session: P2PClientProtocol, channel: number, user:
       session.off("guest saved download end", ended);
       video?.off("data", count);
       video?.off("end", drained);
+      video?.off("error", streamFailed);
+      audio?.off("data", countAudio);
+      audio?.off("end", drainedAudio);
+      audio?.off("error", streamFailed);
+      if (outcome === "media_and_end_marker" && saved.onMedia && metadata) {
+        saved.onMedia({ video: Buffer.concat(videoChunks), audio: Buffer.concat(audioChunks), metadata });
+      }
       resolve({ outcome, commandCode, videoBytes, endMarker });
     };
     const finishIfComplete = () => {
-      if (commandCode === 0 && streamDrained && endMarker && videoBytes > 0) {
+      if (commandCode === 0 && streamDrained && audioDrained && endMarker && videoBytes > 0) {
         finish("media_and_end_marker");
       }
     };
@@ -207,15 +227,30 @@ function observeGuestDownload(session: P2PClientProtocol, channel: number, user:
       streamDrained = true;
       finishIfComplete();
     };
+    const drainedAudio = () => {
+      audioDrained = true;
+      finishIfComplete();
+    };
+    const streamFailed = () => finish("incomplete_media");
     const count = (chunk: Buffer) => {
       videoBytes += chunk.length;
-      if (videoBytes > 48 * 1024 * 1024) finish("media_limit");
+      if (videoBytes + audioBytes > MAX_GUEST_MEDIA_BYTES) finish("media_limit");
+      else if (saved.onMedia) videoChunks.push(chunk);
     };
-    const started = (sourceChannel: number, _metadata: unknown, videoStream: Readable, audioStream: Readable) => {
+    const countAudio = (chunk: Buffer) => {
+      audioBytes += chunk.length;
+      if (videoBytes + audioBytes > MAX_GUEST_MEDIA_BYTES) finish("media_limit");
+      else audioChunks.push(chunk);
+    };
+    const started = (sourceChannel: number, streamMetadata: StreamMetadata, videoStream: Readable, audioStream: Readable) => {
       if (sourceChannel !== channel || video) return finish("unexpected_stream");
       video = videoStream;
-      video.on("data", count).once("end", drained);
-      audioStream.resume();
+      metadata = streamMetadata;
+      audio = audioStream;
+      video.on("data", count).once("end", drained).once("error", streamFailed);
+      audio.once("error", streamFailed);
+      if (saved.onMedia) audio.on("data", countAudio).once("end", drainedAudio);
+      else audio.resume();
     };
     const command = (result: CommandResult) => {
       if (result.customData !== request || result.channel !== channel ||

@@ -1,10 +1,11 @@
 import asyncio
 import logging
+import re
 from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 
-from ..snapshot import dated_picture_evidence
+from ..snapshot import dated_picture_evidence, snapshot_dimensions
 from .const import EventNameToHandler, MessageField, ProductCommand, ProductType
 from .event import Event
 from .exceptions import HomeBaseQueryRejected
@@ -216,6 +217,9 @@ class GuestCamera(Device):
         self.picture_bytes = None
         self.image_last_updated = None
         self.snapshot_source = None
+        self.saved_clip_id = None
+        self.saved_clips = {}
+        self._saved_clip_time = None
         self._accept_picture(self.properties.pop(MessageField.PICTURE.value, None))
 
     def _accept_picture(self, value: Any) -> None:
@@ -223,8 +227,42 @@ class GuestCamera(Device):
         if picture is None:
             return
         content, captured, source = picture
-        if self.image_last_updated is not None and captured <= self.image_last_updated:
-            return
+        clip_id = value.get("savedClipId") if isinstance(value, dict) else None
+        if (source == "homebase_event" and isinstance(clip_id, str)
+                and re.fullmatch(r"[a-f0-9]{64}", clip_id)
+                and (self._saved_clip_time is None or captured > self._saved_clip_time)):
+            self.saved_clip_id = clip_id
+            self._saved_clip_time = captured
+            clips = {clip_id: captured.isoformat()}
+            rows = value.get("savedClips")
+            if isinstance(rows, list) and len(rows) <= 8:
+                for row in rows:
+                    if not isinstance(row, dict):
+                        continue
+                    event_id = row.get("id")
+                    timestamp = row.get("eventTime")
+                    if (not isinstance(event_id, str) or not re.fullmatch(r"[a-f0-9]{64}", event_id)
+                            or event_id in clips or type(timestamp) is not int):
+                        continue
+                    try:
+                        event_time = datetime.fromtimestamp(timestamp / 1000, timezone.utc)
+                    except (OverflowError, OSError, ValueError):
+                        continue
+                    if 2000 <= event_time.year and event_time < captured:
+                        clips[event_id] = event_time.isoformat()
+                        if len(clips) == 8:
+                            break
+            self.saved_clips = clips
+        if self.image_last_updated is not None:
+            if captured < self.image_last_updated:
+                return
+            if captured == self.image_last_updated:
+                if not clip_id or clip_id != self.saved_clip_id or source != "homebase_event":
+                    return
+                width, height = snapshot_dimensions(content)
+                old_width, old_height = snapshot_dimensions(self.picture_bytes)
+                if width * height <= old_width * old_height:
+                    return
         self.picture_bytes = content
         self.image_last_updated = captured
         self.snapshot_source = source

@@ -1,6 +1,7 @@
 """Exercise partial discovery, retries, identity preservation and platform subscription."""
 import ast
 import asyncio
+import re
 from enum import Enum
 from pathlib import Path
 from types import SimpleNamespace
@@ -154,7 +155,8 @@ def test_guest_saved_picture_has_provider_time_and_ignores_old_or_undated_update
 
     ns = dict(Device=Device, MessageField=PictureField, datetime=datetime,
               timezone=timezone, dated_picture_evidence=dated_picture,
-              Any=object, Event=object)
+              Any=object, Event=object, re=re,
+              snapshot_dimensions=lambda content: (640, 360) if content == b"archive" else (100, 100))
     exec(compile(ast.Module(body=[guest_class], type_ignores=[]), str(source), "exec"), ns)
     initial = datetime(2026, 1, 1, tzinfo=timezone.utc)
     newer = datetime(2026, 1, 2, tzinfo=timezone.utc)
@@ -174,3 +176,22 @@ def test_guest_saved_picture_has_provider_time_and_ignores_old_or_undated_update
         b"newer", newer, "cloud_cover",
     )
     assert "picture" not in guest.properties
+
+    current_clip, older_clip = "a" * 64, "b" * 64
+    asyncio.run(update({
+        "verified": (b"foreign", newer, "cloud_cover"),
+        "savedClipId": current_clip,
+    }))
+    assert guest.saved_clip_id is None
+    asyncio.run(update({
+        "verified": (b"archive", newer, "homebase_event"),
+        "savedClipId": current_clip,
+        "savedClips": [
+            {"id": current_clip, "eventTime": int(newer.timestamp() * 1000)},
+            {"id": older_clip, "eventTime": int(initial.timestamp() * 1000)},
+            {"id": "invalid/id", "eventTime": 10},
+        ],
+    }))
+    assert guest.saved_clip_id == current_clip
+    assert guest.saved_clips == {current_clip: newer.isoformat(), older_clip: initial.isoformat()}
+    assert guest.picture_bytes == b"archive"
