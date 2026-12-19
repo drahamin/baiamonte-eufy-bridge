@@ -271,6 +271,32 @@ export const isSharedCloudCover = (path: string): boolean => {
   }
 };
 
+/**
+ * Station membership and category are read only when a Guest station session can follow:
+ * the date catalog, the one-shot saved download, or the continuous saved-media archive.
+ */
+export function guestStationDescriptorsNeeded(catalogMinute: unknown,
+                                              savedPushProbe?: Pick<GuestPushProbeOptions, "claimSavedDownload" | "archiveSavedMedia">): boolean {
+  return Boolean(catalogMinute || savedPushProbe?.claimSavedDownload || savedPushProbe?.archiveSavedMedia);
+}
+
+/** Fixed reasons a Guest saved download cannot start. No identifiers or values. */
+export function guestSavedDownloadBlockers(gates: {
+  downloadMode: boolean; inventoryTruncated: boolean; routeSelected: boolean; stationMembers: number;
+  guestMembers: number; conflictingMembers: boolean; conflictingRoutes: boolean; selectors: number; categories: number;
+}): string[] {
+  return [
+    ...(!gates.downloadMode ? ["download_mode_unavailable"] : []),
+    ...(gates.inventoryTruncated ? ["inventory_truncated"] : []),
+    ...(!gates.routeSelected ? ["station_route_missing"] : []),
+    ...(!gates.stationMembers ? ["station_membership_not_read"] : !gates.guestMembers ? ["guest_member_missing"] : []),
+    ...(gates.conflictingMembers ? ["conflicting_members"] : []),
+    ...(gates.conflictingRoutes ? ["conflicting_routes"] : []),
+    ...(gates.selectors !== 1 ? [gates.selectors ? "multiple_cipher_selectors" : "cipher_selector_missing"] : []),
+    ...(gates.categories > 1 ? ["multiple_categories"] : []),
+  ];
+}
+
 export function latestSharedLocalEvent(value: unknown, serial: string, now: number): {
   count: number; cover?: NativeMegaDashboardCover; clipLocator?: "vendor_https" | "local_reference";
   received: number; exact: number; local: number; arrayFound: boolean;
@@ -805,7 +831,7 @@ export class MegaTransition {
               route: [row.app_conn, row.p2p_conn].flatMap(value =>
                 typeof value === "string" && value.length <= 4096 && value.trim() ? [value.trim()] : []
               )[0] ?? "",
-              ...(catalogMinute || savedPushProbe?.claimSavedDownload ? {
+              ...(guestStationDescriptorsNeeded(catalogMinute, savedPushProbe) ? {
                 category: typeof row.category === "string" && /^eufy_[a-z_]{1,32}$/.test(row.category)
                   ? row.category : undefined,
                 stationMembers: [recordOf(row.member), recordOf(outer.member)],
@@ -1025,7 +1051,15 @@ export class MegaTransition {
             const canDownload = (claimDownload || archiveRoot) && !guestInventoryTruncated && selected && member &&
               !conflictingMembers && !conflictingRoutes && selectors.size === 1 && categories.size <= 1;
             if ((claimDownload || savedPushProbe.archiveSavedMedia) && !canDownload) {
-              rootMainLogger.info("Separate Guest S380 saved download", { outcome: "station_scope_unconfirmed" });
+              rootMainLogger.info("Separate Guest S380 saved download", {
+                outcome: "station_scope_unconfirmed",
+                blockers: guestSavedDownloadBlockers({
+                  downloadMode: Boolean(claimDownload || archiveRoot), inventoryTruncated: guestInventoryTruncated,
+                  routeSelected: Boolean(selected), stationMembers: stationMembers.filter(row => Object.keys(row).length).length,
+                  guestMembers: guestMembers.length, conflictingMembers, conflictingRoutes: Boolean(conflictingRoutes),
+                  selectors: selectors.size, categories: categories.size,
+                }),
+              });
             }
             let requestedDownload = false;
             let newestAttemptedEvent = 0;

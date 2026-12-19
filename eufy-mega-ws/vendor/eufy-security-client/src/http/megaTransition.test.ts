@@ -4,7 +4,9 @@ import {
   summarizeGuestS380DescriptorFailure,
 } from "./guestS380ParentIdentity";
 import { DeviceType } from "./types";
-import { extractNativeMegaDashboardCovers, MegaTransition } from "./megaTransition";
+import {
+  extractNativeMegaDashboardCovers, guestSavedDownloadBlockers, guestStationDescriptorsNeeded, MegaTransition,
+} from "./megaTransition";
 
 describe("native Mega dashboard covers", () => {
   it("maps app covers to stable camera serials across field-name variants", () => {
@@ -182,5 +184,38 @@ describe("Guest S380 descriptor failure diagnostics", () => {
 
   it("discards unknown code strings and out-of-range numeric metadata", () => {
     expect(classify({ vendorCode: 1000000, httpStatus: 604, code: "private" }, true)).toEqual({ reason: "unknown" });
+  });
+});
+
+describe("Guest saved download station scope", () => {
+  it("reads station membership for the continuous archive as well as the one-shot download and catalog", () => {
+    expect(guestStationDescriptorsNeeded(undefined, { archiveSavedMedia: true })).toBe(true);
+    expect(guestStationDescriptorsNeeded(undefined, { claimSavedDownload: async () => true })).toBe(true);
+    expect(guestStationDescriptorsNeeded({ targetMinute: 0 }, undefined)).toBe(true);
+    expect(guestStationDescriptorsNeeded(undefined, {})).toBe(false);
+    expect(guestStationDescriptorsNeeded(undefined, undefined)).toBe(false);
+  });
+
+  const ready = {
+    downloadMode: true, inventoryTruncated: false, routeSelected: true, stationMembers: 1, guestMembers: 1,
+    conflictingMembers: false, conflictingRoutes: false, selectors: 1, categories: 1,
+  };
+
+  it("reports no blockers for a complete scope", () => {
+    expect(guestSavedDownloadBlockers(ready)).toEqual([]);
+  });
+
+  it("names each failed gate with a fixed reason", () => {
+    expect(guestSavedDownloadBlockers({ ...ready, stationMembers: 0, guestMembers: 0, selectors: 0 }))
+      .toEqual(["station_membership_not_read", "cipher_selector_missing"]);
+    expect(guestSavedDownloadBlockers({ ...ready, guestMembers: 0, conflictingMembers: true, selectors: 0 }))
+      .toEqual(["guest_member_missing", "conflicting_members", "cipher_selector_missing"]);
+    expect(guestSavedDownloadBlockers({
+      ...ready, downloadMode: false, inventoryTruncated: true, routeSelected: false,
+      conflictingRoutes: true, selectors: 2, categories: 2,
+    })).toEqual([
+      "download_mode_unavailable", "inventory_truncated", "station_route_missing",
+      "conflicting_routes", "multiple_cipher_selectors", "multiple_categories",
+    ]);
   });
 });

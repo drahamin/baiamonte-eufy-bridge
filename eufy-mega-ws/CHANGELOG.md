@@ -1,3 +1,7 @@
+## 1.6.228 — Read HomeBase membership for the Guest clip archive
+
+The continuous Guest archive never read the S380 membership, category or cipher selector from inventory. Those were collected only for the date catalog and the one-shot saved download. Every alert therefore stopped at `station_scope_unconfirmed` before a download was sent. Collect them for the archive too. When a download still cannot start, log fixed blocker reasons with no identifiers.
+
 ## 1.6.227 — Separate pages for camera and bridge administration
 
 Keep the existing Supervisor ingress session when opening recordings. Show one bridge section at a time. Use recent rows to jump to each camera’s single snapshot card. Companion 9.6.105 separates Cameras, Events, Recordings, HomeBase, and Admin, and fetches cached camera previews only when visible.
