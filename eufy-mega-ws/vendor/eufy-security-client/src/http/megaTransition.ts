@@ -27,7 +27,7 @@ import { getError } from "../utils";
 import { formatCapabilitySummary } from "./cloudCapabilities";
 import { describeOtaReply, readOtaRecordList, summarizeE10OtaRecords } from "./otaDiagnostics";
 import { GuestDiscoveryProfile } from "./guestProfile";
-import { observeGuestSavedPush } from "./guestSavedPushProbe";
+import { observeGuestSavedPush, type GuestPushLiveness } from "./guestSavedPushProbe";
 import { setTimeout as wait } from "node:timers/promises";
 import type { GuestCatalogMinute, GuestPushProbeOptions } from "./guestProfile";
 import { probeGuestS380Catalog } from "./guestS380Catalog";
@@ -1128,6 +1128,10 @@ export class MegaTransition {
                 onRegistered: () => rootMainLogger.info("Separate Guest saved push probe listening", {
                   registrationCompleted: true,
                 }),
+                ...(savedPushProbe.continuous ? {
+                  onLiveness: (report: GuestPushLiveness) =>
+                    rootMainLogger.info("Separate Guest saved push listener alive", report),
+                } : {}),
                 onNotification: report => rootMainLogger.info("Separate Guest saved push observation", report),
                 onCover: cover => {
                   const probe = this.guestPushProbe;
@@ -1143,6 +1147,7 @@ export class MegaTransition {
                   registrationCompleted: result?.registrationCompleted ?? false,
                   listenerStayedConnected: result?.listenerStayedConnected ?? false,
                   notificationArrived: result?.notificationArrived ?? false,
+                  ...(result?.receivedCount !== undefined ? { receivedCount: result.receivedCount } : {}),
                   status: result?.status ?? "unavailable",
                 });
                 if (!savedPushProbe.continuous || abort.signal.aborted || !mega.hasValidSession()) break;

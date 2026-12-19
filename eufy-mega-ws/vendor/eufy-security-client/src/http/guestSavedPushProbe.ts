@@ -110,29 +110,44 @@ export function guestSavedPushNotice(message: PushMessage, scope: SavedPushScope
   };
 }
 
+/** Counts only, so a quiet camera can be told apart from a listener that no longer receives anything. */
+export interface GuestPushLiveness {
+  minutesSinceRegistration: number;
+  receivedCount: number;
+  cameraNoticeCount: number;
+  otherDeviceCount: number;
+  minutesSinceLastPush: number | null;
+  socketOpen: boolean;
+}
+
+export const GUEST_PUSH_LIVENESS_INTERVAL_MS = 15 * 60_000;
+
 interface ObservationOptions {
   minutes: number;
   continuous?: true;
   onRegistered?: () => void;
+  onLiveness?: (report: GuestPushLiveness) => void;
   onNotification?: (report: NonNullable<ReturnType<typeof guestSavedPushNotice>>) => void;
   onCover?: (cover: { path: string; time: number }) => void;
   onRecording?: (recording: { path: string; eventTime: number }) => void;
 }
 
+export interface GuestSavedPushObservation {
+  status: string; clipPathReported?: boolean; thumbnailReported?: boolean; vendorCode?: number;
+  pushSetupReady?: boolean; pushSocketReady?: boolean; registrationRequested?: boolean;
+  registrationCompleted: boolean; listenerStayedConnected: boolean; notificationArrived: boolean;
+  registrationStage?: "mega_register" | "security_register" | "security_check";
+  cameraNoticeCount?: number; matchingNoticeCount?: number; receivedCount?: number;
+}
+
 /** One passive observation window with a new, independent push registration. */
 export async function observeGuestSavedPush(mega: MegaHTTPApi, scope: SavedPushScope,
                                             acceptsCover: (url: string) => boolean, signal: AbortSignal,
-                                            options: ObservationOptions = { minutes: 10 }) {
+                                            options: ObservationOptions = { minutes: 10 }): Promise<GuestSavedPushObservation> {
   if (signal.aborted) return { status: "cancelled", registrationCompleted: false, listenerStayedConnected: false, notificationArrived: false };
   const push = await PushNotificationService.initialize(true);
   if (signal.aborted) return { status: "cancelled", registrationCompleted: false, listenerStayedConnected: false, notificationArrived: false };
-  return new Promise<{
-    status: string; clipPathReported?: boolean; thumbnailReported?: boolean; vendorCode?: number;
-    pushSetupReady: boolean; pushSocketReady: boolean; registrationRequested: boolean;
-    registrationCompleted: boolean; listenerStayedConnected: boolean; notificationArrived: boolean;
-    registrationStage?: "mega_register" | "security_register" | "security_check";
-    cameraNoticeCount?: number; matchingNoticeCount?: number;
-  }>(resolve => {
+  return new Promise<GuestSavedPushObservation>(resolve => {
     let closed = false;
     let pushSetupReady = false;
     let pushSocketReady = false;
@@ -145,12 +160,17 @@ export async function observeGuestSavedPush(mega: MegaHTTPApi, scope: SavedPushS
     let registering = false;
     let cameraNoticeCount = 0;
     let matchingNoticeCount = 0;
+    let receivedCount = 0;
+    let lastReceivedAt = 0;
+    let registeredAt = 0;
+    let livenessTimer: ReturnType<typeof setInterval> | undefined;
     let clipPathReported = false;
     let thumbnailReported = false;
     const finish = (status: string, vendorCode?: number) => {
       if (closed) return;
       closed = true;
       clearTimeout(timer);
+      clearInterval(livenessTimer);
       registration.abort();
       signal.removeEventListener("abort", cancel);
       push.removeAllListeners("credential");
@@ -166,6 +186,7 @@ export async function observeGuestSavedPush(mega: MegaHTTPApi, scope: SavedPushS
         notificationArrived: cameraNoticeCount > 0,
         ...(registrationStage ? { registrationStage } : {}),
         ...(options.minutes > 10 ? { cameraNoticeCount, matchingNoticeCount } : {}),
+        ...(options.onLiveness ? { receivedCount } : {}),
       });
     };
     const cancel = () => finish("cancelled");
@@ -204,12 +225,31 @@ export async function observeGuestSavedPush(mega: MegaHTTPApi, scope: SavedPushS
           timer = setTimeout(() => finish("observation_window_ended"), Math.max(0, observationDeadline - Date.now()));
         }
         options.onRegistered?.();
+        if (options.onLiveness && !livenessTimer) {
+          registeredAt = Date.now();
+          livenessTimer = setInterval(() => {
+            if (closed) return;
+            const now = Date.now();
+            options.onLiveness?.({
+              minutesSinceRegistration: Math.round((now - registeredAt) / 60_000),
+              receivedCount,
+              cameraNoticeCount,
+              otherDeviceCount: receivedCount - cameraNoticeCount,
+              minutesSinceLastPush: lastReceivedAt ? Math.round((now - lastReceivedAt) / 60_000) : null,
+              socketOpen: pushSocketReady && !socketClosed,
+            });
+          }, GUEST_PUSH_LIVENESS_INTERVAL_MS);
+          livenessTimer.unref?.();
+        }
       }).catch(() => finish("registration_failed"));
     };
     if (options.continuous) push.on("connect", register);
     else push.once("connect", register);
     push.on("message", message => {
-      if (closed || !registered || message.device_sn !== scope.camera) return;
+      if (closed || !registered) return;
+      receivedCount++;
+      lastReceivedAt = Date.now();
+      if (message.device_sn !== scope.camera) return;
       cameraNoticeCount++;
       const now = Date.now();
       const fields = guestSavedPushFields(message, scope, now, acceptsCover);
