@@ -5,6 +5,8 @@ import base64
 import contextlib
 import io
 import json
+import logging
+from runpy import run_path
 import struct
 import time
 from datetime import datetime, timedelta, timezone
@@ -18,6 +20,7 @@ import av
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+SNAPSHOT = run_path(str(ROOT / "custom_components/eufy_security/snapshot.py"))
 PATH = ROOT / 'eufy-mega-ws/pro-events/pro_event_helper.py'
 TREE = ast.parse(PATH.read_text())
 NAMES = {'build_command', 'build_live_command', 'parse_live_media', 'encode_live_still',
@@ -186,6 +189,9 @@ def test_build_time_codec_selftest():
 
 
 def extracted_method(name, namespace, path='custom_components/eufy_security/camera.py'):
+    for helper in ("background_capture_has_power", "scheduled_capture_is_recent", "snapshot_capture_interval", "snapshot_dimensions"):
+        namespace.setdefault(helper, SNAPSHOT[helper])
+    namespace.setdefault("_CAPTURE_LOGGER", logging.getLogger(__name__))
     node = next(n for n in ast.walk(ast.parse((ROOT/path).read_text()))
                 if isinstance(n, ast.AsyncFunctionDef) and n.name == name)
     exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), 'exec'), namespace)
@@ -202,7 +208,7 @@ def test_pro_capture_commits_current_pixels_without_any_p2p_start(force):
                   timedelta=timedelta, StreamStatus=status, is_valid_snapshot=lambda b:b==fresh,
                   FailedCommandException=RuntimeError, WebSocketConnectionException=ConnectionError)
         method = extracted_method('_capture_pro_snapshot', ns)
-        product = SimpleNamespace(serial_no='camera', properties={'stationSerialNumber':'pro','picture':{'data':old}},
+        product = SimpleNamespace(serial_no='camera', name='Test camera', properties={'stationSerialNumber':'pro','picture':{'data':old}},
                                   stream_status='idle', image_last_updated=None, snapshot_source='old', notify_state_update=lambda:None)
         request = AsyncMock(return_value=dict(data=base64.b64encode(fresh).decode(),capturedAt=now.isoformat()))
         persist = AsyncMock(return_value=True)

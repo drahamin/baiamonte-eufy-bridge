@@ -2,6 +2,11 @@
 import ast
 import asyncio
 import contextlib
+import logging
+from io import BytesIO
+from runpy import run_path
+
+from PIL import Image
 import pytest
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
@@ -10,12 +15,15 @@ from types import MethodType, SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 ROOT = Path(__file__).resolve().parents[1]
+SNAPSHOT = run_path(str(ROOT / "custom_components/eufy_security/snapshot.py"))
 FRESH = b"\xff\xd8\xff" + b"f" * 1500
 OLD = b"\xff\xd8\xff" + b"o" * 1500
 
 
 def method(path, name, namespace):
     namespace.setdefault("Callable", Callable)
+    for helper in ("background_capture_has_power", "scheduled_capture_is_recent", "snapshot_capture_interval"):
+        namespace.setdefault(helper, SNAPSHOT[helper])
     tree = ast.parse((ROOT / path).read_text())
     node = next(n for n in ast.walk(tree)
                 if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == name)
@@ -1375,3 +1383,29 @@ def test_direct_t8173_preview_claims_an_exclusive_stream_without_a_network_relay
         assert not product.video_queue
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(
+    ("size", "quality"),
+    [((288, 208), "below_hd"), ((960, 540), "below_hd"), ((1280, 720), "hd"), ((720, 1280), "hd")],
+)
+def test_scheduled_capture_logs_native_dimensions_after_persisting(size, quality, caplog):
+    output = BytesIO()
+    Image.effect_noise(size, 60).save(output, "JPEG")
+    frame = output.getvalue()
+    logger = logging.getLogger(__name__)
+    commit = method("custom_components/eufy_security/camera.py", "_commit_snapshot_capture", {
+        "contextlib": contextlib, "datetime": datetime,
+        "snapshot_dimensions": SNAPSHOT["snapshot_dimensions"], "_CAPTURE_LOGGER": logger,
+    })
+    product = SimpleNamespace(name="Test camera", properties={}, image_last_updated=None,
+                              notify_state_update=Mock())
+    persist = AsyncMock(return_value=True)
+    camera = SimpleNamespace(product=product, _last_image=None, async_update_token=Mock(),
+                             async_write_ha_state=Mock(),
+                             coordinator=SimpleNamespace(async_persist_snapshot_capture=persist))
+    with caplog.at_level(logging.INFO, logger=logger.name):
+        assert asyncio.run(commit(camera, frame, datetime.now(timezone.utc), "scheduled_live_capture"))
+    persist.assert_awaited_once_with(product)
+    assert product.properties["picture"]["data"] == frame
+    assert f"native_width={size[0]} native_height={size[1]} quality={quality} " in caplog.text

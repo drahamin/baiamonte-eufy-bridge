@@ -86,9 +86,51 @@ def test_recovery_is_single_flight_and_skips_disconnected_driver():
     asyncio.run(run())
 
 
+def discovery_namespace(**namespace):
+    path = ROOT / "custom_components/eufy_security/discovery.py"
+    tree = ast.parse(path.read_text())
+    tree.body = [node for node in tree.body if not isinstance(node, ast.ImportFrom)
+                 or node.module == "__future__"]
+    exec(compile(tree, str(path), "exec"), namespace)
+    return namespace
+
+
+def test_enable_camera_telemetry_respects_user_and_device_settings():
+    disabled_by_integration = object()
+    disabled_by_user = object()
+    updated = []
+
+    def entry(entity_id, device_id, field, disabled=None, platform="eufy_security"):
+        return SimpleNamespace(entity_id=entity_id, unique_id="device_" + field,
+                               device_id=device_id, disabled_by=disabled, platform=platform)
+
+    entries = [
+        entry("camera.gate", "gate", "camera"),
+        entry("camera.retired", "retired", "camera", disabled_by_user),
+        entry("sensor.gate_battery", "gate", "battery", disabled_by_integration),
+        entry("sensor.gate_recorded", "gate", "detectionStatisticsRecordedEvents", disabled_by_integration),
+        entry("binary_sensor.gate_connection", "gate", "connected", disabled_by_integration),
+        entry("switch.gate_notifications", "gate", "status", disabled_by_integration),
+        entry("sensor.gate_wifi", "gate", "wifiRssi", disabled_by_user),
+        entry("sensor.retired_battery", "retired", "battery", disabled_by_integration),
+        entry("sensor.station_battery", "station", "battery", disabled_by_integration),
+        entry("sensor.gate_debug", "gate", "debug", disabled_by_integration),
+        entry("sensor.foreign_battery", "gate", "battery", disabled_by_integration, "other"),
+    ]
+    registry = SimpleNamespace(async_update_entity=lambda entity_id, **kwargs: updated.append((entity_id, kwargs)))
+    er = SimpleNamespace(async_get=lambda hass: registry, async_entries_for_config_entry=lambda *_: entries,
+                         RegistryEntryDisabler=SimpleNamespace(INTEGRATION=disabled_by_integration))
+    enable = discovery_namespace(er=er, DOMAIN="eufy_security")["async_enable_camera_telemetry"]
+    enable(object(), SimpleNamespace(entry_id="estate"))
+    assert updated == [
+        ("sensor.gate_battery", {"disabled_by": None}),
+        ("sensor.gate_recorded", {"disabled_by": None}),
+        ("binary_sensor.gate_connection", {"disabled_by": None}),
+    ]
+
+
 def test_platform_adds_late_camera_once_and_unsubscribes():
-    ns = {}
-    exec((ROOT/"custom_components/eufy_security/discovery.py").read_text(), ns)
+    ns = discovery_namespace()
     listeners, unsubs, added = [], [], []
     def subscribe(fn):
         listeners.append(fn)

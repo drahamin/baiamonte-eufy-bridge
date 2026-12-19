@@ -259,12 +259,26 @@ def snapshot_needs_recovery(
     return updated_at > now + timedelta(minutes=5) or now - updated_at >= timedelta(hours=24)
 
 
-def snapshot_refresh_age(source: object) -> timedelta:
-    """Give the still worker six hours to replace an HD TV capture before cache expiry."""
-    value = str(source or "").removeprefix("disk_cache:")
-    if value.startswith(("scheduled_live_capture", "explicit_live_capture")):
-        return timedelta(hours=12)
-    return timedelta(hours=18)
+def snapshot_capture_interval(properties: dict, metadata: dict | None = None) -> timedelta:
+    """A solar-charged battery camera still uses the battery rotation."""
+    battery_fields = {"battery", "batteryLow", "batteryTemperature", "powerSource"}
+    if battery_fields.intersection(properties) or battery_fields.intersection(metadata or {}):
+        return timedelta(hours=6)
+    return timedelta(hours=1)
+
+
+def scheduled_capture_is_recent(
+    source: object, captured_at: object, now: datetime, interval: timedelta,
+) -> bool:
+    """Only a verified live still can take the place of a scheduled capture."""
+    source = str(source or "").removeprefix("disk_cache:")
+    if not source.startswith(("scheduled_live_capture", "explicit_live_capture")):
+        return False
+    if not isinstance(captured_at, datetime):
+        return False
+    if captured_at.tzinfo is None:
+        captured_at = captured_at.replace(tzinfo=timezone.utc)
+    return -timedelta(minutes=5) <= now - captured_at < interval
 
 
 def snapshot_is_small_motion_cover(content: object, source: object) -> bool:
@@ -277,13 +291,14 @@ def snapshot_is_small_motion_cover(content: object, source: object) -> bool:
     return width >= height > 0 and (width < 960 or height < 540)
 
 
-def background_capture_has_power(properties: dict) -> bool:
-    """Avoid waking critically depleted batteries; unknown levels do not imply offline."""
+def background_capture_has_power(properties: dict, metadata: dict | None = None) -> bool:
+    """Require a known charge above 60% before waking a battery camera."""
+    if snapshot_capture_interval(properties, metadata) == timedelta(hours=1):
+        return True
     value = properties.get("battery")
-    if isinstance(value, bool) or value is None:
-        return True
+    if isinstance(value, bool):
+        return False
     try:
-        level = float(value)
+        return 60 < float(value) <= 100
     except (TypeError, ValueError):
-        return True
-    return not (0 <= level <= 10)
+        return False

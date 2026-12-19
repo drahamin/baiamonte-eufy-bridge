@@ -34,9 +34,20 @@ from .eufy_security_api.exceptions import (
 )
 from .eufy_security_api.metadata import Metadata
 from .eufy_security_api.owned_preview import BOUNDARY, OUTPUT_CHUNK_BYTES, open_owned_mjpeg
-from .snapshot import enhance_dashboard_snapshot, is_valid_snapshot, product_snapshot_bytes, snapshot_is_small_motion_cover, snapshot_needs_recovery, snapshot_refresh_age, snapshot_source_has_capture_time
+from .snapshot import (
+    background_capture_has_power,
+    enhance_dashboard_snapshot,
+    is_valid_snapshot,
+    product_snapshot_bytes,
+    scheduled_capture_is_recent,
+    snapshot_capture_interval,
+    snapshot_dimensions,
+    snapshot_needs_recovery,
+    snapshot_source_has_capture_time,
+)
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
+_CAPTURE_LOGGER = logging.getLogger(f"{__package__}.scheduled_capture")
 _C31_LIVE_ADMISSION_SECONDS = 5
 _OWNED_PREVIEW_CANCEL_WINDOW_SECONDS = 90
 
@@ -463,21 +474,21 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
             self.async_update_token()
         super()._handle_product_update()
 
-    async def async_refresh_stale_snapshot(self, *, force: bool = False, upgrade_cover: bool = False) -> bool:
-        """Capture one bounded frame when requested or every source is stale."""
+    async def async_refresh_stale_snapshot(self, *, force: bool = False) -> bool:
+        """Capture one bounded still with the background power and cadence limits."""
         if getattr(self.product, "retired", False):
             return False
-        if not force and self.product.properties.get("enabled") is False:
-            return False
-        updated_at = self.product.image_last_updated
-        if not force and isinstance(updated_at, datetime):
-            updated_at = updated_at.replace(tzinfo=timezone.utc) if updated_at.tzinfo is None else updated_at
-            age = datetime.now(timezone.utc) - updated_at
-            source = getattr(self.product, "snapshot_source", None)
-            frame = product_snapshot_bytes(self.product, getattr(self, "_last_image", None))
-            if (-timedelta(minutes=5) <= age < snapshot_refresh_age(source)
-                    and snapshot_source_has_capture_time(source) and is_valid_snapshot(frame)
-                    and not (upgrade_cover and snapshot_is_small_motion_cover(frame, source))):
+        if not force:
+            properties = self.product.properties
+            metadata = getattr(self.product, "metadata", None)
+            if properties.get("enabled") is False or not background_capture_has_power(properties, metadata):
+                return False
+            if scheduled_capture_is_recent(
+                getattr(self.product, "snapshot_source", None),
+                self.product.image_last_updated,
+                datetime.now(timezone.utc),
+                snapshot_capture_interval(properties, metadata),
+            ) and is_valid_snapshot(product_snapshot_bytes(self.product, getattr(self, "_last_image", None))):
                 return False
         station = getattr(self.coordinator, "stations", {}).get(
             self.product.properties.get("stationSerialNumber")
@@ -687,6 +698,15 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         except BaseException:
             rollback()
             raise
+        if source.startswith("scheduled_live_capture"):
+            width, height = snapshot_dimensions(frame)
+            quality = "unknown"
+            if width and height:
+                quality = "hd" if max(width, height) >= 1280 and min(width, height) >= 720 else "below_hd"
+            _CAPTURE_LOGGER.info(
+                "Scheduled camera still: camera=%s native_width=%d native_height=%d quality=%s source=%s captured_at=%s",
+                self.product.name, width, height, quality, source, captured_at.isoformat(),
+            )
         self.product.notify_state_update()
         self.async_update_token()
         self.async_write_ha_state()
