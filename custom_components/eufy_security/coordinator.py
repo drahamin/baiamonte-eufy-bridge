@@ -1238,20 +1238,17 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             )
             return camera_matches and str(getattr(self.stations.get(station), "model", "")).startswith("T9000")
 
-        async def fetch_thumbnail(event_id, seconds):
-            async with thumbnail_semaphore, asyncio.timeout(seconds):
-                return await self.evidence_thumbnail(event_id)
-
         async def download_thumbnail(item):
             device, event, event_id, event_time = item
             try:
                 if is_pro_thumbnail(device, event_id):
-                    async with pro_thumbnail_slot:
-                        # One signed cloud attempt plus Pro admission and its
-                        # owned stored-image worker, within the refresh budget.
-                        content, content_type = await fetch_thumbnail(event_id, 100)
+                    # Allow one signed cloud attempt, Pro admission and the
+                    # stored-image worker within the overall refresh budget.
+                    async with pro_thumbnail_slot, thumbnail_semaphore, asyncio.timeout(100):
+                        content, content_type = await self.evidence_thumbnail(event_id)
                 else:
-                    content, content_type = await fetch_thumbnail(event_id, 8)
+                    async with thumbnail_semaphore, asyncio.timeout(8):
+                        content, content_type = await self.evidence_thumbnail(event_id)
             except (ValueError, RuntimeError, asyncio.TimeoutError, FailedCommandException, WebSocketConnectionException, aiohttp.ClientError):
                 return None
             if not self._valid_snapshot(content):
