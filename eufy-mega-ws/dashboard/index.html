@@ -179,6 +179,7 @@ const updated = document.querySelector('#updated');
 const refreshError = document.querySelector('#refresh-error');
 let inventoryMarkup;
 let loading = false;
+let cameraOverviewRequest;
 
 function updateInventory(markup) {
   if (markup === inventoryMarkup) return true;
@@ -189,14 +190,6 @@ function updateInventory(markup) {
   content.innerHTML = markup;
   inventoryMarkup = markup;
   markSection();
-  for (const image of content.querySelectorAll('.camera-card img')) {
-    image.addEventListener('error', () => {
-      const placeholder = document.createElement('div');
-      placeholder.className = 'camera-placeholder';
-      placeholder.textContent = 'Cached snapshot unavailable';
-      image.replaceWith(placeholder);
-    }, {once: true});
-  }
   for (const detail of content.querySelectorAll('details')) detail.open = openRows.has(detailKey(detail));
   for (const table of content.querySelectorAll('.tablewrap')) {
     table.scrollLeft = tableOffsets.get(table.getAttribute('aria-label')) || 0;
@@ -336,7 +329,12 @@ function discoveryMarkup(data) {
     </div></section>`;
 }
 
-async function loadCameraOverview() {
+function loadCameraOverview() {
+  cameraOverviewRequest ??= requestCameraOverview().finally(() => { cameraOverviewRequest = undefined; });
+  return cameraOverviewRequest;
+}
+
+async function requestCameraOverview() {
   try {
     const response = await fetch('api/cameras', { cache: 'no-store' });
     if (response.status === 403) {
@@ -351,17 +349,45 @@ async function loadCameraOverview() {
   }
 }
 
+function snapshotUrl(id, cacheTime) {
+  return `api/cameras/${id}/snapshot?cached=${cacheTime}`;
+}
+
+async function recoverCachedSnapshot(image) {
+  const cameraId = image.dataset.cameraId;
+  if (!/^[a-f0-9]{64}$/.test(cameraId)) return;
+  if (image.dataset.snapshotRetried !== 'true') {
+    image.dataset.snapshotRetried = 'true';
+    const overview = await loadCameraOverview();
+    if (!image.isConnected) return;
+    const camera = overview.cameras?.find(row => row.id === cameraId);
+    const cacheTime = Date.parse(camera?.cachedAt);
+    if (Number.isFinite(cacheTime) && cacheTime !== Number(image.dataset.cacheTime)) {
+      image.dataset.cacheTime = String(cacheTime);
+      const stamp = image.closest('.camera-card').querySelector('.camera-cached-at');
+      stamp.dateTime = camera.cachedAt;
+      stamp.textContent = date(camera.cachedAt);
+      image.src = snapshotUrl(cameraId, cacheTime);
+      return;
+    }
+  }
+  const placeholder = document.createElement('div');
+  placeholder.className = 'camera-placeholder';
+  placeholder.textContent = 'Cached snapshot unavailable';
+  image.replaceWith(placeholder);
+}
+
 function cameraCards(rows = []) {
   return rows.map(row => {
     const cacheTime = typeof row.cachedAt === 'string' ? Date.parse(row.cachedAt) : NaN;
     const available = Number.isFinite(cacheTime) && typeof row.id === 'string' && /^[a-f0-9]{64}$/.test(row.id);
     const picture = available
       ? `<img loading="lazy" decoding="async" alt="Cached view from ${esc(row.name)}"
-         src="api/cameras/${row.id}/snapshot?cached=${cacheTime}">`
+         data-camera-id="${row.id}" data-cache-time="${cacheTime}" src="${snapshotUrl(row.id, cacheTime)}">`
       : '<div class="camera-placeholder">No cached snapshot</div>';
     const cardId = typeof row.id === 'string' && /^[a-f0-9]{64}$/.test(row.id) ? `camera-${row.id}` : '';
     return `<article class="card camera-card" id="${cardId}" tabindex="-1">${picture}<div class="camera-info">
-      <h3>${esc(row.name)}</h3><p class="muted">${esc(row.model)}${available ? ` · Cached ${esc(date(row.cachedAt))}` : ''}</p>
+      <h3>${esc(row.name)}</h3><p class="muted">${esc(row.model)}${available ? ` · Cached <time class="camera-cached-at" datetime="${esc(row.cachedAt)}">${esc(date(row.cachedAt))}</time>` : ''}</p>
       </div></article>`;
   }).join('');
 }
@@ -477,6 +503,9 @@ function navigateSection() {
   }
 }
 
+content.addEventListener('error', event => {
+  if (event.target.matches?.('img[data-camera-id]')) void recoverCachedSnapshot(event.target);
+}, true);
 refresh.addEventListener('click', load);
 window.addEventListener('hashchange', navigateSection);
 load().then(navigateSection);
