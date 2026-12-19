@@ -1265,24 +1265,25 @@ export class MegaHTTPApi {
 
   /** Run one documented, read-only station inventory request with an existing session. */
   public async queryHomeBaseCloudInventory(
-    query: "hub_inventory" | "device_descriptor", houseId: string, homeCategory: boolean,
+    query: "hub_inventory" | "device_descriptor" | "guest_camera_inventory", houseId: string, homeCategory: boolean,
   ): Promise<unknown> {
     const token = this.authToken;
     if (!token || !this.hasValidSession()) throw new Error("HomeBase query needs an active session");
-    const hubs = query === "hub_inventory";
+    const securityInventory = query !== "device_descriptor";
+    const securityPath = query === "hub_inventory" ? "/v3/app/get_hub_list" : "/v3/app/get_devs_list";
     const region = /-(us|eu|ie)-pr\.eufy\.com$/.exec(this.clusterHost("openapi"))?.[1];
-    if (hubs && !region) throw new Error("Unsupported security service region");
-    const host = hubs
+    if (securityInventory && !region) throw new Error("Unsupported security service region");
+    const host = securityInventory
       ? (region === "us" ? "security-app.eufylife.com" : `security-app-${region}.eufylife.com`)
       : this.clusterHost("devicerelation");
-    const headers: Record<string, string> = hubs ? { category: "eufy_security", "app-tab": "eufy_security" }
+    const headers: Record<string, string> = securityInventory ? { category: "eufy_security", "app-tab": "eufy_security" }
       : homeCategory ? { category: "eufy_home" } : {};
     const signal = AbortSignal.timeout(15_000);
     try {
       const now = new Date();
       const { result, identity } = await this.callWithIdentity(
-        host, hubs ? "/v3/app/get_hub_list" : "/app/devicerelation/get_devices_info",
-        hubs ? { device_sn: "", station_sn: "", num: 1000, page: 0, orderby: "",
+        host, securityInventory ? securityPath : "/app/devicerelation/get_devices_info",
+        securityInventory ? { device_sn: "", station_sn: "", num: 1000, page: 0, orderby: "",
           time_zone: -now.getTimezoneOffset() * 60_000, event_num_type: 1, transaction: String(now.getTime()) }
           : { house_id: houseId, attribute: 7 },
         signal, token, headers, true,

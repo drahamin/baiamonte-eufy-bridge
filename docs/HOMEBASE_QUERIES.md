@@ -18,6 +18,11 @@ uses the installed bridge's existing station reads.
 | `eufy_security.homebase_cloud_query` | `hub_inventory` | `primary` plus an exact local station serial, or `guest` plus its currently discovered S380 parent | Exact target presence and optional name match using Eufy's security inventory |
 | | `device_descriptor` | The same profile and target rules; optional `category` of `none` or `eufy_home` | Exact target presence and optional name match, or safe error stage and response codes |
 
+For the Guest-only `guest_camera_inventory` query, supply only `profile: guest` and the
+query. It compares the exact configured Guest camera, parent and channel against the security
+device list. Conflicting or incomplete rows leave the relationship unverified. The response
+contains no serials, channel numbers, connection data or recording information.
+
 Only one diagnostic cloud read is admitted at a time. The Guest action uses the existing
 separate session and its confirmed camera-parent scope. It returns `scope_missing` if that
 scope cannot be established. A cloud result of `stationPresent: false` means that this

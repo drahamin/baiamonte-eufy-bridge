@@ -665,6 +665,8 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                 raise ValueError("Select an exact configured S380 or HomeBase Pro serial.")
         elif station_serial is not None:
             raise ValueError("The Guest query uses only the separate Guest camera's resolved parent.")
+        if query == "guest_camera_inventory" and profile != "guest":
+            raise ValueError("The camera inventory check requires the separate Guest profile.")
         if category is not None and query != "device_descriptor":
             raise ValueError("The category option applies only to device descriptors.")
 

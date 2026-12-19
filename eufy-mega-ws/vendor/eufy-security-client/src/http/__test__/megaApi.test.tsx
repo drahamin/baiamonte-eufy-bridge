@@ -868,6 +868,7 @@ describe("MegaHTTPApi", () => {
       const { api, requests } = await makeApi([
         { statusCode: 200, body: JSON.stringify({ code: 0, data: [] }) },
         { statusCode: 200, body: JSON.stringify(descriptor) },
+        { statusCode: 200, body: JSON.stringify({ code: 0, data: [] }) },
         { statusCode: 200, body: JSON.stringify(descriptor) },
       ]);
       api.setAuth("synthetic-token", "synthetic-user");
@@ -875,14 +876,17 @@ describe("MegaHTTPApi", () => {
 
       expect(await api.queryHomeBaseCloudInventory("hub_inventory", "", false)).toEqual([]);
       await api.queryHomeBaseCloudInventory("device_descriptor", "synthetic-home", false);
+      expect(await api.queryHomeBaseCloudInventory("guest_camera_inventory", "", false)).toEqual([]);
       await api.queryHomeBaseCloudInventory("device_descriptor", "synthetic-home", true);
 
-      expect(requests).toHaveLength(3);
+      expect(requests).toHaveLength(4);
       expect(requests[0].url).toBe("https://security-app-eu.eufylife.com/v3/app/get_hub_list");
       expect(requests[0].headers).toMatchObject({ category: "eufy_security", "app-tab": "eufy_security" });
       expect(requests[1].url).toContain("/app/devicerelation/get_devices_info");
       expect(requests[1].headers).not.toHaveProperty("category");
-      expect(requests[2].headers.category).toBe("eufy_home");
+      expect(requests[2].url).toBe("https://security-app-eu.eufylife.com/v3/app/get_devs_list");
+      expect(requests[2].headers).toMatchObject({ category: "eufy_security", "app-tab": "eufy_security" });
+      expect(requests[3].headers.category).toBe("eufy_home");
       expect(requests.every(request => request.headers.authorization === "synthetic-token")).toBe(true);
     });
 

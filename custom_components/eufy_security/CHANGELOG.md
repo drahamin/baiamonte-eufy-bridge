@@ -1,3 +1,7 @@
+## 9.6.101 — Add a Guest camera inventory action option
+
+Expose the Guest-only security-device inventory comparison through the existing administrator action.
+
 ## 9.6.100 — Add administrator HomeBase diagnostics
 
 Add runtime actions for station status, saved-recording counts, storage and cloud inventory.

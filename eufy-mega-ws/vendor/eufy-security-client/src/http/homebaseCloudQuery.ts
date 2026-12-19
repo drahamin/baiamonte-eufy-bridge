@@ -1,7 +1,7 @@
 import { summarizeGuestS380DescriptorFailure, type GuestS380DescriptorFailure } from "./guestS380ParentIdentity";
 
 export interface HomeBaseCloudQuery {
-  query: "hub_inventory" | "device_descriptor";
+  query: "hub_inventory" | "device_descriptor" | "guest_camera_inventory";
   profile: "primary" | "guest";
   stationSerial?: string;
   category?: "none" | "eufy_home";
@@ -11,6 +11,13 @@ export interface HomeBaseCloudQuery {
 export type HomeBaseCloudQueryResult =
   | { status: "unsupported" | "not_ready" | "busy" | "scope_missing" }
   | ({ status: "unavailable" } & GuestS380DescriptorFailure)
+  | {
+      status: "ok";
+      cameraPresent: boolean;
+      matchingRows: number;
+      parent: "matched" | "unverified";
+      channel: "matched" | "unverified";
+    }
   | {
       status: "ok";
       stationPresent: boolean;
@@ -41,6 +48,26 @@ export function summarizeHomeBaseCloudInventory(
   const nameMatch = !expectedName ? "not_requested" : !names.size ? "absent"
     : names.size > 1 ? "conflicting" : names.has(expectedName) ? "matched" : "mismatched";
   return { status: "ok", stationPresent: matchingRows > 0, matchingRows, nameMatch };
+}
+
+export function summarizeGuestCameraInventory(
+  rows: unknown[] | undefined, cameraSerial: string, stationSerial: string, channel: number,
+): HomeBaseCloudQueryResult {
+  if (!rows || rows.length > 2048) {
+    return { status: "unavailable", reason: "descriptor_array_missing" };
+  }
+  const matches = rows.filter((entry): entry is Record<string, unknown> =>
+    Boolean(entry && typeof entry === "object" && !Array.isArray(entry) &&
+      (entry as Record<string, unknown>).device_sn === cameraSerial));
+  const cameraPresent = matches.length > 0;
+  return {
+    status: "ok",
+    cameraPresent,
+    matchingRows: matches.length,
+    parent: cameraPresent && matches.every(row => row.station_sn === stationSerial) ? "matched" : "unverified",
+    channel: cameraPresent && matches.every(row =>
+      row.station_sn === stationSerial && row.device_channel === channel) ? "matched" : "unverified",
+  };
 }
 
 export function summarizeHomeBaseCloudFailure(error: unknown, validSession: boolean): HomeBaseCloudQueryResult {
