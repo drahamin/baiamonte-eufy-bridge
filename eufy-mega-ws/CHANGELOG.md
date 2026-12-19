@@ -1,3 +1,7 @@
+## 1.6.229 — Recover expired cached snapshots in Recents
+
+If a cached image changed after the camera list loaded, read the latest cache reference for that exact camera and retry the preview once. Keep the administrator ingress check, revision match and cached-only image source.
+
 ## 1.6.228 — Read HomeBase membership for the Guest clip archive
 
 The continuous Guest archive never read the S380 membership, category or cipher selector from inventory. Those were collected only for the date catalog and the one-shot saved download. Every alert therefore stopped at `station_scope_unconfirmed` before a download was sent. Collect them for the archive too. When a download still cannot start, log fixed blocker reasons with no identifiers.

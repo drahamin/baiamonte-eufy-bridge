@@ -1,7 +1,9 @@
 "use strict";
 
 const { strict: assert } = require("node:assert");
-const { mkdtemp, rm, writeFile, utimes, symlink } = require("node:fs/promises");
+const { mkdtemp, rename, rm, writeFile, utimes, symlink } = require("node:fs/promises");
+const { readFileSync } = require("node:fs");
+const { runInNewContext } = require("node:vm");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { test } = require("node:test");
@@ -69,5 +71,87 @@ test("recents list the eight latest caches and camera rows omit serial numbers",
     assert.equal(view.recents.some(row => "serialNumber" in row), false);
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+
+function dashboardSnapshotRecovery(fetch) {
+  const html = readFileSync(join(__dirname, "../eufy-mega-ws/dashboard/index.html"), "utf8");
+  const script = html.slice(html.indexOf("<script>") + "<script>".length, html.indexOf("content.addEventListener('error'"));
+  return runInNewContext(script + "\nrecoverCachedSnapshot;", {
+    fetch,
+    document: {querySelector: () => ({}), createElement: () => ({})},
+  });
+}
+
+function dashboardImage(id, cacheTime) {
+  const stamp = {};
+  const image = {
+    isConnected: true,
+    dataset: {cameraId: id, cacheTime: String(cacheTime)},
+    closest: () => ({querySelector: () => stamp}),
+    replaceWith(placeholder) { this.placeholder = placeholder; },
+  };
+  return {image, stamp};
+}
+
+test("a recent camera card recovers exactly once when its cache is replaced", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "bridge-snapshot-recovery-"));
+  const serial = "CAMERA001";
+  const id = "a".repeat(64);
+  const camera = new Map([[id, {serialNumber: serial, name: "Garage", model: "T8419"}]]);
+  const original = new Date("2026-12-19T15:58:08Z");
+  const latest = new Date("2026-12-19T15:59:08Z");
+  const originalImage = Buffer.from([0xff, 0xd8, 0xff, 1]);
+  const latestImage = Buffer.from([0xff, 0xd8, 0xff, 2]);
+  try {
+    const cachedFile = join(directory, serial + ".img");
+    await writeFile(cachedFile, originalImage);
+    await utimes(cachedFile, original, original);
+    const overview = await cameraOverview(camera, directory);
+    const {image, stamp} = dashboardImage(overview.recents[0].id, Date.parse(overview.recents[0].cachedAt));
+    const replacement = cachedFile + ".tmp";
+    await writeFile(replacement, latestImage);
+    await utimes(replacement, latest, latest);
+    await rename(replacement, cachedFile);
+    assert.equal(await readCachedSnapshot(directory, serial, original.getTime()), null);
+
+    let reads = 0;
+    const recover = dashboardSnapshotRecovery(async (endpoint) => {
+      assert.equal(endpoint, "api/cameras");
+      reads++;
+      return {ok: true, json: () => cameraOverview(camera, directory)};
+    });
+    await recover(image);
+    assert.equal(image.src, `api/cameras/${id}/snapshot?cached=${latest.getTime()}`);
+    assert.equal(stamp.dateTime, latest.toISOString());
+    assert.deepEqual((await readCachedSnapshot(directory, serial, Number(image.dataset.cacheTime))).bytes, latestImage);
+    assert.equal(image.placeholder, undefined);
+
+    await recover(image);
+    assert.equal(image.placeholder.textContent, "Cached snapshot unavailable");
+    assert.equal(reads, 1);
+  } finally {
+    await rm(directory, {recursive: true, force: true});
+  }
+});
+
+test("failed snapshots share a refresh without selecting a different camera or retrying an unchanged revision", async () => {
+  const time = new Date("2026-12-19T15:58:08Z");
+  const {image: stale} = dashboardImage("a".repeat(64), time.getTime());
+  const {image: unchanged} = dashboardImage("b".repeat(64), time.getTime());
+  let reads = 0;
+  const recover = dashboardSnapshotRecovery(async () => {
+    reads++;
+    return {ok: true, json: async () => ({
+      cameras: [{id: "b".repeat(64), cachedAt: time.toISOString()}, {id: "c".repeat(64), cachedAt: "2026-12-19T15:59:08Z"}],
+      recents: [],
+    })};
+  });
+  await Promise.all([recover(stale), recover(unchanged)]);
+  assert.equal(reads, 1);
+  for (const image of [stale, unchanged]) {
+    assert.equal(image.src, undefined);
+    assert.equal(image.placeholder.textContent, "Cached snapshot unavailable");
   }
 });
