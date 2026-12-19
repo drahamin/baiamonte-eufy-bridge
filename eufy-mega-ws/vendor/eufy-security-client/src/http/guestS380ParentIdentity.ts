@@ -46,3 +46,40 @@ export function checkGuestS380ParentDescriptor(
   }
   return checkGuestS380ParentName(names, expectedName);
 }
+
+export type GuestS380DescriptorFailure = {
+  reason: "session_invalid" | "vendor_response" | "http_response" | "invalid_response" |
+    "descriptor_array_missing" | "transport_timeout" | "transport_error" | "unknown";
+  vendorCode?: number;
+  httpStatus?: number;
+  requestStage?: "key_exchange" | "endpoint";
+};
+
+const descriptorNetworkErrors = new Set([
+  "EAI_AGAIN", "ENOTFOUND", "ECONNREFUSED", "ECONNRESET", "EHOSTUNREACH", "ENETUNREACH", "EPIPE",
+]);
+
+/** Only fixed reasons and numeric response metadata may leave this diagnostic. */
+export function summarizeGuestS380DescriptorFailure(
+  error: unknown, validSession: boolean,
+): GuestS380DescriptorFailure {
+  const value = error && typeof error === "object" ? error as Record<string, unknown> : {};
+  const vendorCode = typeof value.vendorCode === "number" && Number.isInteger(value.vendorCode) &&
+    value.vendorCode !== 0 && Math.abs(value.vendorCode) <= 999999 ? value.vendorCode : undefined;
+  const status = value.httpStatus;
+  const httpStatus = typeof status === "number" && Number.isInteger(status) &&
+    status >= 100 && status <= 599 ? status : undefined;
+  const requestStage = value.requestStage;
+  const metadata: Omit<GuestS380DescriptorFailure, "reason"> = {
+    ...(requestStage === "key_exchange" || requestStage === "endpoint" ? { requestStage } : {}),
+    ...(vendorCode !== undefined ? { vendorCode } : {}),
+    ...(httpStatus !== undefined ? { httpStatus } : {}),
+  };
+  if (!validSession) return { reason: "session_invalid", ...metadata };
+  if (vendorCode !== undefined) return { reason: "vendor_response", ...metadata };
+  if (httpStatus !== undefined) return { reason: "http_response", ...metadata };
+  if (value.name === "SyntaxError") return { reason: "invalid_response" };
+  if (value.name === "TimeoutError" || value.code === "ETIMEDOUT") return { reason: "transport_timeout" };
+  if (typeof value.code === "string" && descriptorNetworkErrors.has(value.code)) return { reason: "transport_error" };
+  return { reason: "unknown" };
+}

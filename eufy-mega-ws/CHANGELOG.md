@@ -1,3 +1,7 @@
+## 1.6.218 — Explain unavailable Guest HomeBase descriptors
+
+Report the fixed failure reason and, when known, request stage and numeric response codes. Keep names, identifiers, credentials and response text out of the diagnostic. No media requests or changes to discovery, listener behavior or retry policy.
+
 ## 1.6.217 — Check Guest HomeBase details when inventory omits its name
 
 When the configured Guest identity check has an exact S380 and camera channel but cannot confirm the station name, run one read-only device details lookup through that Guest session. Use a known Home scope where available and compare only the exact parent. Report the result and scope without IDs, names or media requests.
