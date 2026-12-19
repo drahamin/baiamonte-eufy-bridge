@@ -1,3 +1,7 @@
+## 1.6.219 — Classify the Guest HomeBase descriptor request as home inventory
+
+Send the existing device-relation category on the opt-in Guest descriptor check. Preserve the request body, primary-account callers, listener, and camera behavior.
+
 ## 1.6.218 — Explain unavailable Guest HomeBase descriptors
 
 Report the fixed failure reason and, when known, request stage and numeric response codes. Keep names, identifiers, credentials and response text out of the diagnostic. No media requests or changes to discovery, listener behavior or retry policy.

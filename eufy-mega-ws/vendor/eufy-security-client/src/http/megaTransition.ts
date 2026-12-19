@@ -870,7 +870,7 @@ export class MegaTransition {
             };
             // One Guest descriptor read even when the camera comes from the default inventory.
             // Keep it off the discovery and push-registration path.
-            void mega.getDeviceDetailsDecrypted(scopedHome).then(details => {
+            void mega.getDeviceDetailsDecrypted(scopedHome, 7, "eufy_home").then(details => {
               if (!mega.hasValidSession()) {
                 reportDescriptor("unavailable", { reason: "session_invalid" });
                 return;
