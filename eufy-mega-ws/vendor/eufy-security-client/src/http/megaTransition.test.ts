@@ -1,4 +1,5 @@
-import { checkGuestS380ParentName } from "./guestS380ParentIdentity";
+import { checkGuestS380ParentDescriptor, checkGuestS380ParentName } from "./guestS380ParentIdentity";
+import { DeviceType } from "./types";
 import { extractNativeMegaDashboardCovers, MegaTransition } from "./megaTransition";
 
 describe("native Mega dashboard covers", () => {
@@ -117,5 +118,37 @@ describe("Guest S380 parent identity", () => {
       { name: expected, perHome: true },
       { name: "Another HomeBase", perHome: false },
     ], expected)).toBe("conflicting");
+  });
+});
+
+describe("Guest S380 Home descriptor", () => {
+  const parent = { device_sn: "PARENT1234", house_id: "home-a", device_type: DeviceType.HB3, device_name: "Example HomeBase" };
+  const inspect = (rows: unknown[]) =>
+    checkGuestS380ParentDescriptor(rows, parent.device_sn, parent.house_id, parent.device_name);
+
+  it("accepts the expected name on the exact parent", () => {
+    expect(inspect([parent])).toBe("matched");
+  });
+
+  it("ignores unrelated serials and accepts partial metadata for the verified parent", () => {
+    expect(inspect([{ ...parent, device_sn: "ANOTHER123" }])).toBe("unverified");
+    expect(inspect([{ ...parent, device_type: undefined }])).toBe("matched");
+  });
+
+  it("accepts one Home from an account-level result and rejects contradictory Homes", () => {
+    const inspectAccount = (rows: unknown[]) =>
+      checkGuestS380ParentDescriptor(rows, parent.device_sn, "", parent.device_name);
+    expect(inspectAccount([parent])).toBe("matched");
+    expect(inspectAccount([parent, { ...parent, house_id: "home-b" }])).toBe("conflicting");
+  });
+
+  it("rejects conflicting Home IDs, models and names", () => {
+    expect(inspect([{ ...parent, house_id: "home-b" }])).toBe("conflicting");
+    expect(inspect([{ ...parent, device_type: -1 }])).toBe("conflicting");
+    expect(inspect([parent, { ...parent, device_name: "Other HomeBase" }])).toBe("conflicting");
+  });
+
+  it("rejects an oversize descriptor response", () => {
+    expect(inspect(Array.from({ length: 2049 }, () => parent))).toBe("unverified");
   });
 });
