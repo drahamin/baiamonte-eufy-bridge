@@ -29,6 +29,9 @@ configuration:
   guest_s380_saved_download_probe:
     name: Einmaliger Gast-Test für gespeicherte S380-Aufnahme
     description: Versucht einmal, eine durch eine frische Gastmeldung benannte Aufnahme zu lesen. Benötigt die vorhandene Gast-Sitzung und den Listener. Meldet nur Zähler.
+  guest_expected_s380_name:
+    name: Erwarteter HomeBase-Name der Gastkamera
+    description: Optionaler Nur-Lese-Abgleich mit der HomeBase im Gastinventar. Nur das Ergebnis wird protokolliert.
   guest_saved_push_continuous:
     name: Gastbenachrichtigungen verbunden halten
     description: Hält den Gast-Listener bis zur Deaktivierung aktiv und verbindet ihn nach einem Verbindungsabbruch erneut.

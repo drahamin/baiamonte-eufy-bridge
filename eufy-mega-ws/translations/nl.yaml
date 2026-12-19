@@ -29,6 +29,9 @@ configuration:
   guest_s380_saved_download_probe:
     name: Eenmalige S380-downloadtest voor gasten
     description: Probeert één opname te lezen die in een recente gastmelding staat. Vereist de bestaande gastsessie en ontvanger. Rapporteert alleen tellers.
+  guest_expected_s380_name:
+    name: Verwachte HomeBase-naam van de gastcamera
+    description: Optionele alleen-lezenvergelijking met de HomeBase in de gastinventaris. Alleen het resultaat wordt vastgelegd.
   guest_saved_push_continuous:
     name: Gastmeldingen verbonden houden
     description: Houdt de gastontvanger actief totdat deze wordt uitgeschakeld en maakt opnieuw verbinding bij verbindingsverlies.

@@ -29,6 +29,9 @@ configuration:
   guest_s380_saved_download_probe:
     name: Teste único de download de convidado no S380
     description: Tenta ler uma gravação indicada por um alerta recente de convidado. Requer a sessão e o receptor de convidado existentes. Relata apenas contadores.
+  guest_expected_s380_name:
+    name: Nome esperado da HomeBase da câmera compartilhada com o convidado
+    description: Comparação opcional somente leitura com a HomeBase no inventário do convidado. Apenas o resultado é registrado.
   guest_saved_push_continuous:
     name: Manter conectadas as notificações de convidado
     description: Mantém o receptor de convidado ativo até ser desativado e reconecta após perder a conexão.
