@@ -10,13 +10,33 @@ interface SavedPushScope {
   channel: number;
 }
 
+/**
+ * The S380 recording a Guest notice refers to. A full provider path is kept exactly
+ * (including its volume). A compact stamp alone is expanded for the verified channel
+ * using the same layout as the primary HomeBase 3 download.
+ */
+export function guestSavedRecordingReference(message: PushMessage, channel: number):
+    { path: string; source: "reported_path" | "compact_stamp" } | undefined {
+  const reported = typeof message.file_path === "string" ? message.file_path.trim() : "";
+  if (reported) {
+    const path = guestS380SavedPath(channel, reported);
+    return path ? { path, source: "reported_path" } : undefined;
+  }
+  const stamp = message.guest_recording_stamp;
+  if (typeof stamp !== "string" || !/^\d{14}$/.test(stamp)) return undefined;
+  const path = homeBase3RecordingPath(channel, stamp);
+  return path && guestS380SavedPath(channel, path) ? { path, source: "compact_stamp" } : undefined;
+}
+
 export function guestSavedPushFields(message: PushMessage, scope: SavedPushScope, now: number,
                                     acceptsCover: (url: string) => boolean) {
   if (message.device_sn !== scope.camera || message.station_sn !== scope.station || message.channel !== scope.channel ||
       !Number.isSafeInteger(message.event_time) || message.event_time < now - 15 * 60_000 || message.event_time > now + 5_000 ||
       (message.storage_type !== StorageType.LOCAL && message.storage_type !== StorageType.LOCAL_AND_CLOUD)) return undefined;
-  const clipPathReported = typeof message.file_path === "string" && message.file_path.startsWith("/") &&
-    homeBase3RecordingPath(scope.channel, message.file_path) !== undefined;
+  const reported = typeof message.file_path === "string" ? message.file_path.trim() : "";
+  const clipPathReported = reported
+    ? reported.startsWith("/") && homeBase3RecordingPath(scope.channel, reported) !== undefined
+    : guestSavedRecordingReference(message, scope.channel)?.source === "compact_stamp";
   const thumbnailReported = typeof message.pic_url === "string" && acceptsCover(message.pic_url);
   return { clipPathReported, thumbnailReported };
 }
@@ -105,6 +125,9 @@ export function guestSavedPushNotice(message: PushMessage, scope: SavedPushScope
     noticeChannelMatch,
     pathChannelMatch,
     ...(message.guest_compact_recording_stamp === true ? { compactRecordingStampReported: true } : {}),
+    ...(hubMatch === "match" && noticeChannelMatch === "match" &&
+        guestSavedRecordingReference(message, scope.channel)?.source === "compact_stamp"
+      ? { compactStampRecordingPath: true } : {}),
     ...(alternateVolumeRecordingReference ? { alternateVolumeRecordingReference: true } : {}),
     ...structure,
   };
@@ -116,7 +139,7 @@ interface ObservationOptions {
   onRegistered?: () => void;
   onNotification?: (report: NonNullable<ReturnType<typeof guestSavedPushNotice>>) => void;
   onCover?: (cover: { path: string; time: number }) => void;
-  onRecording?: (recording: { path: string; eventTime: number }) => void;
+  onRecording?: (recording: { path: string; eventTime: number; inferred: boolean }) => void;
 }
 
 /** One passive observation window with a new, independent push registration. */
@@ -222,10 +245,12 @@ export async function observeGuestSavedPush(mega: MegaHTTPApi, scope: SavedPushS
       if (fields.thumbnailReported && typeof message.pic_url === "string" && mega.hasValidSession()) {
         options.onCover?.({ path: message.pic_url, time: Math.trunc(message.event_time / 1000) });
       }
-      const recordingPath = typeof message.file_path === "string" && guestS380SavedPath(scope.channel, message.file_path);
-      if (recordingPath && message.event_time >= now - 120_000 && message.event_time <= now &&
+      const recording = guestSavedRecordingReference(message, scope.channel);
+      if (recording && message.event_time >= now - 120_000 && message.event_time <= now &&
           mega.hasValidSession()) {
-        options.onRecording?.({ path: recordingPath, eventTime: message.event_time });
+        options.onRecording?.({
+          path: recording.path, eventTime: message.event_time, inferred: recording.source === "compact_stamp",
+        });
       }
     });
     void push.open().then(credentials => {

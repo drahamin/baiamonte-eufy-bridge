@@ -1,3 +1,7 @@
+## 1.6.228 — Download Guest clips from compact S380 notices
+
+Guest S380 notices usually carry only a 14-digit recording stamp, not a full file path. The Guest listener detected the stamp but discarded it, so no clip download or archived snapshot ever started. Expand the stamp into the verified camera channel's recording path, using the same layout as the primary HomeBase 3 download, and request that clip. A full provider path still takes precedence and is kept exactly. A station rejection of a stamp-derived path no longer switches off the Guest archive for the session. Logs add only a `compactStampRecordingPath` flag, never the stamp itself.
+
 ## 1.6.227 — Separate pages for camera and bridge administration
 
 Keep the existing Supervisor ingress session when opening recordings. Show one bridge section at a time. Use recent rows to jump to each camera’s single snapshot card. Companion 9.6.105 separates Cameras, Events, Recordings, HomeBase, and Admin, and fetches cached camera previews only when visible.

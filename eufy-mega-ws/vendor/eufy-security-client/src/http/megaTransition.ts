@@ -1029,13 +1029,13 @@ export class MegaTransition {
             }
             let requestedDownload = false;
             let newestAttemptedEvent = 0;
-            let pendingRecording: { path: string; eventTime: number } | undefined;
+            let pendingRecording: { path: string; eventTime: number; inferred: boolean } | undefined;
             let archiveAccessRejected = false;
-            const acceptRecording = ({ path, eventTime }: { path: string; eventTime: number }): void => {
+            const acceptRecording = ({ path, eventTime, inferred }: { path: string; eventTime: number; inferred: boolean }): void => {
               if (!canDownload || archiveAccessRejected || abort.signal.aborted || eventTime <= newestAttemptedEvent) return;
               if (requestedDownload) {
                 if (archiveRoot && (!pendingRecording || pendingRecording.eventTime < eventTime)) {
-                  pendingRecording = { path, eventTime };
+                  pendingRecording = { path, eventTime, inferred };
                 }
                 return;
               }
@@ -1060,9 +1060,11 @@ export class MegaTransition {
                   path, signal: abort.signal, onMedia: archiveRoot ? completed => { media = completed; } : undefined,
                 });
                 rootMainLogger.info("Separate Guest S380 saved download", {
-                  cloudResult: key, outcome: catalog, ...saved,
+                  cloudResult: key, outcome: catalog, ...saved, recordingPathSource: inferred ? "compact_stamp" : "reported_path",
                 });
-                if (archiveRoot && (saved?.outcome === "command_rejected" ||
+                // A rejection of a path expanded from a compact stamp may only mean another
+                // volume; it is not evidence that this Guest cannot read the archive.
+                if (archiveRoot && ((saved?.outcome === "command_rejected" && !inferred) ||
                     catalog === "station_membership_unverified")) archiveAccessRejected = true;
                 if (!archiveRoot || !media || abort.signal.aborted || !mega.isAuthenticatedMember(member.member_user_id)) return;
                 try {

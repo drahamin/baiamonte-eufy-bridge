@@ -281,6 +281,8 @@ export interface PushMessage {
   push_count?: number;
   /** Presence of a compact timestamp-shaped reference on an isolated Guest push. */
   guest_compact_recording_stamp?: boolean;
+  /** The validated 14-digit recording stamp from an isolated Guest push, when one was sent. */
+  guest_recording_stamp?: string;
   notification_style?: number;
   tfcard_status?: number;
   alarm_delay_type?: number;

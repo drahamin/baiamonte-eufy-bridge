@@ -2,7 +2,9 @@ import { EventEmitter } from "node:events";
 import { InternalLogger, LogLevel, rootMainLogger, setLoggingLevel } from "../../logging";
 import { PushNotificationService } from "../../push/service";
 import type { PushMessage } from "../../push/models";
-import { guestSavedPushFields, guestSavedPushNotice, guestSavedPushReferenceForm, observeGuestSavedPush } from "../guestSavedPushProbe";
+import {
+  guestSavedPushFields, guestSavedPushNotice, guestSavedPushReferenceForm, guestSavedRecordingReference, observeGuestSavedPush,
+} from "../guestSavedPushProbe";
 import type { MegaHTTPApi } from "../megaApi";
 import { StorageType } from "../types";
 
@@ -132,7 +134,7 @@ test("forwards only a fresh thumbnail on the registered Guest camera, hub and ch
     expect(onCover).not.toHaveBeenCalled();
     push.emit("message", exact);
     expect(onCover.mock.calls).toEqual([[{ path: cover, time: Math.trunc(now / 1000) }]]);
-    expect(onRecording.mock.calls.at(-1)).toEqual([{ path: exact.file_path, eventTime: now }]);
+    expect(onRecording.mock.calls.at(-1)).toEqual([{ path: exact.file_path, eventTime: now, inferred: false }]);
     expect(JSON.stringify(onNotification.mock.calls)).not.toContain(cover);
     controller.abort();
     push.emit("message", exact);
@@ -409,5 +411,55 @@ test("reports the recording extension even when the other path segments are miss
   expect(report).toMatchObject({
     referencePartCount: 2, zxvideoExtension: true, monthMatchesStamp: false,
     filenameMatchesStamp: false, recordingLayoutMatches: false,
+  });
+});
+
+describe("compact Guest recording stamps", () => {
+  const stamp = "20261210120000";
+  const expanded = "/zx/emmcdata/Camera02/202612/20261210120000/20261210120000.zxvideo";
+  const compact = (eventTime: number): PushMessage => ({
+    ...message(eventTime), file_path: undefined, guest_compact_recording_stamp: true, guest_recording_stamp: stamp,
+  });
+
+  test("resolves a stamp-only notice to the verified channel's recording path", () => {
+    const now = Date.now();
+    expect(guestSavedRecordingReference(compact(now), scope.channel)).toEqual({ path: expanded, source: "compact_stamp" });
+    expect(guestSavedRecordingReference(compact(now), 3)?.path).toContain("/Camera03/");
+    expect(guestSavedPushFields(compact(now), scope, now, acceptsCover)?.clipPathReported).toBe(true);
+    for (const invalid of ["2026121012000", stamp + "0", "2026121012000x", ""]) {
+      expect(guestSavedRecordingReference({ ...compact(now), guest_recording_stamp: invalid }, scope.channel)).toBeUndefined();
+    }
+  });
+
+  test("prefers a reported full path and never mixes it with the stamp", () => {
+    const now = Date.now();
+    const both = { ...compact(now), file_path: message(now).file_path };
+    expect(guestSavedRecordingReference(both, scope.channel)).toEqual({ path: both.file_path, source: "reported_path" });
+    expect(guestSavedRecordingReference({ ...both, file_path: "/etc/passwd" }, scope.channel)).toBeUndefined();
+  });
+
+  test("reports the path source without disclosing the stamp", () => {
+    const notice = guestSavedPushNotice(compact(Date.now()), scope, acceptsCover);
+    expect(notice).toMatchObject({ compactStampRecordingPath: true, filePathPresent: false });
+    expect(JSON.stringify(notice)).not.toContain(stamp);
+    expect(guestSavedPushNotice({ ...compact(Date.now()), channel: 3 }, scope, acceptsCover)).not.toHaveProperty("compactStampRecordingPath");
+  });
+
+  test("starts a download for a fresh stamp-only notice", async () => {
+    const { push, mega } = fixture();
+    const controller = new AbortController();
+    const onRecording = jest.fn();
+    const result = observeGuestSavedPush(mega, scope, acceptsCover, controller.signal, { minutes: 10, onRecording });
+    try {
+      await Promise.resolve();
+      push.emit("connect", "fixture-push-token");
+      await Promise.resolve();
+      const now = Date.now();
+      push.emit("message", compact(now));
+      expect(onRecording.mock.calls).toEqual([[{ path: expanded, eventTime: now, inferred: true }]]);
+    } finally {
+      controller.abort();
+      await result;
+    }
   });
 });

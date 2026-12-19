@@ -849,8 +849,11 @@ export class PushNotificationService extends TypedEmitter<PushNotificationServic
       normalizedMessage.file_path = typeof reported?.file_path === "string" ? reported.file_path : undefined;
       normalizedMessage.pic_url = typeof reported?.pic_url === "string" ? reported.pic_url : undefined;
       const compact = reported?.p;
-      normalizedMessage.guest_compact_recording_stamp =
-        typeof compact === "string" && compact.length === 14 && /^[0-9]{14}$/.test(compact);
+      const compactStamp = typeof compact === "string" && compact.length === 14 && /^[0-9]{14}$/.test(compact);
+      normalizedMessage.guest_compact_recording_stamp = compactStamp;
+      // S380 Guest notices usually carry only this stamp. Keep it so the probe can
+      // resolve the exact camera-channel recording path; file_path stays as reported.
+      normalizedMessage.guest_recording_stamp = compactStamp ? compact as string : undefined;
       const storage = reported?.storage_type;
       normalizedMessage.storage_type = typeof storage === "number" ? storage
         : typeof storage === "string" && /^\d{1,3}$/.test(storage) ? Number(storage) : undefined;

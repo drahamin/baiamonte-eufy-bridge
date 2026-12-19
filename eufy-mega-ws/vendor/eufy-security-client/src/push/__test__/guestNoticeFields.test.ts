@@ -21,15 +21,17 @@ test("isolated listener reports the exact supplied file, image and storage field
   });
 });
 
-test("detects compact Guest recording stamps without retaining their value or expanding a path", () => {
+test("keeps a validated compact Guest recording stamp without rewriting the reported path", () => {
   const stamp = "20261215103211";
   const raw = fixture({ c: 2, p: stamp, k: 0, storage_type: 1 });
   const guest = normalize(true, raw);
   expect(guest.guest_compact_recording_stamp).toBe(true);
   expect(guest.file_path).toBeUndefined();
+  expect(guest.guest_recording_stamp).toBe(stamp);
   expect(guest.storage_type).toBe(1);
   expect(normalize(false, raw).guest_compact_recording_stamp).toBeUndefined();
   for (const invalid of [stamp + "\n", Number(stamp), "/fixture/" + stamp]) {
     expect(normalize(true, fixture({ p: invalid })).guest_compact_recording_stamp).toBe(false);
+    expect(normalize(true, fixture({ p: invalid })).guest_recording_stamp).toBeUndefined();
   }
 });
