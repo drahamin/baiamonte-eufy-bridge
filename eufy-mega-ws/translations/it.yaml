@@ -29,6 +29,9 @@ configuration:
   guest_s380_saved_download_probe:
     name: Prova singola di download ospite S380
     description: Tenta di leggere una registrazione indicata da una notifica ospite recente. Richiede la sessione e il ricevitore ospite esistenti. Riporta solo i contatori.
+  guest_s380_saved_media_archive:
+    name: Salva registrazioni e istantanee ospite
+    description: Archivia le registrazioni complete segnalate dalle nuove notifiche della telecamera ospite configurata. Richiede la sessione ospite ripristinata e il ricevitore di notifiche continuo.
   guest_expected_s380_name:
     name: Nome previsto della HomeBase della telecamera condivisa con l’ospite
     description: Confronto facoltativo in sola lettura con la HomeBase nell’inventario dell’ospite. Viene registrato solo il risultato.
