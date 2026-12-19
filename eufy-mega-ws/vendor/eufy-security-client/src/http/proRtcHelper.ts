@@ -11,6 +11,15 @@ type ProWorkerFailure =
   | "invalid_json"
   | "request_write";
 
+export class ProStoredImageError extends Error {
+  constructor(
+    public readonly stage: ProWorkerFailure,
+    public readonly outcome?: string,
+  ) {
+    super("HomeBase Pro stored image worker failed");
+  }
+}
+
 const snapshotSetupCounters = [
   "ice_connected", "peer_connected", "local_candidates", "local_relay_candidates",
   "remote_inline_candidates", "remote_trickle_candidates", "remote_trickle_rejected",
@@ -161,6 +170,11 @@ export function runProRtcHelper(python: string, helper: string, request: Record<
           stage,
           ...(summary && { summary }),
         });
+      }
+      if (request.mode === "image") {
+        const outcome = /^\[pro-events\] Pro stored image outcome: (before_request|no_reply|unmatched_reply|invalid_image|image_received)\r?$/m.exec(stderr)?.[1];
+        finish(reject, new ProStoredImageError(stage, outcome));
+        return;
       }
       finish(reject, error);
     };

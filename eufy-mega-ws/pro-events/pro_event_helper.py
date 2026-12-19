@@ -1256,6 +1256,15 @@ class ImageCollector(EventCollector):
         self.thumbnail_timeouts[self.file] = asyncio.get_running_loop().call_later(
             15, self.thumbnail_timed_out, self.file)
 
+    def diagnostic_outcome(self, started: bool) -> str:
+        if self.thumbnail_images:
+            return "image_received"
+        if self.thumbnail_matches:
+            return "invalid_image"
+        if self.thumbnail_responses:
+            return "unmatched_reply"
+        return "no_reply" if started else "before_request"
+
     def result(self) -> dict[str, Any]:
         content = self.latest.get(self.file, {}).get("thumb_data")
         if not content:
@@ -2327,6 +2336,8 @@ async def run(config: dict[str, Any], *, signalling_mode: str | None = None) -> 
                 **({"media_link": profile[0], "media_version": profile[1], "media_sign": profile[3],
                     "media_codec": profile[4], "media_width": profile[5], "media_height": profile[6]}
                    if (profile := next(iter(collector.buffer.profiles), None)) is not None else {})}}))
+        if isinstance(collector, ImageCollector):
+            log("Pro stored image outcome: " + collector.diagnostic_outcome(started))
         # Fixed local state only: no station IDs, URLs, tokens or SDP in diagnostics.
         phase = collector.phase if collector.phase in {"roster", "initial", "filters", "combined_ai", "event_people", "thumbnails", "snapshot", "images", "recording"} else "unknown"
         peer_state = peer.connectionState if peer.connectionState in {"new", "connecting", "connected", "disconnected", "failed", "closed"} else "unknown"

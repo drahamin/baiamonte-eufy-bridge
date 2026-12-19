@@ -13,14 +13,18 @@ def test_exact_file_response_and_no_live_play(path):
     async def run():
         oracle=shared['Oracle']()
         collector=namespace['ImageCollector'](dict(file=path,accountId='test',startSeconds=1,endSeconds=2),oracle)
+        assert collector.diagnostic_outcome(False) == "before_request"
         collector.send_initial()
+        assert collector.diagnostic_outcome(True) == "no_reply"
         assert len(oracle.frames)==1
         # Unmatched replies cannot be attached to this event.
         data=b'\xff\xd8\xff'+b'x'*2000
         collector.add_thumbnail(json.dumps({'file':'other.jpg','content':base64.b64encode(data).decode()}).encode())
         assert not collector.done.is_set()
+        assert collector.diagnostic_outcome(True) == "unmatched_reply"
         collector.add_thumbnail(json.dumps({'file':path,'content':base64.b64encode(data).decode()}).encode())
         assert collector.done.is_set() and base64.b64decode(collector.result()['image']['data'])==data
+        assert collector.diagnostic_outcome(True) == "image_received"
         assert len(oracle.frames)==1
     asyncio.run(run())
 
@@ -34,5 +38,6 @@ def test_missing_or_invalid_image_is_not_a_success():
         collector.send_initial()
         collector.add_thumbnail(json.dumps({'file':'frame.jpg','content':base64.b64encode(b'not-an-image'*200).decode()}).encode())
         assert collector.done.is_set()
+        assert collector.diagnostic_outcome(True) == "invalid_image"
         with pytest.raises(RuntimeError):collector.result()
     asyncio.run(run())

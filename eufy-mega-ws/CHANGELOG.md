@@ -1,3 +1,7 @@
+## 1.6.226 — Classify HomeBase Pro saved-image failures
+
+Report fixed worker failure stages and separate requests that received no reply, received an unmatched reply, or received an invalid image. Keep private storage paths and raw worker output out of diagnostics. Companion 9.6.104 rejects conflicting camera identities when refreshing saved stills.
+
 ## 1.6.225 — Camera, recent snapshot, and discovery views
 
 Show cameras and recent cached snapshots through administrator ingress. Add the saved-recordings viewer link and surface read-only Mega discovery, station capabilities, and E10 OTA results alongside the original diagnostics.

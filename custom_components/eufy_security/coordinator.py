@@ -1049,26 +1049,45 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         # without opening dozens of local station database sessions in the
         # background. Full local history remains an explicit panel action.
         result = await self.search_evidence(source=source, days=7, max_results=500)
-        latest_by_serial: dict[str, dict] = {}
-        latest_by_channel: dict[tuple[str, int], dict] = {}
+        events_by_serial: dict[str, list[dict]] = {}
+        events_by_channel: dict[tuple[str, int], list[dict]] = {}
         latest_by_name: dict[str, dict] = {}
+        cameras_by_name: dict[str, int] = {}
+        cameras_by_channel: dict[tuple[str, int], int] = {}
+        for device in self.devices.values():
+            if not getattr(device, "is_camera", False):
+                continue
+            name = self._snapshot_name(device.name)
+            cameras_by_name[name] = cameras_by_name.get(name, 0) + 1
+            station = device.properties.get("stationSerialNumber")
+            channel = self._device_channel(device)
+            if station and channel is not None:
+                key = (str(station), channel)
+                cameras_by_channel[key] = cameras_by_channel.get(key, 0) + 1
 
         def index_event(event: dict) -> None:
             if not event.get("thumbnail_url"):
                 return
             retained = self._evidence_records.get(event.get("event_id"), {})
             serial, station, channel = evidence_identity(retained)
-            if serial and serial not in latest_by_serial:
-                latest_by_serial[serial] = event
-            if (
-                station
-                and channel is not None
-                and (station, channel) not in latest_by_channel
-            ):
-                latest_by_channel[(station, channel)] = event
-            name = self._snapshot_name(event.get("device_name"))
-            if name and name not in latest_by_name:
-                latest_by_name[name] = event
+            if serial:
+                events_by_serial.setdefault(serial, []).append(event)
+            if station and channel is not None:
+                events_by_channel.setdefault((station, channel), []).append(event)
+            if serial is None and station is None and channel is None:
+                name = self._snapshot_name(event.get("device_name"))
+                if name:
+                    latest_by_name.setdefault(name, event)
+
+        def identity_matches(event, device, station, channel):
+            serial, event_station, event_channel = evidence_identity(
+                self._evidence_records.get(event.get("event_id"), {})
+            )
+            return (
+                (serial is None or serial == device.serial_no)
+                and (not station or event_station is None or event_station == station)
+                and (channel is None or event_channel is None or event_channel == channel)
+            )
 
         for event in result.get("events", []):
             index_event(event)
@@ -1093,7 +1112,11 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                 datetime.now(timezone.utc),
                 source=getattr(device, "snapshot_source", None),
             )
-            and device.serial_no not in latest_by_serial
+            and not any(
+                identity_matches(event, device, str(device.properties.get("stationSerialNumber") or ""),
+                                 self._device_channel(device))
+                for event in events_by_serial.get(device.serial_no, ())
+            )
             and (device.serial_no not in self._targeted_snapshot_refresh_at
                  or now - self._targeted_snapshot_refresh_at[device.serial_no] >= 6 * 60 * 60)
         ]
@@ -1133,24 +1156,6 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                     index_event(event)
                     targeted_events += 1
 
-        # HomeBase Pro can retain an earlier device label in AIC records after the
-        # user renames a camera or separates a shared account. Resolve that alias
-        # only when both sides are unambiguous; never let one doorbell's evidence
-        # populate another doorbell's camera entity.
-        doorbell_devices = [
-            device
-            for device in self.devices.values()
-            if "doorbell" in self._snapshot_name(device.name)
-        ]
-        doorbell_events = [
-            event for name, event in latest_by_name.items() if "doorbell" in name
-        ]
-        unique_doorbell_event = (
-            doorbell_events[0]
-            if len(doorbell_devices) == 1 and len(doorbell_events) == 1
-            else None
-        )
-
         updated = 0
         unchanged = 0
         thumbnail_failures = 0
@@ -1161,34 +1166,30 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         for device in self.devices.values():
             if not getattr(device, "is_camera", False):
                 continue
-            event = latest_by_serial.get(device.serial_no)
+            station_value = device.properties.get("stationSerialNumber")
+            station = str(station_value) if station_value else None
+            channel = self._device_channel(device)
+            event = next(
+                (candidate for candidate in events_by_serial.get(device.serial_no, ())
+                 if identity_matches(candidate, device, station, channel)),
+                None,
+            )
             if event is not None:
                 matched_by_serial += 1
+            elif station and channel is not None and cameras_by_channel.get((station, channel)) == 1:
+                event = next(
+                    (candidate for candidate in events_by_channel.get((station, channel), ())
+                     if identity_matches(candidate, device, station, channel)),
+                    None,
+                )
+                if event is not None:
+                    matched_by_channel += 1
             if event is None:
-                station = device.properties.get("stationSerialNumber")
-                channel = self._device_channel(device)
-                if station and channel is not None:
-                    event = latest_by_channel.get((str(station), channel))
+                device_name = self._snapshot_name(device.name)
+                if cameras_by_name.get(device_name) == 1:
+                    event = latest_by_name.get(device_name)
                     if event is not None:
-                        matched_by_channel += 1
-            candidates = []
-            device_name = self._snapshot_name(device.name)
-            if event is None and device_name:
-                candidates = [
-                    candidate
-                    for name, candidate in latest_by_name.items()
-                    if name == device_name or name in device_name or device_name in name
-                ]
-                if candidates:
-                    event = candidates[0]
-                    matched_by_name += 1
-            if (
-                event is None
-                and unique_doorbell_event is not None
-                and device is doorbell_devices[0]
-            ):
-                event = unique_doorbell_event
-                matched_by_name += 1
+                        matched_by_name += 1
             if event is None:
                 continue
             event_id = event["event_id"]
