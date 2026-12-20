@@ -61,7 +61,7 @@ test("accepts only a fresh, exact Guest camera, hub, channel, and local recordin
   }, scope, now, acceptsCover)).toEqual({ clipPathReported: false, thumbnailReported: false });
 });
 
-test("classifies an alternate HDD reference without exposing it or admitting a download path", () => {
+test("classifies a valid alternate HDD reference without exposing it", () => {
   const now = Date.now();
   const exact = message(now);
   const path = exact.file_path!.replace("/hdd_data0/", "/hdd_data123/");
@@ -74,7 +74,7 @@ test("classifies an alternate HDD reference without exposing it or admitting a d
     filePathSource: "unclassified",
   });
   expect(JSON.stringify(notice)).not.toContain(path);
-  expect(guestSavedPushFields(alternate, scope, now, acceptsCover)?.clipPathReported).toBe(false);
+  expect(guestSavedPushFields(alternate, scope, now, acceptsCover)?.clipPathReported).toBe(true);
   for (const changed of [
     { station_sn: "other" }, { channel: 3 }, { storage_type: StorageType.CLOUD },
     { file_path: path.replace("/202612/", "/202611/") },
@@ -140,6 +140,46 @@ test("forwards only a fresh thumbnail on the registered Guest camera, hub and ch
     controller.abort();
     push.emit("message", exact);
     expect(onCover).toHaveBeenCalledTimes(1);
+  } finally {
+    controller.abort();
+    await result;
+  }
+});
+
+test("hands off a fresh alternate-volume recording without a thumbnail and reports skipped notices", async () => {
+  const { push, mega } = fixture();
+  const validSession = jest.spyOn(mega, "hasValidSession");
+  const controller = new AbortController();
+  const onNotification = jest.fn();
+  const onCover = jest.fn();
+  const onRecording = jest.fn();
+  const result = observeGuestSavedPush(mega, scope, acceptsCover, controller.signal, {
+    minutes: 10, onNotification, onCover, onRecording,
+  });
+  try {
+    await Promise.resolve();
+    push.emit("connect", "fixture-push-token");
+    await Promise.resolve();
+    const now = Date.now();
+    const exact = message(now);
+    const path = exact.file_path!.replace("/hdd_data0/", "/hdd_data123/");
+    const alternate = { ...exact, file_path: path, pic_url: undefined };
+    for (const changed of [
+      { channel: 3 },
+      { file_path: path.replace("Camera02", "Camera03") },
+      { event_time: now - 121_000 },
+    ]) push.emit("message", { ...alternate, ...changed });
+    validSession.mockReturnValue(false);
+    push.emit("message", alternate);
+    validSession.mockReturnValue(true);
+    expect(onRecording).not.toHaveBeenCalled();
+    push.emit("message", alternate);
+    expect(onRecording.mock.calls).toEqual([[{ path, eventTime: now }]]);
+    expect(onCover).not.toHaveBeenCalled();
+    expect(onNotification.mock.calls.map(([notice]) => notice.recordingAdmission)).toEqual([
+      "event_scope_or_metadata", "invalid_reference", "outside_download_window", "session_unavailable", "eligible",
+    ]);
+    expect(JSON.stringify(onNotification.mock.calls)).not.toContain(path);
   } finally {
     controller.abort();
     await result;
@@ -307,8 +347,9 @@ test("an extended run counts only designated-camera notices and keeps the bounde
     push.emit("message", { ...exact, file_path: undefined });
     expect(onNotification.mock.calls).toEqual([
       [{ notificationArrived: true, filePathPresent: true, thumbnailPresent: true, storageType: 1, filePathSource: "unclassified", filePathForm: "s380_absolute", hubMatch: "mismatch", noticeChannelMatch: "match", pathChannelMatch: "match",
-         ...fixturePathStructure }],
-      [{ notificationArrived: true, filePathPresent: false, thumbnailPresent: true, storageType: 1, filePathSource: "none", filePathForm: "none", hubMatch: "match", noticeChannelMatch: "match", pathChannelMatch: "unavailable" }],
+         recordingAdmission: "event_scope_or_metadata", ...fixturePathStructure }],
+      [{ notificationArrived: true, filePathPresent: false, thumbnailPresent: true, storageType: 1, filePathSource: "none", filePathForm: "none", hubMatch: "match", noticeChannelMatch: "match", pathChannelMatch: "unavailable",
+         recordingAdmission: "invalid_reference" }],
     ]);
     push.emit("message", exact);
     expect(push.close).not.toHaveBeenCalled();
