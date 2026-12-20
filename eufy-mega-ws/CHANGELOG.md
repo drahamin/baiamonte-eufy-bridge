@@ -1,3 +1,7 @@
+## 1.6.231 — Report Guest saved-recording admission
+
+Use the Guest download parser to classify recording eligibility. Record fixed reasons when a matching push cannot enter the saved-download queue or is skipped before dispatch. Keep the existing Guest account, camera, hub, channel, freshness, and archive validation checks. Do not log recording references or identifiers.
+
 ## 1.6.230 — Report Guest push listener liveness
 
 While the continuous Guest push listener is registered, log counts every 15 minutes: pushes received, those for the exact camera, those for other devices, minutes since the last push, and whether the socket is open. Include the received count when the listener ends. Counts only, with no identifiers, payloads or media requests, and no change to registration, filtering, download admission or retries.
