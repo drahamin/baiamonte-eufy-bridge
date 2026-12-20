@@ -1066,7 +1066,17 @@ export class MegaTransition {
             let pendingRecording: { path: string; eventTime: number } | undefined;
             let archiveAccessRejected = false;
             const acceptRecording = ({ path, eventTime }: { path: string; eventTime: number }): void => {
-              if (!canDownload || archiveAccessRejected || abort.signal.aborted || eventTime <= newestAttemptedEvent) return;
+              if (!canDownload) {
+                rootMainLogger.info("Separate Guest S380 saved download", { outcome: "station_scope_unconfirmed" });
+                return;
+              }
+              const skipped = archiveAccessRejected ? "access_previously_rejected" :
+                abort.signal.aborted ? "cancelled" :
+                eventTime <= newestAttemptedEvent ? "duplicate_or_older" : undefined;
+              if (skipped) {
+                rootMainLogger.info("Separate Guest S380 saved download", { outcome: skipped });
+                return;
+              }
               if (requestedDownload) {
                 if (archiveRoot && (!pendingRecording || pendingRecording.eventTime < eventTime)) {
                   pendingRecording = { path, eventTime };
@@ -1077,10 +1087,21 @@ export class MegaTransition {
               newestAttemptedEvent = eventTime;
               const run = async () => {
                 await wait(Math.max(0, eventTime + 45_000 - Date.now()), undefined, { signal: abort.signal });
-                if (abort.signal.aborted || !mega.isAuthenticatedMember(member.member_user_id)) return;
+                if (abort.signal.aborted || !mega.isAuthenticatedMember(member.member_user_id)) {
+                  rootMainLogger.info("Separate Guest S380 saved download", {
+                    outcome: abort.signal.aborted ? "cancelled" : "station_membership_unverified",
+                  });
+                  return;
+                }
                 if (archiveRoot) {
-                  if (Date.now() - eventTime > 120_000) return;
-                  if (!await isNewGuestSavedEvent(archiveRoot, savedPushProbe.binding, device.device_sn, eventTime)) return;
+                  if (Date.now() - eventTime > 120_000) {
+                    rootMainLogger.info("Separate Guest S380 saved download", { outcome: "event_expired" });
+                    return;
+                  }
+                  if (!await isNewGuestSavedEvent(archiveRoot, savedPushProbe.binding, device.device_sn, eventTime)) {
+                    rootMainLogger.info("Separate Guest S380 saved download", { outcome: "already_archived_or_older" });
+                    return;
+                  }
                 } else if (!claimDownload || !await claimDownload()) {
                   rootMainLogger.info("Separate Guest S380 saved download", { outcome: "attempt_unavailable" });
                   return;

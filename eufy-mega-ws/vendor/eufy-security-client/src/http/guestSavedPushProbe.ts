@@ -15,8 +15,8 @@ export function guestSavedPushFields(message: PushMessage, scope: SavedPushScope
   if (message.device_sn !== scope.camera || message.station_sn !== scope.station || message.channel !== scope.channel ||
       !Number.isSafeInteger(message.event_time) || message.event_time < now - 15 * 60_000 || message.event_time > now + 5_000 ||
       (message.storage_type !== StorageType.LOCAL && message.storage_type !== StorageType.LOCAL_AND_CLOUD)) return undefined;
-  const clipPathReported = typeof message.file_path === "string" && message.file_path.startsWith("/") &&
-    homeBase3RecordingPath(scope.channel, message.file_path) !== undefined;
+  const clipPathReported = typeof message.file_path === "string" &&
+    guestS380SavedPath(scope.channel, message.file_path) !== undefined;
   const thumbnailReported = typeof message.pic_url === "string" && acceptsCover(message.pic_url);
   return { clipPathReported, thumbnailReported };
 }
@@ -127,7 +127,10 @@ interface ObservationOptions {
   continuous?: true;
   onRegistered?: () => void;
   onLiveness?: (report: GuestPushLiveness) => void;
-  onNotification?: (report: NonNullable<ReturnType<typeof guestSavedPushNotice>>) => void;
+  onNotification?: (report: NonNullable<ReturnType<typeof guestSavedPushNotice>> & {
+    recordingAdmission: "event_scope_or_metadata" | "invalid_reference" | "outside_download_window" |
+      "session_unavailable" | "eligible";
+  }) => void;
   onCover?: (cover: { path: string; time: number }) => void;
   onRecording?: (recording: { path: string; eventTime: number }) => void;
 }
@@ -254,17 +257,22 @@ export async function observeGuestSavedPush(mega: MegaHTTPApi, scope: SavedPushS
       const now = Date.now();
       const fields = guestSavedPushFields(message, scope, now, acceptsCover);
       if (fields) matchingNoticeCount++;
+      const recordingPath = fields?.clipPathReported ? message.file_path : undefined;
+      const recordingInWindow = message.event_time >= now - 120_000 && message.event_time <= now;
+      const sessionValid = fields !== undefined && mega.hasValidSession();
+      const recordingAdmission = !fields ? "event_scope_or_metadata" :
+        !recordingPath ? "invalid_reference" :
+        !recordingInWindow ? "outside_download_window" :
+        !sessionValid ? "session_unavailable" : "eligible";
       const notice = guestSavedPushNotice(message, scope, acceptsCover);
-      if (notice) options.onNotification?.(notice);
+      if (notice) options.onNotification?.({ ...notice, recordingAdmission });
       if (!fields) return;
       clipPathReported ||= fields.clipPathReported;
       thumbnailReported ||= fields.thumbnailReported;
-      if (fields.thumbnailReported && typeof message.pic_url === "string" && mega.hasValidSession()) {
+      if (fields.thumbnailReported && typeof message.pic_url === "string" && sessionValid) {
         options.onCover?.({ path: message.pic_url, time: Math.trunc(message.event_time / 1000) });
       }
-      const recordingPath = typeof message.file_path === "string" && guestS380SavedPath(scope.channel, message.file_path);
-      if (recordingPath && message.event_time >= now - 120_000 && message.event_time <= now &&
-          mega.hasValidSession()) {
+      if (recordingPath && recordingAdmission === "eligible") {
         options.onRecording?.({ path: recordingPath, eventTime: message.event_time });
       }
     });
