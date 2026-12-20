@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import * as guestCatalog from "../guestS380Catalog";
+import * as guestPush from "../guestSavedPushProbe";
 import { findMegaArray, latestSharedLocalEvent, MegaTransition, MegaTransitionHost, translateNativeMegaDevice, translateSharedGuestCamera } from "../megaTransition";
 import { describeOtaReply, readOtaRecordList, summarizeE10OtaRecords } from "../otaDiagnostics";
 import { DeviceType, PropertyName } from "../types";
@@ -750,6 +751,50 @@ it("uses every verified Guest camera of the matching S380 in one date query", as
       expect.objectContaining({ cameras: 2, partialHomeInventory: true }));
   } finally {
     probe.mockRestore();
+  }
+});
+
+it("reports which account forms the Guest HomeBase membership carries, without identifiers", async () => {
+  const transition = new MegaTransition(host);
+  const observe = jest.spyOn(guestPush, "observeGuestSavedPush").mockResolvedValue({
+    status: "observation_window_ended", registrationCompleted: true, listenerStayedConnected: true, notificationArrived: false,
+  });
+  const parent = "T8030FIXTURE001";
+  const camera = { ...sharedGuest, device_sn: "T8160FIXTURE001", station_sn: parent, device_channel: 4 };
+  const station = { device_sn: parent, device_type: 18, p2p_did: "fixture-did", app_conn: "fixture-route",
+    member: { member_type: 0, member_user_id: "fixture-guest", admin_user_id: "fixture-selector", short_user_id: "fixture-short" } };
+  const client = {
+    getSharedHomeScopesDecrypted: async () => ({ house_infos: [{ house_id: "fixture-home" }] }),
+    getSharedHomeInventoryDecrypted: async (home?: string) => home ? {} : ({ devices: [camera, station] }),
+    getDeviceRelationsDecrypted: async () => ({ devices: [] }),
+    isAuthenticatedMember: (member: unknown) => member === "fixture-guest",
+    getGuestLocalEventHistory: jest.fn(),
+  };
+  Object.assign(transition, {
+    guestProfile: { getClient: async () => ({
+      client, camera: camera.device_name.toLowerCase(),
+      savedPushProbe: { binding: "fixture", minutes: 10, claimSavedDownload: async () => true },
+    }) },
+  });
+  const { InternalLogger, LogLevel, rootMainLogger, setLoggingLevel } =
+    jest.requireActual<typeof import("../../logging")>("../../logging");
+  const previousLogger = InternalLogger.logger;
+  const info = jest.fn();
+  const discard = jest.fn();
+  InternalLogger.logger = { trace: discard, debug: discard, info, warn: discard, error: discard };
+  setLoggingLevel("main", LogLevel.Info);
+  mockLogger.info.mockImplementation((line, ...args) => rootMainLogger.info(line, ...args));
+  try {
+    expect(await transition.getSharedGuestCameras()).toHaveLength(1);
+    expect(info).toHaveBeenCalledWith(expect.stringContaining("Separate Guest S380 account forms"), {
+      selectorPresent: true, selectorDiffers: true, shortIdPresent: true,
+    });
+    expect(JSON.stringify(info.mock.calls)).not.toMatch(/fixture-(guest|selector|short)/);
+  } finally {
+    mockLogger.info.mockReset();
+    setLoggingLevel("main", LogLevel.Off);
+    InternalLogger.logger = previousLogger;
+    observe.mockRestore();
   }
 });
 

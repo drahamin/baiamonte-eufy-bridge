@@ -1,3 +1,7 @@
+## 1.6.232 — Report which account forms a Guest HomeBase membership carries
+
+A HomeBase can reject the Guest saved-download command with `-104 INVALID_ACCOUNT` after every cloud and scope check passes. Log, once per saved-download setup, whether the Guest membership reports a station selector, whether it differs from the Guest member id, and whether a short user id exists. Presence and equality only, with no identifiers. The saved-download command, its account, the membership check, the cipher lookup and retry behavior are unchanged.
+
 ## 1.6.231 — Report Guest saved-recording admission
 
 Use the Guest download parser to classify recording eligibility. Record fixed reasons when a matching push cannot enter the saved-download queue or is skipped before dispatch. Keep the existing Guest account, camera, hub, channel, freshness, and archive validation checks. Do not log recording references or identifiers.

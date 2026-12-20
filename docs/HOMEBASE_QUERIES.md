@@ -67,6 +67,11 @@ download is active, and skips duplicate or older events already archived. The ex
 one-shot diagnostic remains counter-only when archiving is disabled. Direct catalog
 reads and backfill are outside this workflow.
 
+Each saved-download setup logs `Separate Guest S380 account forms`: whether the Guest membership
+reports a station selector, whether it differs from the member id, and whether a short user id
+exists. It reports presence and equality only, never the identifiers, and does not change which
+account the HomeBase command names.
+
 The archive requires an accepted command, complete media with a provider end marker,
 and a successful local MP4 decode before publishing. The bridge retains up to eight
 clips for the configured Guest scope and updates the existing image entity with a JPEG
