@@ -1,3 +1,7 @@
+## 1.6.232 — Add an opt-in account label for Guest saved downloads
+
+A HomeBase can reject the Guest saved-download command with `-104 INVALID_ACCOUNT` after every cloud and scope check passes. Add `guest_saved_download_account` (default `member`). Setting it to `selector` names the station selector Eufy reports instead of the Guest member id, in the saved-download command only. Keep membership verification, the cipher lookup, catalog reads and the single exact download attempt bound to the Guest identity, and fall back to the member id for a missing or invalid selector. Log whether a selector exists, whether it differs from the member id and whether a short user id exists, without identifiers.
+
 ## 1.6.231 — Report Guest saved-recording admission
 
 Use the Guest download parser to classify recording eligibility. Record fixed reasons when a matching push cannot enter the saved-download queue or is skipped before dispatch. Keep the existing Guest account, camera, hub, channel, freshness, and archive validation checks. Do not log recording references or identifiers.

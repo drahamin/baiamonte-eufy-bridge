@@ -66,6 +66,12 @@ describe("separate read-only Guest profile", () => {
       await expect(profile.getClient()).resolves.toBeUndefined();
       await fs.writeFile(file, JSON.stringify({ ...archive, guest_saved_push_continuous: true }));
       expect((await profile.getClient())?.savedPushProbe).toMatchObject({ archiveSavedMedia: true, continuous: true });
+      await fs.writeFile(file, JSON.stringify({ ...archive, guest_saved_push_continuous: true, guest_saved_download_account: "selector" }));
+      expect((await profile.getClient())?.savedPushProbe).toMatchObject({ archiveSavedMedia: true, savedDownloadAccount: "selector" });
+      await fs.writeFile(file, JSON.stringify({ ...archive, guest_saved_push_continuous: true, guest_saved_download_account: "member" }));
+      expect((await profile.getClient())?.savedPushProbe).not.toHaveProperty("savedDownloadAccount");
+      await fs.writeFile(file, JSON.stringify({ ...settings, guest_saved_push_probe: true, guest_saved_download_account: "selector" }));
+      expect((await profile.getClient())?.savedPushProbe).not.toHaveProperty("savedDownloadAccount");
       await fs.writeFile(file, JSON.stringify({ ...archive, guest_saved_push_continuous: true, guest_regional_history_probe: true }));
       await expect(profile.getClient()).resolves.toBeUndefined();
       expect(login).toHaveBeenCalledTimes(2);

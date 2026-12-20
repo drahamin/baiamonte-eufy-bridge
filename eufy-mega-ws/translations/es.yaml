@@ -32,6 +32,9 @@ configuration:
   guest_s380_saved_media_archive:
     name: Guardar grabaciones e imágenes de invitado
     description: Archiva las grabaciones completas anunciadas en nuevas notificaciones de la cámara de invitado configurada. Requiere la sesión de invitado restaurada y la escucha continua de notificaciones.
+  guest_saved_download_account:
+    name: Identificador de cuenta para descargas de invitado
+    description: "Prueba avanzada. Elige qué identificador de cuenta recibe la HomeBase con el comando de descarga guardada: member (predeterminado, el id de miembro del propio invitado) o selector (el id que Eufy indica para la estación). Solo se aplica al guardar grabaciones de invitado."
   guest_expected_s380_name:
     name: Nombre esperado de la HomeBase de la cámara de invitado
     description: Comparación opcional de solo lectura con la HomeBase del inventario de invitado. Solo se registra el resultado.

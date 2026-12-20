@@ -18,6 +18,8 @@ export interface GuestS380CatalogTarget {
   memberType: unknown;
   memberUserId: unknown;
   cipherSelector?: string;
+  /** Account label for the saved-download command only. Defaults to the Guest member id. */
+  accountLabel?: string;
 }
 
 export interface GuestS380DateScope {
@@ -92,6 +94,10 @@ export async function probeGuestS380Catalog(mega: MegaHTTPApi, target: GuestS380
   if (!selector || !/^[A-Za-z0-9_-]{1,128}$/.test(selector)) {
     return { key: "issued", catalog: "cipher_selector_missing" };
   }
+  // The membership check above stays on the Guest id. Only a saved download may name a different account label,
+  // and an invalid label falls back to the Guest id.
+  const account = saved && typeof target.accountLabel === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(target.accountLabel)
+    ? target.accountLabel : user;
   let cipherLookup: "not_requested" | "received" | "missing" | "rejected" = "not_requested";
   let cipherCode: number | undefined;
 
@@ -101,13 +107,13 @@ export async function probeGuestS380Catalog(mega: MegaHTTPApi, target: GuestS380
     p2p_did: target.p2pDid,
     app_conn: target.cloudRoute,
     devices: [],
-    member: { admin_user_id: user },
+    member: { admin_user_id: account },
   }, {
     isConnected: () => false,
     request: async () => { throw new Error("Cloud requests must use the isolated Guest client"); },
     updateUserPassword: async () => false,
-    getCipher: async (id, account, station, kind) => {
-      if (account !== user || station !== target.stationSerial || !mega.isAuthenticatedMember(user)) {
+    getCipher: async (id, requested, station, kind) => {
+      if (requested !== account || station !== target.stationSerial || !mega.isAuthenticatedMember(user)) {
         return { cipher_id: id, user_id: "", private_key: "" };
       }
       // The station's inventory supplies the lookup selector. The cloud
@@ -155,7 +161,7 @@ export async function probeGuestS380Catalog(mega: MegaHTTPApi, target: GuestS380
         progress: { ...session.getGuestCatalogConnectionProgress(), cipherLookup, cipherCode },
       };
     }
-    if (saved) return { key: "issued", saved: await observeGuestDownload(session, target.channel, user, saved) };
+    if (saved) return { key: "issued", saved: await observeGuestDownload(session, target.channel, account, saved) };
     const result = dateScope
       ? await readGuestS380DateCatalog(session, target, user, dateScope)
       : await readGuestS380Catalog(session, target, user);

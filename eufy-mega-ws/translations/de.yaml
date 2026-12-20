@@ -32,6 +32,9 @@ configuration:
   guest_s380_saved_media_archive:
     name: Gastaufnahmen und Schnappschüsse speichern
     description: Archiviert vollständige Aufnahmen aus neuen Benachrichtigungen der eingerichteten Gastkamera. Benötigt die wiederhergestellte Gastsitzung und den dauerhaft aktiven Push-Empfang.
+  guest_saved_download_account:
+    name: Kontokennung für Gast-Downloads
+    description: "Erweiterter Test. Legt fest, welche Kontokennung die HomeBase mit dem Befehl zum gespeicherten Download erhält: member (Standard, die eigene Mitglieds-ID des Gasts) oder selector (die von Eufy für die Station gemeldete ID). Gilt nur beim Speichern von Gastaufnahmen."
   guest_expected_s380_name:
     name: Erwarteter HomeBase-Name der Gastkamera
     description: Optionaler Nur-Lese-Abgleich mit der HomeBase im Gastinventar. Nur das Ergebnis wird protokolliert.
