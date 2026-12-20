@@ -776,14 +776,24 @@ it("reports which account forms the Guest HomeBase membership carries, without i
       savedPushProbe: { binding: "fixture", minutes: 10, claimSavedDownload: async () => true },
     }) },
   });
-  mockLogger.info.mockClear();
+  const { InternalLogger, LogLevel, rootMainLogger, setLoggingLevel } =
+    jest.requireActual<typeof import("../../logging")>("../../logging");
+  const previousLogger = InternalLogger.logger;
+  const info = jest.fn();
+  const discard = jest.fn();
+  InternalLogger.logger = { trace: discard, debug: discard, info, warn: discard, error: discard };
+  setLoggingLevel("main", LogLevel.Info);
+  mockLogger.info.mockImplementation((line, ...args) => rootMainLogger.info(line, ...args));
   try {
     expect(await transition.getSharedGuestCameras()).toHaveLength(1);
-    expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest S380 account forms", {
-      selectorPresent: true, selectorDiffersFromMember: true, shortUserIdPresent: true,
+    expect(info).toHaveBeenCalledWith(expect.stringContaining("Separate Guest S380 account forms"), {
+      selectorPresent: true, selectorDiffers: true, shortIdPresent: true,
     });
-    expect(JSON.stringify(mockLogger.info.mock.calls)).not.toMatch(/fixture-(guest|selector|short)/);
+    expect(JSON.stringify(info.mock.calls)).not.toMatch(/fixture-(guest|selector|short)/);
   } finally {
+    mockLogger.info.mockReset();
+    setLoggingLevel("main", LogLevel.Off);
+    InternalLogger.logger = previousLogger;
     observe.mockRestore();
   }
 });

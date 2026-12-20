@@ -1052,12 +1052,11 @@ export class MegaTransition {
               !conflictingMembers && !conflictingRoutes && selectors.size === 1 && categories.size <= 1;
             if (claimDownload || savedPushProbe.archiveSavedMedia) {
               // Presence and equality only. Never log the identifiers themselves.
-              const admin = member?.admin_user_id;
+              const selector = selectors.size === 1 ? selectors.values().next().value : undefined;
               rootMainLogger.info("Separate Guest S380 account forms", {
-                selectorPresent: selectors.size === 1,
-                selectorDiffersFromMember: Boolean(member) && typeof admin === "string" && admin !== "" &&
-                  admin !== member.member_user_id,
-                shortUserIdPresent: typeof member?.short_user_id === "string" && member.short_user_id !== "",
+                selectorPresent: selector !== undefined,
+                selectorDiffers: selector !== undefined && member !== undefined && selector !== member.member_user_id,
+                shortIdPresent: typeof member?.short_user_id === "string" && member.short_user_id !== "",
               });
             }
             if ((claimDownload || savedPushProbe.archiveSavedMedia) && !canDownload) {
