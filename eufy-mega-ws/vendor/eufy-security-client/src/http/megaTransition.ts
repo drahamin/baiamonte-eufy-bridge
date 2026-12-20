@@ -404,7 +404,6 @@ export class MegaTransition {
     cover?: NativeMegaDashboardCover;
     continuous?: true;
     archiveSavedMedia?: true;
-    savedDownloadAccount?: "selector";
   };
   private readonly host: MegaTransitionHost;
   private readonly guestProfile?: GuestDiscoveryProfile;
@@ -674,8 +673,7 @@ export class MegaTransition {
     const profile = await this.guestProfile?.getClient();
     if (this.guestPushProbe && (this.guestPushProbe.binding !== profile?.savedPushProbe?.binding ||
         this.guestPushProbe.continuous !== profile?.savedPushProbe?.continuous ||
-        this.guestPushProbe.archiveSavedMedia !== profile?.savedPushProbe?.archiveSavedMedia ||
-        this.guestPushProbe.savedDownloadAccount !== profile?.savedPushProbe?.savedDownloadAccount)) this.closeGuestPushProbe();
+        this.guestPushProbe.archiveSavedMedia !== profile?.savedPushProbe?.archiveSavedMedia)) this.closeGuestPushProbe();
     if (!profile) return primary;
     const regionalParent: { serial?: string } | undefined = profile.regionalHistoryProbe ? {} : undefined;
     const guests = await this.readSharedGuestCameras(
@@ -1046,7 +1044,6 @@ export class MegaTransition {
             this.guestPushProbe = {
               binding: savedPushProbe.binding, camera: device.device_sn, station: parent, channel, abort,
               continuous: savedPushProbe.continuous, archiveSavedMedia: savedPushProbe.archiveSavedMedia,
-              savedDownloadAccount: savedPushProbe.savedDownloadAccount,
             };
             const claimDownload = savedPushProbe.claimSavedDownload;
             const archiveRoot = savedPushProbe.archiveSavedMedia ? process.env.BAIAMONTE_GUEST_ARCHIVE_DIR : undefined;
@@ -1057,7 +1054,6 @@ export class MegaTransition {
               // Presence and equality only. Never log the identifiers themselves.
               const admin = member?.admin_user_id;
               rootMainLogger.info("Separate Guest S380 account forms", {
-                accountLabel: savedPushProbe.savedDownloadAccount ?? "member",
                 selectorPresent: selectors.size === 1,
                 selectorDiffersFromMember: Boolean(member) && typeof admin === "string" && admin !== "" &&
                   admin !== member.member_user_id,
@@ -1125,7 +1121,6 @@ export class MegaTransition {
                   stationSerial: parent, cameraSerial: device.device_sn, channel,
                   p2pDid: selected.p2pDid, cloudRoute: selected.route, category: [...categories][0],
                   memberType: 0, memberUserId: member.member_user_id, cipherSelector: [...selectors][0],
-                  ...(savedPushProbe.savedDownloadAccount === "selector" ? { accountLabel: [...selectors][0] } : {}),
                 }, undefined, {
                   path, signal: abort.signal, onMedia: archiveRoot ? completed => { media = completed; } : undefined,
                 });

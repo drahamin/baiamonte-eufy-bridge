@@ -46,8 +46,6 @@ export interface GuestPushProbeOptions {
   continuous?: true;
   claimSavedDownload?: () => Promise<boolean>;
   archiveSavedMedia?: true;
-  /** Account label sent to the HomeBase with the saved-download command. Absent means the Guest's own member id. */
-  savedDownloadAccount?: "selector";
 }
 
 export interface GuestCatalogMinute {
@@ -164,10 +162,6 @@ export class GuestDiscoveryProfile {
             return false;
           }
         };
-      }
-      if (raw.guest_saved_download_account === "selector" && ready.savedPushProbe &&
-          (ready.savedPushProbe.archiveSavedMedia || ready.savedPushProbe.claimSavedDownload)) {
-        ready.savedPushProbe.savedDownloadAccount = "selector";
       }
       if (raw.guest_regional_history_probe === true) {
         if (!restored || catalogConfigured || ready.savedPushProbe || raw.guest_classic_video_probe === true) {

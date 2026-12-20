@@ -67,13 +67,10 @@ download is active, and skips duplicate or older events already archived. The ex
 one-shot diagnostic remains counter-only when archiving is disabled. Direct catalog
 reads and backfill are outside this workflow.
 
-`guest_saved_download_account` is an advanced trial for a HomeBase that answers the saved-download
-command with `-104 INVALID_ACCOUNT`. The default, `member`, names the Guest's own member id.
-`selector` names the id Eufy reports for the station instead, and only in that one command. Membership
-verification, the cipher lookup and every other command stay bound to the Guest identity, and an
-invalid or missing selector falls back to `member`. Each saved-download setup logs
-`Separate Guest S380 account forms`: the label in use plus whether a selector exists, whether it
-differs from the member id, and whether a short user id exists, with no identifiers.
+Each saved-download setup logs `Separate Guest S380 account forms`: whether the Guest membership
+reports a station selector, whether it differs from the member id, and whether a short user id
+exists. It reports presence and equality only, never the identifiers, and does not change which
+account the HomeBase command names.
 
 The archive requires an accepted command, complete media with a provider end marker,
 and a successful local MP4 decode before publishing. The bridge retains up to eight

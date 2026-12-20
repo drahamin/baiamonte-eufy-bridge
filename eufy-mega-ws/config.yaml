@@ -57,7 +57,6 @@ schema:
   guest_expected_s380_name: str?
   guest_s380_saved_download_probe: bool?
   guest_s380_saved_media_archive: bool?
-  guest_saved_download_account: list(member|selector)?
   guest_saved_push_probe_minutes: int(10,960)?
   guest_s380_date_catalog_minute: str?
   guest_classic_video_probe: bool?

@@ -32,9 +32,6 @@ configuration:
   guest_s380_saved_media_archive:
     name: Zapisuj nagrania i obrazy gościa
     description: Archiwizuje pełne nagrania wskazane przez nowe powiadomienia skonfigurowanej kamery gościa. Wymaga przywróconej sesji gościa i ciągłego odbioru powiadomień push.
-  guest_saved_download_account:
-    name: Identyfikator konta dla pobrań gościa
-    description: "Zaawansowany test. Wybiera identyfikator konta, który HomeBase otrzymuje z poleceniem pobrania zapisu: member (domyślnie własny identyfikator członka gościa) lub selector (identyfikator podany przez Eufy dla stacji). Dotyczy tylko zapisywania nagrań gościa."
   guest_expected_s380_name:
     name: Oczekiwana nazwa HomeBase kamery udostępnionej gościowi
     description: Opcjonalne porównanie tylko do odczytu z HomeBase w wykazie urządzeń gościa. Zapisywany jest wyłącznie wynik.

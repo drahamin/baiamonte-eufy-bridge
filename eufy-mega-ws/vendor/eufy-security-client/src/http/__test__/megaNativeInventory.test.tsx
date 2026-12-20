@@ -754,16 +754,10 @@ it("uses every verified Guest camera of the matching S380 in one date query", as
   }
 });
 
-it.each([
-  [undefined, undefined],
-  ["selector", "fixture-selector"],
-] as const)("sends the saved-download account label for setting %s", async (setting, label) => {
+it("reports which account forms the Guest HomeBase membership carries, without identifiers", async () => {
   const transition = new MegaTransition(host);
-  const probe = jest.spyOn(guestCatalog, "probeGuestS380Catalog")
-    .mockResolvedValue({ key: "issued", catalog: "target_clip_found" });
-  const observe = jest.spyOn(guestPush, "observeGuestSavedPush").mockImplementation(async (_mega, _scope, _cover, _signal, options) => {
-    options?.onRecording?.({ path: "/zx/hdd_data0/Camera04/fixture", eventTime: Date.now() - 60_000 });
-    return { status: "observation_window_ended", registrationCompleted: true, listenerStayedConnected: true, notificationArrived: true };
+  const observe = jest.spyOn(guestPush, "observeGuestSavedPush").mockResolvedValue({
+    status: "observation_window_ended", registrationCompleted: true, listenerStayedConnected: true, notificationArrived: false,
   });
   const parent = "T8030FIXTURE001";
   const camera = { ...sharedGuest, device_sn: "T8160FIXTURE001", station_sn: parent, device_channel: 4 };
@@ -779,24 +773,17 @@ it.each([
   Object.assign(transition, {
     guestProfile: { getClient: async () => ({
       client, camera: camera.device_name.toLowerCase(),
-      savedPushProbe: { binding: "fixture", minutes: 10, claimSavedDownload: async () => true, ...(setting ? { savedDownloadAccount: setting } : {}) },
+      savedPushProbe: { binding: "fixture", minutes: 10, claimSavedDownload: async () => true },
     }) },
   });
   mockLogger.info.mockClear();
   try {
     expect(await transition.getSharedGuestCameras()).toHaveLength(1);
-    for (let i = 0; i < 50 && !probe.mock.calls.length; i++) await new Promise(resolve => setImmediate(resolve));
-    expect(probe).toHaveBeenCalledTimes(1);
-    const target = probe.mock.calls[0][1];
-    expect(target).toMatchObject({ memberUserId: "fixture-guest", cipherSelector: "fixture-selector" });
-    if (label) expect(target.accountLabel).toBe(label);
-    else expect(target).not.toHaveProperty("accountLabel");
     expect(mockLogger.info).toHaveBeenCalledWith("Separate Guest S380 account forms", {
-      accountLabel: setting ?? "member", selectorPresent: true, selectorDiffersFromMember: true, shortUserIdPresent: true,
+      selectorPresent: true, selectorDiffersFromMember: true, shortUserIdPresent: true,
     });
     expect(JSON.stringify(mockLogger.info.mock.calls)).not.toMatch(/fixture-(guest|selector|short)/);
   } finally {
-    probe.mockRestore();
     observe.mockRestore();
   }
 });

@@ -38,9 +38,6 @@ configuration:
   guest_s380_saved_media_archive:
     name: Save Guest recordings and snapshots
     description: Archive complete recordings named by new notifications for the configured Guest camera. Requires the restored Guest session and continuous push listener.
-  guest_saved_download_account:
-    name: Guest saved-download account label
-    description: "Advanced trial. Choose which account identifier the HomeBase receives with a saved-download command: member (default, the Guest's own member id) or selector (the id Eufy reports for the station). Applies only when saving Guest recordings."
   guest_regional_history_probe:
     name: Guest regional history check
     description: Queries cloud history once for one shared camera using a restored Guest session. Reports metadata only.

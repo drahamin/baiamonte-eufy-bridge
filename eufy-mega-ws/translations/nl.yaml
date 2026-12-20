@@ -32,9 +32,6 @@ configuration:
   guest_s380_saved_media_archive:
     name: Gastopnamen en snapshots opslaan
     description: Archiveert volledige opnamen uit nieuwe meldingen van de ingestelde gastcamera. Vereist de herstelde gastsessie en doorlopende ontvangst van pushmeldingen.
-  guest_saved_download_account:
-    name: Accountlabel voor gastdownloads
-    description: "Geavanceerde proef. Kies welke accountidentificatie de HomeBase bij een opgeslagen downloadopdracht ontvangt: member (standaard, de eigen lid-id van de gast) of selector (de id die Eufy voor het station meldt). Alleen van toepassing bij het opslaan van gastopnamen."
   guest_expected_s380_name:
     name: Verwachte HomeBase-naam van de gastcamera
     description: Optionele alleen-lezenvergelijking met de HomeBase in de gastinventaris. Alleen het resultaat wordt vastgelegd.
