@@ -1461,7 +1461,9 @@ export class MegaHTTPApi {
     const { result, identity } = await this.callWithIdentity(
       host, "/app/events/list", payload, signal, token, headers, singleAttempt, true);
     const httpStatus = megaResponseStatus.get(result);
-    if (result.code !== 0 || (singleAttempt && httpStatus !== 200)) {
+    // Redirects are never followed; a 3xx status is a rejection even when its body parses as success.
+    const redirected = httpStatus !== undefined && httpStatus >= 300 && httpStatus < 400;
+    if (result.code !== 0 || redirected || (singleAttempt && httpStatus !== 200)) {
       rootHTTPLogger.info("Guest app event-list request rejected", {
         ...(singleAttempt ? { probe: true } : {}),
         ...(httpStatus !== undefined ? { httpStatus } : {}),

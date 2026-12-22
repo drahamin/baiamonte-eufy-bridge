@@ -1,6 +1,8 @@
-## 1.6.233 — Refuse redirects on the regional Guest event lookup
+## 1.6.233 — Refuse redirects on the regional Guest event lookup; drop node-schedule
 
-The ordinary regional event-list request followed redirects, unlike the one-shot probe and the other security-gateway calls. Reject them for this route so a redirect cannot carry the signed body or auth token to another host. Redirect rejection is now a separate option from the single-attempt flag, so the ordinary lookup keeps its one identity-recovery retry. The probe, request fields, account and results are unchanged.
+The ordinary regional event-list request followed redirects, unlike the one-shot probe and the other security-gateway calls. Reject them for this route and treat any 3xx status as a rejection, even with a success body, so a redirect cannot carry the signed body or auth token to another host. Redirect rejection is a separate option from the single-attempt flag, so the ordinary lookup keeps its one identity-recovery retry. The probe, request fields, account and results are unchanged.
+
+The production dependency audit began failing on `cron-parser` (GHSA-r9w7-75q6-r884, fixed in 5.10.1), pulled in by `node-schedule`. The client used `node-schedule` only to run the auth-token renewal once at a fixed date, never with a cron expression, and `node-schedule` cannot take cron-parser 5. Replace it with a small one-shot timer that chains delays past the Node timer limit, never runs a date that is not in the future, does not keep the process alive, and logs a failed renewal instead of leaving it unhandled. Renewal timing is unchanged.
 
 ## 1.6.232 — Report which account forms a Guest HomeBase membership carries
 

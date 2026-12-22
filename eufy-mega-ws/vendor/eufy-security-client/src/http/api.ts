@@ -15,7 +15,7 @@ import { TypedEmitter } from "tiny-typed-emitter";
 import { isValid as isValidCountry } from "i18n-iso-countries";
 import { isValid as isValidLanguage } from "@cospired/i18n-iso-languages";
 import { createECDH, ECDH } from "crypto";
-import * as schedule from "node-schedule";
+import { scheduleOnce, OnceTimer } from "./scheduleOnce";
 
 import {
   ResultResponse,
@@ -115,7 +115,7 @@ export class HTTPApi extends TypedEmitter<HTTPApiEvents> {
 
   private token: string | null = null;
   private tokenExpiration: Date | null = null;
-  private renewAuthTokenJob?: schedule.Job;
+  private renewAuthTokenJob?: OnceTimer;
 
   private connected = false;
 
@@ -419,6 +419,7 @@ export class HTTPApi extends TypedEmitter<HTTPApiEvents> {
      **/
     if (this.renewAuthTokenJob !== undefined) {
       this.renewAuthTokenJob.cancel();
+      this.renewAuthTokenJob = undefined;
     }
   }
 
@@ -426,14 +427,15 @@ export class HTTPApi extends TypedEmitter<HTTPApiEvents> {
     this.clearScheduleRenewAuthToken();
     if (this.tokenExpiration !== null) {
       const scheduleDate = new Date(this.tokenExpiration.getTime() - 1000 * 60 * 60 * 24);
-      if (this.renewAuthTokenJob === undefined) {
-        this.renewAuthTokenJob = schedule.scheduleJob("renewAuthToken", scheduleDate, async () => {
-          rootHTTPLogger.info("Authentication token is soon expiring, fetching a new one...");
+      this.renewAuthTokenJob = scheduleOnce(scheduleDate, async () => {
+        this.renewAuthTokenJob = undefined;
+        rootHTTPLogger.info("Authentication token is soon expiring, fetching a new one...");
+        try {
           await this.login({ force: true });
-        });
-      } else {
-        this.renewAuthTokenJob.schedule(scheduleDate);
-      }
+        } catch (error) {
+          rootHTTPLogger.error("Authentication token renewal failed", { error: getError(ensureError(error)) });
+        }
+      });
     }
   }
 
