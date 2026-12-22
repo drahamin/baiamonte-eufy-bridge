@@ -1387,7 +1387,9 @@ def test_direct_t8173_preview_claims_an_exclusive_stream_without_a_network_relay
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize(("width", "height", "quality"), [(1280, 720, "HD"), (720, 1280, "HD"), (1280, 719, "SD")])
+@pytest.mark.parametrize(("width", "height", "quality"), [
+    (1280, 720, "HD"), (720, 1280, "HD"), (1280, 719, "SD"), (1279, 720, "SD"),
+])
 def test_scheduled_still_logs_original_dimensions(width, height, quality, caplog):
     from io import BytesIO
     from PIL import Image

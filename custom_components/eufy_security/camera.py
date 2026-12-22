@@ -704,7 +704,9 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
             raise
         if source.startswith("scheduled_live_capture"):
             width, height = snapshot_dimensions(frame)
-            quality = "unknown" if not width or not height else "HD" if min(width, height) >= 720 else "SD"
+            quality = "unknown"
+            if width and height:
+                quality = "HD" if max(width, height) >= 1280 and min(width, height) >= 720 else "SD"
             _LOGGER.info("Scheduled Eufy still saved: width=%s height=%s quality=%s", width, height, quality)
         self.product.notify_state_update()
         self.async_update_token()
