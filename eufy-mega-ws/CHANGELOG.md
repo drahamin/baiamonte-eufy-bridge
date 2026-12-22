@@ -1,3 +1,7 @@
+## 1.6.233 — Refuse redirects on the regional Guest event lookup
+
+The ordinary regional event-list request followed redirects, unlike the one-shot probe and the other security-gateway calls. Reject them for this route so a redirect cannot carry the signed body or auth token to another host. Redirect rejection is now a separate option from the single-attempt flag, so the ordinary lookup keeps its one identity-recovery retry. The probe, request fields, account and results are unchanged.
+
 ## 1.6.232 — Report which account forms a Guest HomeBase membership carries
 
 A HomeBase can reject the Guest saved-download command with `-104 INVALID_ACCOUNT` after every cloud and scope check passes. Log, once per saved-download setup, whether the Guest membership reports a station selector, whether it differs from the Guest member id, and whether a short user id exists. Presence and equality only, with no identifiers. The saved-download command, its account, the membership check, the cipher lookup and retry behavior are unchanged.
