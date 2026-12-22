@@ -89,7 +89,10 @@ def test_recovery_is_single_flight_and_skips_disconnected_driver():
 
 def test_platform_adds_late_camera_once_and_unsubscribes():
     ns = {}
-    exec((ROOT/"custom_components/eufy_security/discovery.py").read_text(), ns)
+    path = ROOT / "custom_components/eufy_security/discovery.py"
+    node = next(node for node in ast.parse(path.read_text()).body
+                if isinstance(node, ast.FunctionDef) and node.name == "setup_inventory_platform")
+    exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), "exec"), ns)
     listeners, unsubs, added = [], [], []
     def subscribe(fn):
         listeners.append(fn)
@@ -195,3 +198,45 @@ def test_guest_saved_picture_has_provider_time_and_ignores_old_or_undated_update
     assert guest.saved_clip_id == current_clip
     assert guest.saved_clips == {current_clip: newer.isoformat(), older_clip: initial.isoformat()}
     assert guest.picture_bytes == b"archive"
+
+
+def test_telemetry_reenables_only_integration_disabled_sensors_on_enabled_cameras():
+    path = ROOT / "custom_components/eufy_security/discovery.py"
+    tree = ast.parse(path.read_text())
+    registry = SimpleNamespace(async_update_entity=lambda entity, **kwargs: updated.append((entity, kwargs)))
+    disabler = Enum("Disabler", ["INTEGRATION", "USER", "DEVICE"])
+    updated = []
+
+    def entry(entity_id, device_id, field="", disabled_by=None, platform="eufy_security"):
+        return SimpleNamespace(
+            entity_id=entity_id, device_id=device_id, unique_id=f"fixture_device_{field}",
+            disabled_by=disabled_by, platform=platform,
+        )
+
+    entries = [
+        entry("camera.enabled", "cam"),
+        entry("camera.disabled", "privacy", disabled_by=disabler.USER),
+        entry("sensor.battery", "cam", "battery", disabler.INTEGRATION),
+        entry("sensor.rssi", "cam", "wifiRssi", disabler.USER),
+        entry("binary_sensor.connected", "cam", "connected", disabler.DEVICE),
+        entry("sensor.privacy", "privacy", "battery", disabler.INTEGRATION),
+        entry("sensor.station", "station", "battery", disabler.INTEGRATION),
+        entry("sensor.foreign", "cam", "battery", disabler.INTEGRATION, platform="other"),
+        entry("switch.power", "cam", "battery", disabler.INTEGRATION),
+        entry("sensor.unrelated", "cam", "ipAddress", disabler.INTEGRATION),
+    ]
+    entity_registry = SimpleNamespace(
+        async_get=lambda hass: registry,
+        async_entries_for_config_entry=lambda registry, entry_id: entries,
+        RegistryEntryDisabler=disabler,
+    )
+    selected = [
+        node for node in tree.body
+        if (isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "CAMERA_TELEMETRY_FIELDS" for target in node.targets
+        )) or (isinstance(node, ast.FunctionDef) and node.name == "async_enable_camera_telemetry")
+    ]
+    ns = {"er": entity_registry, "DOMAIN": "eufy_security"}
+    exec(compile(ast.Module(body=selected, type_ignores=[]), str(path), "exec"), ns)
+    ns["async_enable_camera_telemetry"](object(), SimpleNamespace(entry_id="fixture"))
+    assert updated == [("sensor.battery", {"disabled_by": None})]

@@ -259,12 +259,14 @@ def snapshot_needs_recovery(
     return updated_at > now + timedelta(minutes=5) or now - updated_at >= timedelta(hours=24)
 
 
-def snapshot_refresh_age(source: object) -> timedelta:
-    """Give the still worker six hours to replace an HD TV capture before cache expiry."""
-    value = str(source or "").removeprefix("disk_cache:")
-    if value.startswith(("scheduled_live_capture", "explicit_live_capture")):
-        return timedelta(hours=12)
-    return timedelta(hours=18)
+BATTERY_CAMERA_FIELDS = frozenset({"battery", "batteryLow", "batteryTemperature", "powerSource"})
+
+
+def snapshot_capture_interval(properties: dict, metadata: dict | None = None) -> timedelta:
+    """Use the battery interval for solar cameras and cameras with battery telemetry."""
+    if BATTERY_CAMERA_FIELDS.intersection(properties) or BATTERY_CAMERA_FIELDS.intersection(metadata or {}):
+        return timedelta(hours=6)
+    return timedelta(hours=1)
 
 
 def snapshot_is_small_motion_cover(content: object, source: object) -> bool:
@@ -277,13 +279,14 @@ def snapshot_is_small_motion_cover(content: object, source: object) -> bool:
     return width >= height > 0 and (width < 960 or height < 540)
 
 
-def background_capture_has_power(properties: dict) -> bool:
-    """Avoid waking critically depleted batteries; unknown levels do not imply offline."""
+def background_capture_has_power(properties: dict, metadata: dict | None = None) -> bool:
+    """Require a known charge above 60% before waking a battery camera."""
+    if snapshot_capture_interval(properties, metadata) == timedelta(hours=1):
+        return True
     value = properties.get("battery")
-    if isinstance(value, bool) or value is None:
-        return True
+    if isinstance(value, bool):
+        return False
     try:
-        level = float(value)
+        return 60 < float(value) <= 100
     except (TypeError, ValueError):
-        return True
-    return not (0 <= level <= 10)
+        return False

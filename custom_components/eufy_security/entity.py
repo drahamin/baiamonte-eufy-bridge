@@ -6,6 +6,7 @@ from homeassistant.helpers.entity import Entity
 
 from .const import DOMAIN, PropertyToEntityDescription
 from .coordinator import EufySecurityDataUpdateCoordinator
+from .discovery import CAMERA_TELEMETRY_FIELDS
 from .eufy_security_api.metadata import Metadata
 from .eufy_security_api.product import Product
 from .util import get_device_info
@@ -32,7 +33,8 @@ class EufySecurityEntity(Entity):
         self._attr_device_class = self.description.device_class
         self._attr_entity_category = self.description.category
         self._attr_entity_registry_enabled_default = (
-            False if self._attr_entity_category == EntityCategory.DIAGNOSTIC else True
+            self._attr_entity_category != EntityCategory.DIAGNOSTIC
+            or (self.product.is_camera is True and not metadata.writeable and metadata.name in CAMERA_TELEMETRY_FIELDS)
         )
 
     @property

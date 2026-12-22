@@ -34,7 +34,17 @@ from .eufy_security_api.exceptions import (
 )
 from .eufy_security_api.metadata import Metadata
 from .eufy_security_api.owned_preview import BOUNDARY, OUTPUT_CHUNK_BYTES, open_owned_mjpeg
-from .snapshot import enhance_dashboard_snapshot, is_valid_snapshot, product_snapshot_bytes, snapshot_is_small_motion_cover, snapshot_needs_recovery, snapshot_refresh_age, snapshot_source_has_capture_time
+from .snapshot import (
+    background_capture_has_power,
+    enhance_dashboard_snapshot,
+    is_valid_snapshot,
+    product_snapshot_bytes,
+    snapshot_capture_interval,
+    snapshot_dimensions,
+    snapshot_is_small_motion_cover,
+    snapshot_needs_recovery,
+    snapshot_source_has_capture_time,
+)
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 _C31_LIVE_ADMISSION_SECONDS = 5
@@ -467,7 +477,8 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         """Capture one bounded frame when requested or every source is stale."""
         if getattr(self.product, "retired", False):
             return False
-        if not force and self.product.properties.get("enabled") is False:
+        if not force and (self.product.properties.get("enabled") is False
+                          or not background_capture_has_power(self.product.properties, getattr(self.product, "metadata", None))):
             return False
         updated_at = self.product.image_last_updated
         if not force and isinstance(updated_at, datetime):
@@ -475,7 +486,8 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
             age = datetime.now(timezone.utc) - updated_at
             source = getattr(self.product, "snapshot_source", None)
             frame = product_snapshot_bytes(self.product, getattr(self, "_last_image", None))
-            if (-timedelta(minutes=5) <= age < snapshot_refresh_age(source)
+            interval = snapshot_capture_interval(self.product.properties, getattr(self.product, "metadata", None))
+            if (-timedelta(minutes=5) <= age < interval
                     and snapshot_source_has_capture_time(source) and is_valid_snapshot(frame)
                     and not (upgrade_cover and snapshot_is_small_motion_cover(frame, source))):
                 return False
@@ -491,7 +503,8 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
             return False
 
         async with self._scheduled_snapshot_lock:
-            if not force and self.product.stream_status != StreamStatus.IDLE:
+            if not force and (self.product.stream_status != StreamStatus.IDLE
+                              or not background_capture_has_power(self.product.properties, getattr(self.product, "metadata", None))):
                 return False
             started = False
             owns_stream = not self.is_streaming
@@ -625,6 +638,8 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         if self._scheduled_snapshot_lock.locked() or self.coordinator._pro_evidence_lock.locked():
             return False
         async with self._scheduled_snapshot_lock, self.coordinator._pro_evidence_lock:
+            if not force and not background_capture_has_power(self.product.properties, getattr(self.product, "metadata", None)):
+                return False
             if any(
                 device.properties.get("stationSerialNumber") == station.serial_no
                 and getattr(device, "stream_status", StreamStatus.IDLE) != StreamStatus.IDLE
@@ -687,6 +702,12 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         except BaseException:
             rollback()
             raise
+        if source.startswith("scheduled_live_capture"):
+            width, height = snapshot_dimensions(frame)
+            quality = "unknown"
+            if width and height:
+                quality = "HD" if max(width, height) >= 1280 and min(width, height) >= 720 else "SD"
+            _LOGGER.info("Scheduled Eufy still saved: width=%s height=%s quality=%s", width, height, quality)
         self.product.notify_state_update()
         self.async_update_token()
         self.async_write_ha_state()

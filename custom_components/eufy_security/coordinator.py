@@ -63,7 +63,7 @@ from .snapshot import (
     snapshot_dimensions,
     snapshot_is_small_motion_cover,
     snapshot_needs_recovery,
-    snapshot_refresh_age,
+    snapshot_capture_interval,
     snapshot_source_has_capture_time,
 )
 
@@ -923,11 +923,13 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             product = getattr(getattr(refresh, "__self__", None), "product", None)
             if product is None or self.devices.get(product.serial_no) is not product:
                 continue
+            metadata = getattr(product, "metadata", None)
             if (product.properties.get("connected") is False or product.properties.get("enabled") is False
-                    or not background_capture_has_power(product.properties)):
+                    or not background_capture_has_power(product.properties, metadata)):
                 continue
+            interval = snapshot_capture_interval(product.properties, metadata)
             last_attempt = self._scheduled_snapshot_attempts.get(product.serial_no)
-            if last_attempt is not None and clock - last_attempt < 2 * 60 * 60:
+            if last_attempt is not None and clock - last_attempt < interval.total_seconds():
                 continue
             updated = getattr(product, "image_last_updated", None)
             if isinstance(updated, datetime):
@@ -935,7 +937,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
             source = getattr(product, "snapshot_source", None)
             frame = product_snapshot_bytes(product)
             known = isinstance(updated, datetime) and snapshot_source_has_capture_time(source) and is_valid_snapshot(frame)
-            if known and -timedelta(minutes=5) <= now - updated < snapshot_refresh_age(source):
+            if known and -timedelta(minutes=5) <= now - updated < interval:
                 if (last_attempt is None or clock - last_attempt >= 18 * 60 * 60) and snapshot_is_small_motion_cover(frame, source):
                     quality_candidates.append((last_attempt if last_attempt is not None else -1, updated.timestamp(), refresh, product, True))
                 continue
@@ -958,7 +960,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                 if (self.devices.get(product.serial_no) is not product
                         or product.properties.get("connected") is False
                         or product.properties.get("enabled") is False
-                        or not background_capture_has_power(product.properties)):
+                        or not background_capture_has_power(product.properties, getattr(product, "metadata", None))):
                     continue
                 # A user may open a stream after selection. Never start a background
                 # capture beside it, including on another camera attached to its hub.

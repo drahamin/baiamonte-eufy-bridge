@@ -22,7 +22,7 @@ def harness():
               product_snapshot_bytes=lambda product: product.picture,
               snapshot_source_has_capture_time=lambda source: source in {'capture', 'small_cover', 'scheduled_live_capture'},
               background_capture_has_power=power_snapshot.background_capture_has_power,
-              snapshot_refresh_age=power_snapshot.snapshot_refresh_age,
+              snapshot_capture_interval=power_snapshot.snapshot_capture_interval,
               snapshot_is_small_motion_cover=lambda content, source: source == "small_cover",
               _LOGGER=logging.getLogger('test'))
     tree = ast.parse((ROOT/'custom_components/eufy_security/coordinator.py').read_text())
@@ -51,7 +51,7 @@ def test_attempt_cap_cooldown_and_oldest_first_keep_failed_cameras_from_starving
     async def exercise():
         run,owner,add,calls,clock,api=harness()
         for i in range(6):add(str(i),hours=30-i,result=ValueError('bad frame') if i==0 else False)
-        add('fresh',hours=1,result=True)
+        add('fresh',hours=0.5,result=True)
         add('retired',hours=99,present=False)
         add('offline',hours=99,connected=False)
         result=await run(owner)
@@ -197,26 +197,35 @@ def test_worker_ownership_is_published_on_start_and_completion_only_to_current_c
     asyncio.run(exercise())
 
 
-def test_critically_low_battery_is_skipped_and_recovers_without_manual_reset():
+def test_battery_cutoff_and_six_hour_attempt_interval():
     async def exercise():
-        run,owner,add,calls,clock,*_=harness()
-        battery=add("solar",hours=99,result=True)
-        battery.properties["battery"]=5
-        add("mains",hours=20,result=True)
-        assert (await run(owner))["attempted"]==1
-        assert calls==[("mains",False)]
+        run, owner, add, calls, clock, *_ = harness()
+        battery = add("solar", hours=99, result=True)
+        battery.metadata = {"powerSource": object()}
+        battery.properties["battery"] = 60
+        add("mains", hours=20, result=True)
+        assert (await run(owner))["attempted"] == 1
+        assert calls == [("mains", False)]
         assert "solar" not in owner._scheduled_snapshot_attempts
-        battery.properties["battery"]=11
-        assert (await run(owner))["captured"]==1
-        assert calls[-1]==("solar",False)
+        battery.properties["battery"] = 61
+        assert (await run(owner))["captured"] == 1
+        owner.devices["mains"].properties["enabled"] = False
+        clock[0] += 6 * 3600 - 1
+        assert (await run(owner))["attempted"] == 0
+        clock[0] += 1
+        assert (await run(owner))["captured"] == 1
+        assert calls == [("mains", False), ("solar", False), ("solar", False)]
+
     asyncio.run(exercise())
 
 
-def test_power_guard_does_not_treat_unknown_or_invalid_levels_as_dead():
-    for value in (None,"unavailable","unknown",True,-1,101,float("nan")):
-        assert power_snapshot.background_capture_has_power({"battery":value})
-    for value in (0,2,5,10,"5"):
-        assert not power_snapshot.background_capture_has_power({"battery":value})
+def test_power_guard_requires_valid_charge_for_known_battery_models():
+    assert power_snapshot.background_capture_has_power({})
+    assert not power_snapshot.background_capture_has_power({}, {"battery": object()})
+    for value in (None, "unavailable", True, -1, 0, 60, 101, float("nan")):
+        assert not power_snapshot.background_capture_has_power({"battery": value})
+    for value in (61, 100, "61"):
+        assert power_snapshot.background_capture_has_power({"battery": value})
 
 
 def test_small_event_cover_gets_one_slot_and_an_eighteen_hour_cooldown():
@@ -224,16 +233,16 @@ def test_small_event_cover_gets_one_slot_and_an_eighteen_hour_cooldown():
         run, owner, add, calls, clock, *_ = harness()
         for serial in ('old-a', 'old-b', 'old-c'):
             add(serial, hours=25, result=True)
-        add('cover-a', hours=1, source='small_cover')
-        add('cover-b', hours=2, source='small_cover')
-        add('already-hd', hours=1)
+        add('cover-a', hours=0.25, source='small_cover')
+        add('cover-b', hours=0.5, source='small_cover')
+        add('already-hd', hours=0.5)
         await run(owner)
         assert calls == [('old-a', False), ('old-b', False), ('cover-b', False, True)]
         clock[0] += 1800
         await run(owner)
         assert calls[-2:] == [('old-c', False), ('cover-a', False, True)]
         count = len(calls)
-        clock[0] += 1800
+        clock[0] += 1700
         await run(owner)
         assert calls[count:] == []
 
@@ -257,14 +266,15 @@ def test_snapshot_quality_detection_checks_pixels_and_keeps_portrait_or_video_un
         assert power_snapshot.snapshot_is_small_motion_cover(output.getvalue(), source) is expected
 
 
-def test_decoded_still_is_due_before_tv_cache_expiry():
+def test_recent_saved_stills_count_toward_the_power_source_interval():
     async def exercise():
         run, owner, add, calls, *_ = harness()
-        add("decoded", hours=13, source="scheduled_live_capture", result=True)
-        add("recent", hours=11, source="scheduled_live_capture")
-        add("recent_cover", hours=13)
-        assert (await run(owner))["captured"] == 1
-        assert calls == [("decoded", False)]
+        add("wired-due", hours=1.1, source="scheduled_live_capture", result=True)
+        add("wired-saved", hours=0.9)
+        add("battery-saved", hours=5.9).properties["battery"] = 80
+        add("battery-due", hours=6.1, result=True).properties["battery"] = 80
+        assert (await run(owner))["captured"] == 2
+        assert calls == [("battery-due", False), ("wired-due", False)]
 
     asyncio.run(exercise())
 
@@ -305,7 +315,7 @@ def test_unreachable_cameras_without_images_do_not_fill_the_still_batch():
         for index in range(3):
             add(f"no-still-{index}", source="push_cache")
         add("dated-still", hours=72, result=True)
-        add("small-cover", hours=1, source="small_cover")
+        add("small-cover", hours=0.5, source="small_cover")
         assert (await run(owner))["captured"] == 1
         assert calls == [("no-still-0", False), ("dated-still", False), ("small-cover", False, True)]
 

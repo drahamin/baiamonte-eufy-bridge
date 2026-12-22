@@ -1,3 +1,7 @@
+## 9.6.106 — Schedule camera stills by power source and enable telemetry
+
+Give wired cameras a one-hour still interval and battery and solar cameras a six-hour interval. A background capture on battery power requires a reported charge above 60%. Recent dated saved images count toward the interval. Keep the existing event refresh and capture limits, and log native dimensions when a scheduled still is saved. Enable supported read-only camera telemetry while preserving user-disabled entities.
+
 ## 9.6.103 — Give HomeBase Pro saved snapshots time to finish
 
 Queue exact HomeBase Pro saved images within the existing refresh window and publish successful images as they arrive. Keep the existing fast deadline for other thumbnails and preserve newer cached frames when a stored read finishes late.
