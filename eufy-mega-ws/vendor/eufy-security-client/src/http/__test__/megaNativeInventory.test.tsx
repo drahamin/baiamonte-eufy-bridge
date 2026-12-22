@@ -658,11 +658,38 @@ it("passes the discovered Guest Home selector along with the exact camera", asyn
     "app-event-us-pr.eufy.com", "/app/events/list",
     expect.objectContaining({ device_sns: [sharedGuest.device_sn], station_sns: [], house_id: "guest-home",
       id_type: 1, shared: true, exclude_guest: false, storage: 0, transaction: 0, categories: [], add_pns: [] }),
-    expect.any(AbortSignal), "fixture", { category: "eufy_security" },
+    expect.any(AbortSignal), "fixture", { category: "eufy_security" }, false, true,
   );
   await api.getGuestLocalEventHistory(sharedGuest.device_sn);
   expect(call.mock.lastCall?.[2]).not.toHaveProperty("house_id");
   expect(call.mock.lastCall?.[2].device_sns).toEqual([sharedGuest.device_sn]);
+});
+
+it("refuses redirects on the ordinary regional lookup but keeps one identity-recovery retry", async () => {
+  const api = Object.create(MegaHTTPApi.prototype) as MegaHTTPApi;
+  const keyExchange = jest.fn().mockResolvedValue({});
+  const signedPost = jest.fn()
+    .mockResolvedValueOnce({ code: 4404 })
+    .mockResolvedValueOnce({ code: 0, data: [] });
+  Object.assign(api, {
+    isSecurityAppHost: () => false,
+    clusterHost: () => "app-openapi-us-pr.eufy.com",
+    keyExchange,
+    signedPost,
+  });
+  const call = (api as unknown as { callWithIdentity: (...args: unknown[]) => Promise<{ result: { code: number } }> })
+    .callWithIdentity.bind(api);
+  const { result } = await call("app-event-us-pr.eufy.com", "/app/events/list", {}, undefined, undefined, {}, false, true);
+  expect(result.code).toBe(0);
+  expect(signedPost).toHaveBeenCalledTimes(2);
+  expect(keyExchange.mock.calls.every(c => c[2] === true)).toBe(true);
+  expect(signedPost.mock.calls.every(c => c[8] === true)).toBe(true);
+
+  signedPost.mockReset().mockResolvedValue({ code: 4404 });
+  keyExchange.mockClear();
+  await call("app-event-us-pr.eufy.com", "/app/events/list", {}, undefined, undefined, {}, true);
+  expect(signedPost).toHaveBeenCalledTimes(1);
+  expect(signedPost.mock.calls[0][8]).toBe(true);
 });
 
 it.each([
@@ -889,7 +916,8 @@ it("changes only station_sns compared with the previous one-shot regional reques
     expect(normal[2]).toMatchObject({ house_id: "HOUSEID_ALL_DEVICE", station_sns: [], transaction: 0 });
     expect(probe[2]).toEqual({ ...normal[2], station_sns: ["T8030FIXTURE001"] });
     expect(probe.slice(0, 2)).toEqual(normal.slice(0, 2));
-    expect(probe.slice(4)).toEqual([...normal.slice(4), true]);
+    expect(probe.slice(4)).toEqual([...normal.slice(4, 6), true, true]);
+    expect(normal.slice(6)).toEqual([false, true]);
   } finally {
     now.mockRestore();
   }

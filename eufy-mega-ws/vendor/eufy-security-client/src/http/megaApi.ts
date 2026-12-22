@@ -1216,22 +1216,26 @@ export class MegaHTTPApi {
     expectedAuthToken?: string,
     extraHeaders: Record<string, string> = {},
     singleAttempt = false,
+    rejectRedirects = singleAttempt,
   ): Promise<{ result: MegaResult; identity: MegaIdentity }> {
     const openapiHost = this.isSecurityAppHost(host) ? host : this.clusterHost("openapi");
 
     for (let attempt = 0; attempt < 2; attempt++) {
       signal?.throwIfAborted();
       if (expectedAuthToken !== undefined && expectedAuthToken !== this.authToken) throw new Error("Security request authentication changed");
-      const identity = await this.keyExchange(openapiHost, signal, singleAttempt);
+      const identity = await this.keyExchange(openapiHost, signal, rejectRedirects);
       signal?.throwIfAborted();
       if (expectedAuthToken !== undefined && expectedAuthToken !== this.authToken) throw new Error("Security request authentication changed");
-      const result = await this.signedPost(host, path, payload, identity, undefined, signal, expectedAuthToken, extraHeaders, singleAttempt);
+      const result = await this.signedPost(host, path, payload, identity, undefined, signal, expectedAuthToken, extraHeaders, rejectRedirects);
       if (expectedAuthToken !== undefined && expectedAuthToken !== this.authToken) throw new Error("Security request authentication changed");
       const identityRejected =
         result.code === ResponseErrorCode.CODE_NEED_NEGOTIATE_KEY ||
         result.code === ResponseErrorCode.CODE_SIGNATURE_ERROR || [403, 463].includes(result.code);
 
-      if (singleAttempt || !identityRejected || attempt === 1) return { result, identity };
+      // A redirect is final: its body, whatever vendor code it carries, never justifies a resend.
+      const status = megaResponseStatus.get(result);
+      const redirected = rejectRedirects && status !== undefined && status >= 300 && status < 400;
+      if (singleAttempt || redirected || !identityRejected || attempt === 1) return { result, identity };
 
       rootHTTPLogger.info("MegaApi retrying request after fresh key exchange", {
         host,
@@ -1455,11 +1459,14 @@ export class MegaHTTPApi {
     };
     const signal = AbortSignal.timeout(12_000);
     const headers = { category: "eufy_security" };
-    const { result, identity } = singleAttempt
-      ? await this.callWithIdentity(host, "/app/events/list", payload, signal, token, headers, true)
-      : await this.callWithIdentity(host, "/app/events/list", payload, signal, token, headers);
+    // The one-shot probe also forbids the identity-recovery retry. The ordinary lookup keeps that
+    // retry but never follows a redirect with its signed body and auth token.
+    const { result, identity } = await this.callWithIdentity(
+      host, "/app/events/list", payload, signal, token, headers, singleAttempt, true);
     const httpStatus = megaResponseStatus.get(result);
-    if (result.code !== 0 || (singleAttempt && httpStatus !== 200)) {
+    // Redirects are never followed; a 3xx status is a rejection even when its body parses as success.
+    const redirected = httpStatus !== undefined && httpStatus >= 300 && httpStatus < 400;
+    if (result.code !== 0 || redirected || (singleAttempt && httpStatus !== 200)) {
       rootHTTPLogger.info("Guest app event-list request rejected", {
         ...(singleAttempt ? { probe: true } : {}),
         ...(httpStatus !== undefined ? { httpStatus } : {}),
