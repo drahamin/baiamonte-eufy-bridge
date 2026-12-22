@@ -40,6 +40,21 @@ describe("ordinary regional Guest event lookup", () => {
     expect(api.got).toHaveBeenCalledTimes(seen.length);
   });
 
+  it.each([4404, 4416, 403, 463])("does not retry a 3xx response that carries retryable code %i", async code => {
+    const seen: { url: string; opts: any }[] = [];
+    const api = regionalApi({ statusCode: 302, body: JSON.stringify({ code }) }, seen);
+    await expect(api.getGuestLocalEventHistory(SERIAL, "guest-home")).rejects.toThrow("rejected");
+    expect(seen.filter(s => s.url.endsWith("/app/events/list"))).toHaveLength(1);
+    expect(seen.filter(s => s.url.endsWith("/openapi/oauth/key/exchange"))).toHaveLength(1);
+  });
+
+  it("still retries once after a 200 response that carries an identity rejection", async () => {
+    const seen: { url: string; opts: any }[] = [];
+    const api = regionalApi({ statusCode: 200, body: JSON.stringify({ code: 4404 }) }, seen);
+    await expect(api.getGuestLocalEventHistory(SERIAL, "guest-home")).rejects.toThrow("rejected");
+    expect(seen.filter(s => s.url.endsWith("/app/events/list"))).toHaveLength(2);
+  });
+
   it("still accepts an ordinary 200 success", async () => {
     const seen: { url: string; opts: any }[] = [];
     const api = regionalApi({ statusCode: 200, body: JSON.stringify({ code: 0, data: [] }) }, seen);

@@ -1232,7 +1232,10 @@ export class MegaHTTPApi {
         result.code === ResponseErrorCode.CODE_NEED_NEGOTIATE_KEY ||
         result.code === ResponseErrorCode.CODE_SIGNATURE_ERROR || [403, 463].includes(result.code);
 
-      if (singleAttempt || !identityRejected || attempt === 1) return { result, identity };
+      // A redirect is final: its body, whatever vendor code it carries, never justifies a resend.
+      const status = megaResponseStatus.get(result);
+      const redirected = rejectRedirects && status !== undefined && status >= 300 && status < 400;
+      if (singleAttempt || redirected || !identityRejected || attempt === 1) return { result, identity };
 
       rootHTTPLogger.info("MegaApi retrying request after fresh key exchange", {
         host,
