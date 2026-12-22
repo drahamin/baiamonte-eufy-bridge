@@ -1,6 +1,8 @@
 """Pro still framing, real HEVC/JPEG decoding, busy refusal and cache guarantees."""
 import ast
 import asyncio
+import importlib.util
+import logging
 import base64
 import contextlib
 import io
@@ -18,6 +20,11 @@ import av
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+snapshot_spec = importlib.util.spec_from_file_location(
+    "snapshot_helpers", ROOT / "custom_components/eufy_security/snapshot.py"
+)
+snapshot_helpers = importlib.util.module_from_spec(snapshot_spec)
+snapshot_spec.loader.exec_module(snapshot_helpers)
 PATH = ROOT / 'eufy-mega-ws/pro-events/pro_event_helper.py'
 TREE = ast.parse(PATH.read_text())
 NAMES = {'build_command', 'build_live_command', 'parse_live_media', 'encode_live_still',
@@ -186,6 +193,9 @@ def test_build_time_codec_selftest():
 
 
 def extracted_method(name, namespace, path='custom_components/eufy_security/camera.py'):
+    for helper in ("background_capture_has_power", "snapshot_capture_interval", "snapshot_dimensions"):
+        namespace.setdefault(helper, getattr(snapshot_helpers, helper))
+    namespace.setdefault("_LOGGER", logging.getLogger("test-capture"))
     node = next(n for n in ast.walk(ast.parse((ROOT/path).read_text()))
                 if isinstance(n, ast.AsyncFunctionDef) and n.name == name)
     exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), 'exec'), namespace)

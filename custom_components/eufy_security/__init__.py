@@ -17,6 +17,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .const import COORDINATOR, DOMAIN, NAME, PLATFORMS
 from .coordinator import EufySecurityDataUpdateCoordinator
+from .discovery import async_enable_camera_telemetry
 from .http import register_evidence_views
 from .model import Config
 from .panel import register_panel, register_panel_assets, unregister_panel
@@ -239,6 +240,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
         hass, show_in_sidebar=coordinator.config.show_sidebar_panel
     )
     await coordinator.initialize()
+    async_enable_camera_telemetry(hass, config_entry)
     await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
     coordinator.platforms.extend(platform.value for platform in PLATFORMS)
     config_entry.async_on_unload(config_entry.add_update_listener(async_reload_entry))

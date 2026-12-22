@@ -1,6 +1,8 @@
 """Behavioral checks for capture cleanup and durable-write ordering."""
 import ast
 import asyncio
+import importlib.util
+import logging
 import contextlib
 import pytest
 from collections.abc import Callable
@@ -10,12 +12,20 @@ from types import MethodType, SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 ROOT = Path(__file__).resolve().parents[1]
+snapshot_spec = importlib.util.spec_from_file_location(
+    "snapshot_helpers", ROOT / "custom_components/eufy_security/snapshot.py"
+)
+snapshot_helpers = importlib.util.module_from_spec(snapshot_spec)
+snapshot_spec.loader.exec_module(snapshot_helpers)
 FRESH = b"\xff\xd8\xff" + b"f" * 1500
 OLD = b"\xff\xd8\xff" + b"o" * 1500
 
 
 def method(path, name, namespace):
     namespace.setdefault("Callable", Callable)
+    for helper in ("background_capture_has_power", "snapshot_capture_interval", "snapshot_dimensions"):
+        namespace.setdefault(helper, getattr(snapshot_helpers, helper))
+    namespace.setdefault("_LOGGER", logging.getLogger("test-capture"))
     tree = ast.parse((ROOT / path).read_text())
     node = next(n for n in ast.walk(tree)
                 if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == name)
@@ -1375,3 +1385,28 @@ def test_direct_t8173_preview_claims_an_exclusive_stream_without_a_network_relay
         assert not product.video_queue
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(("width", "height", "quality"), [(1280, 720, "HD"), (720, 1280, "HD"), (1280, 719, "SD")])
+def test_scheduled_still_logs_original_dimensions(width, height, quality, caplog):
+    from io import BytesIO
+    from PIL import Image
+
+    async def exercise():
+        output = BytesIO()
+        Image.new("RGB", (width, height)).save(output, "JPEG")
+        product = SimpleNamespace(
+            properties={}, image_last_updated=None, snapshot_source=None, notify_state_update=lambda: None
+        )
+        persist = AsyncMock(return_value=True)
+        camera = SimpleNamespace(
+            product=product, _last_image=None, coordinator=SimpleNamespace(async_persist_snapshot_capture=persist),
+            async_update_token=lambda: None, async_write_ha_state=lambda: None,
+        )
+        commit = method("custom_components/eufy_security/camera.py", "_commit_snapshot_capture", {"datetime": datetime})
+        assert await commit(camera, output.getvalue(), datetime.now(timezone.utc), "scheduled_live_capture")
+        persist.assert_awaited_once_with(product)
+
+    with caplog.at_level(logging.INFO, logger="test-capture"):
+        asyncio.run(exercise())
+    assert f"width={width} height={height} quality={quality}" in caplog.text
