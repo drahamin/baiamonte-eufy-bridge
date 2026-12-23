@@ -152,7 +152,7 @@ class ApiClient:
             [],
         )
         for event in pending_events:
-            await self._handle_event(event)
+            await self._handle_event(event, replay=True)
 
     async def _get_products(self, product_type: ProductType, products: list) -> dict:
         """Build product inventory with bounded bridge request concurrency."""
@@ -804,7 +804,7 @@ class ApiClient:
         else:
             raise UnexpectedMessageTypeException(message)
 
-    async def _handle_event(self, event: Event):
+    async def _handle_event(self, event: Event, *, replay: bool = False):
         if event.data[MessageField.SOURCE.value] in [
             EventSourceType.station.name,
             EventSourceType.device.name,
@@ -849,6 +849,18 @@ class ApiClient:
                     event.type,
                 )
                 return
+            detection_listener = getattr(self, "camera_detection_listener", None)
+            if (
+                not replay
+                and detection_listener is not None
+                and isinstance(product, Camera)
+                and not product.retired
+                and event.type == "property changed"
+                and event.data.get("name") in {"motionDetected", "personDetected", "petDetected", "ringing"}
+                and event.data.get("value") is True
+                and product.properties.get(event.data["name"]) is not True
+            ):
+                detection_listener(product)
             await product.process_event(event)
         elif event.data[MessageField.SOURCE.value] in [
             EventSourceType.driver.name,

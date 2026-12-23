@@ -34,6 +34,7 @@ from .eufy_security_api.exceptions import (
 )
 from .eufy_security_api.metadata import Metadata
 from .eufy_security_api.owned_preview import BOUNDARY, OUTPUT_CHUNK_BYTES, open_owned_mjpeg
+from .stored_event_snapshot import camera_reachability
 from .snapshot import (
     background_capture_has_power,
     enhance_dashboard_snapshot,
@@ -402,7 +403,11 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
             "connected": bool(self.product.properties.get("connected", True)),
             "bridge_available": self.coordinator.available,
             "inventory_present": self.product.properties.get("connected"),
-            "camera_reachability": "active_stream" if self.is_streaming else "unknown",
+            "camera_reachability": camera_reachability(self.product, self.is_streaming),
+            "camera_last_activity_at": (
+                self.product.last_detection_at.isoformat()
+                if getattr(self.product, "last_detection_at", None) is not None else None
+            ),
             "snapshot_time_basis": (
                 "unknown" if not snapshot_updated_at else
                 "received" if "push_event" in str(snapshot_source) else

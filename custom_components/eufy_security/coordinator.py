@@ -37,6 +37,7 @@ from .eufy_security_api.product import GuestCamera
 from .live_diagnostic import configured_c31, observe_c31_live
 from .model import Config
 from .native_connector import connector_info
+from .stored_event_snapshot import SavedEventSnapshotRefresh
 from .evidence import (
     aic_ai_details,
     aic_recording_bounds,
@@ -86,6 +87,8 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
         self.data = {"bridge": None}
         self._session = aiohttp_client.async_get_clientsession(self.hass)
         self._api = ApiClient(self.config, self._session, self._on_error)
+        self._saved_event_refresh = SavedEventSnapshotRefresh(self)
+        self._api.camera_detection_listener = self._saved_event_refresh.detected
         self._reload_pending = False
         self._inventory_recovery_task: asyncio.Task | None = None
         self.last_bridge_error: str | None = None
@@ -442,7 +445,11 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                             record["station_sn"] = station.serial_no
                             raw_device_serial = record.get("device_sn")
                             device = self.devices.get(raw_device_serial)
-                            if device is None and record.get("device_channel") is not None:
+                            if (
+                                device is None
+                                and (not device_serial or not raw_device_serial)
+                                and record.get("device_channel") is not None
+                            ):
                                 channel = record["device_channel"]
                                 matches = [
                                     candidate
@@ -2051,6 +2058,7 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
     async def disconnect(self):
         """disconnect from api"""
         self._snapshot_maintenance_unloading = True
+        await self._saved_event_refresh.close()
         if self._inventory_recovery_task is not None:
             self._inventory_recovery_task.cancel()
             await asyncio.gather(self._inventory_recovery_task, return_exceptions=True)

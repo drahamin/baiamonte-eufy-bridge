@@ -44,8 +44,33 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
       this.render();
     } else if (this._page === "homebase") {
       this.updateStorageView();
+    } else if (this._page === "cameras") {
+      this.updateCameraSnapshots();
     }
     if (!this._cameraRegistryLoading && !this._cameraIds) this.loadCameraRegistry();
+  }
+
+  updateCameraSnapshots() {
+    let imagesChanged = false;
+    for (const card of this.shadowRoot.querySelectorAll(".camera")) {
+      const camera = this._hass.states[card.dataset.entity];
+      if (!camera) continue;
+      const stamp = camera.attributes?.snapshot_updated_at || "";
+      const available = String(camera.attributes?.snapshot_available === true);
+      if (stamp !== card.dataset.stamp || available !== card.dataset.available) {
+        card.dataset.stamp = stamp;
+        card.dataset.available = available;
+        imagesChanged = true;
+      }
+      const badge = card.querySelector(".snapshot-status");
+      const status = this.snapshotStatus(camera);
+      if (badge && badge.getAttribute("aria-label") !== status.label) {
+        badge.className = `snapshot-status ${status.state}`;
+        badge.title = status.label;
+        badge.setAttribute("aria-label", status.label);
+      }
+    }
+    if (imagesChanged) this.observeCameraSnapshots();
   }
 
   updateStorageView() {
@@ -307,8 +332,15 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
     const available = Boolean(camera.attributes?.snapshot_available);
     const updatedAt = camera.attributes?.snapshot_updated_at;
     if (!connected) return { state: "down", label: "Bridge or camera entity unavailable" };
-    if (!available) return { state: "pending", label: "Checking latest snapshot" };
-    if (!updatedAt) return { state: "stale", label: "Stored image · capture time unknown · reachability unverified" };
+    const observed = Date.parse(camera.attributes?.camera_last_activity_at);
+    const activityAge = Date.now() - observed;
+    const reachability = camera.attributes?.camera_reachability;
+    const activity = reachability === "active_stream" ? "Live stream active"
+      : reachability === "connection_reported_down" ? "Connection reported down"
+      : activityAge >= 0 && activityAge <= 30 * 60 * 1000 ? "Recent camera activity"
+      : "Reachability unverified";
+    if (!available) return { state: "pending", label: `Checking latest snapshot · ${activity}` };
+    if (!updatedAt) return { state: "stale", label: `Stored image · capture time unknown · ${activity}` };
     const timestamp = new Date(updatedAt).getTime();
     if (timestamp > Date.now() + 5 * 60 * 1000) return { state: "stale", label: "Stored image · timestamp is ahead of the clock" };
     const ageMs = Math.max(0, Date.now() - timestamp);
@@ -317,8 +349,8 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
     if (!Number.isFinite(ageMs)) return { state: "stale", label: "Stored image · invalid timestamp" };
     const basis = camera.attributes?.snapshot_time_basis === "received" ? "Image received" : "Snapshot";
     return ageMs <= 24 * 60 * 60 * 1000
-      ? { state: "current", label: `${basis} ${age} · reachability unverified` }
-      : { state: "stale", label: `${basis} stale (${age}) · reachability unverified` };
+      ? { state: "current", label: `${basis} ${age} · ${activity}` }
+      : { state: "stale", label: `${basis} stale (${age}) · ${activity}` };
   }
 
   moreInfo(entityId) {
@@ -581,6 +613,7 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
       button.textContent = "Unavailable";
       return;
     }
+    const stamp = card.dataset.stamp;
     this._snapshotBusy = true;
     button.disabled = true;
     button.textContent = "Loading…";
@@ -590,16 +623,19 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
       if (!response.ok) throw new Error(`Snapshot returned ${response.status}`);
       const blob = await response.blob();
       if (blob.size < 100) throw new Error("Snapshot was empty");
-      if (!card.isConnected) return;
+      if (!card.isConnected || card.dataset.stamp !== stamp || this._liveCameras.has(entityId)) {
+        button.textContent = "Latest snapshot";
+        return;
+      }
       const url = URL.createObjectURL(blob);
       const previous = this._snapshotPreviews.get(entityId);
       if (previous) URL.revokeObjectURL(previous.url);
-      this._snapshotPreviews.set(entityId, {url, stamp: card.dataset.stamp});
+      this._snapshotPreviews.set(entityId, {url, stamp});
       this.placeSnapshot(card, url);
       const status = card.querySelector(".snapshot-status");
       if (status?.classList.contains("pending")) {
         status.className = "snapshot-status stale";
-        status.title = "Camera online · snapshot loaded · age unknown";
+        status.title = "Stored image loaded · capture time unknown";
       } else {
         status?.classList.remove("down");
       }
@@ -658,6 +694,7 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
       else link.removeAttribute("aria-current");
     }
     if (this._page === "homebase") this.updateStorageView();
+    if (this._page === "cameras") this.updateCameraSnapshots();
     this.observeCameraSnapshots();
   }
 
@@ -686,7 +723,8 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
       this.loadNextVisibleSnapshot();
     });
     for (const card of this.shadowRoot.querySelectorAll(".camera")) {
-      if (!card.querySelector(".camera-preview img") && card.dataset.available === "true") {
+      if (card.dataset.available === "true" &&
+          this._snapshotPreviews.get(card.dataset.entity)?.stamp !== card.dataset.stamp) {
         this._snapshotObserver.observe(card);
       }
     }
