@@ -67,6 +67,23 @@ test("inventory presence and unknown/invalid dates are never called current", ()
   assert.equal(panel.snapshotStatus(camera).state, "down");
 });
 
+test("recent activity does not change snapshot age or hide reported connection loss", () => {
+  const panel = new Panel();
+  const ago = minutes => new Date(Date.now() - minutes * 60 * 1000).toISOString();
+  const camera = {state: "idle", attributes: {
+    snapshot_available: true,
+    snapshot_updated_at: ago(1500),
+    camera_last_activity_at: ago(1),
+  }};
+  assert.equal(panel.snapshotStatus(camera).state, "stale");
+  assert.match(panel.snapshotStatus(camera).label, /recent camera activity/);
+  camera.attributes.camera_reachability = "connection_reported_down";
+  assert.match(panel.snapshotStatus(camera).label, /connection reported down/);
+  camera.attributes.camera_reachability = "recent_activity";
+  camera.attributes.camera_last_activity_at = ago(31);
+  assert.match(panel.snapshotStatus(camera).label, /reachability unverified/);
+});
+
 test("non-admin cannot initiate a roster service call", async () => {
   const panel = new Panel();
   panel._hass = { user: { is_admin: false }, callWS() { throw new Error("must not call"); } };
