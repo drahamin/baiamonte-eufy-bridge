@@ -335,10 +335,10 @@ class BaiamonteEufySecurityPanel extends HTMLElement {
     const observed = Date.parse(camera.attributes?.camera_last_activity_at);
     const activityAge = Date.now() - observed;
     const reachability = camera.attributes?.camera_reachability;
-    const activity = reachability === "active_stream" ? "Live stream active"
-      : reachability === "connection_reported_down" ? "Connection reported down"
-      : activityAge >= 0 && activityAge <= 30 * 60 * 1000 ? "Recent camera activity"
-      : "Reachability unverified";
+    const activity = reachability === "active_stream" ? "live stream active"
+      : reachability === "connection_reported_down" ? "connection reported down"
+      : activityAge >= 0 && activityAge <= 30 * 60 * 1000 ? "recent camera activity"
+      : "reachability unverified";
     if (!available) return { state: "pending", label: `Checking latest snapshot · ${activity}` };
     if (!updatedAt) return { state: "stale", label: `Stored image · capture time unknown · ${activity}` };
     const timestamp = new Date(updatedAt).getTime();
