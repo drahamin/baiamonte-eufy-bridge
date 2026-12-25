@@ -1201,6 +1201,16 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
             }
           });
           if (!exists && !waitingAcknowledge) {
+            // On the standalone floodlight, a reconnect can leave old start
+            // and history commands ahead of the current start. Expiring an
+            // entry doesn't send a packet, so it mustn't use the only send
+            // opportunity from this queue pass.
+            const age = Date.now() - queuedMessage.timestamp;
+            if (this.rawStation.station_sn.startsWith("T8423") && !this.guestCatalogConnection &&
+                age > this.MAX_COMMAND_QUEUE_TIMEOUT) {
+              this.expireQueuedCommand(queuedMessage, age);
+              continue;
+            }
             this._sendCommand(queuedMessage);
             break;
           } else {
@@ -1318,6 +1328,26 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
         }
       }, this.RESEND_NOT_ACKNOWLEDGED_COMMAND);
     }
+  }
+
+  private expireQueuedCommand(message: P2PQueueMessage, age: number): void {
+    if (message.p2pCommand.commandType === CommandType.CMD_PING ||
+        message.p2pCommand.commandType === CommandType.CMD_GET_DEVICE_PING) {
+      return;
+    }
+    rootP2PLogger.warn(`Command aged out from send queue for station ${this.rawStation.station_sn}`, {
+      commandType: message.p2pCommand.commandType,
+      nestedCommandType: message.nestedCommandType,
+      channel: message.p2pCommand.channel,
+      ageing: age,
+      maxAgeing: this.MAX_COMMAND_QUEUE_TIMEOUT,
+    });
+    this.emit("command", {
+      command_type: message.nestedCommandType ?? message.p2pCommand.commandType,
+      channel: message.p2pCommand.channel,
+      return_code: ErrorCode.ERROR_CONNECT_TIMEOUT,
+      customData: message.customData,
+    } as CommandResult);
   }
 
   private async _sendCommand(message: P2PMessageState | P2PQueueMessage): Promise<void> {
@@ -1547,26 +1577,8 @@ export class P2PClientProtocol extends TypedEmitter<P2PClientProtocolEvents> {
         };
         message = messageState;
         this.seqNumber = this._incrementSequence(this.seqNumber);
-      } else if (
-        message.p2pCommand.commandType === CommandType.CMD_PING ||
-        message.p2pCommand.commandType === CommandType.CMD_GET_DEVICE_PING
-      ) {
-        return;
       } else {
-        rootP2PLogger.warn(`Command aged out from send queue for station ${this.rawStation.station_sn}`, {
-          commandType: message.p2pCommand.commandType,
-          nestedCommandType: message.nestedCommandType,
-          channel: message.p2pCommand.channel,
-          ageing: ageing,
-          maxAgeing: this.MAX_COMMAND_QUEUE_TIMEOUT,
-        });
-        this.emit("command", {
-          command_type:
-            message.nestedCommandType !== undefined ? message.nestedCommandType : message.p2pCommand.commandType,
-          channel: message.p2pCommand.channel,
-          return_code: ErrorCode.ERROR_CONNECT_TIMEOUT,
-          customData: message.customData,
-        } as CommandResult);
+        this.expireQueuedCommand(message, ageing);
         return;
       }
     } else {

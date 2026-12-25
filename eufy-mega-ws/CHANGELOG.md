@@ -1,3 +1,9 @@
+## 1.6.234 — Unblock standalone floodlight capture after reconnect
+
+Skip expired T8423 queue entries without consuming the dispatch slot for the
+next valid command. Keep acknowledgement ordering, timeouts and Guest behavior
+unchanged.
+
 ## 1.6.233 — Refuse redirects on the regional Guest event lookup; drop node-schedule
 
 The ordinary regional event-list request followed redirects, unlike the one-shot probe and the other security-gateway calls. Reject them for this route and treat any 3xx status as a rejection, even with a success body, so a redirect cannot carry the signed body or auth token to another host. A redirect is also final before the identity-recovery decision: a 3xx that carries a retryable vendor code is not resent. Redirect rejection is a separate option from the single-attempt flag, so the ordinary lookup keeps its one identity-recovery retry. The probe, request fields, account and results are unchanged.
