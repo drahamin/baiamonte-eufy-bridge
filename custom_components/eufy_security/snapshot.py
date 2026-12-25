@@ -222,7 +222,15 @@ def enhance_dashboard_snapshot(content: bytes) -> bytes:
         output = BytesIO()
         image.save(output, format="JPEG", quality=91, optimize=True, progressive=True)
         result = output.getvalue()
-        return result if is_valid_snapshot(result) else content
+        if not is_valid_snapshot(result):
+            return content
+        if mean < 58:
+            # Night frames can have a few bright highlights or a timestamp over
+            # a dark scene. Auto-contrast must not make the saved view darker.
+            with Image.open(BytesIO(result)) as enhanced:
+                if ImageStat.Stat(enhanced.convert("L")).mean[0] < mean:
+                    return content
+        return result
     except (OSError, TypeError, ValueError):
         return content
 
@@ -262,11 +270,15 @@ def snapshot_needs_recovery(
 BATTERY_CAMERA_FIELDS = frozenset({"battery", "batteryLow", "batteryTemperature", "powerSource"})
 
 
+def _battery_snapshot_camera(properties: dict, metadata: dict | None) -> bool:
+    return not BATTERY_CAMERA_FIELDS.isdisjoint(properties) or not BATTERY_CAMERA_FIELDS.isdisjoint(metadata or {})
+
+
 def snapshot_capture_interval(properties: dict, metadata: dict | None = None) -> timedelta:
-    """Use the battery interval for solar cameras and cameras with battery telemetry."""
-    if BATTERY_CAMERA_FIELDS.intersection(properties) or BATTERY_CAMERA_FIELDS.intersection(metadata or {}):
+    """Allow quieter mains cameras to provide newer stills without waking batteries more often."""
+    if _battery_snapshot_camera(properties, metadata):
         return timedelta(hours=6)
-    return timedelta(hours=1)
+    return timedelta(minutes=30)
 
 
 def snapshot_is_small_motion_cover(content: object, source: object) -> bool:
@@ -281,7 +293,7 @@ def snapshot_is_small_motion_cover(content: object, source: object) -> bool:
 
 def background_capture_has_power(properties: dict, metadata: dict | None = None) -> bool:
     """Require a known charge above 60% before waking a battery camera."""
-    if snapshot_capture_interval(properties, metadata) == timedelta(hours=1):
+    if not _battery_snapshot_camera(properties, metadata):
         return True
     value = properties.get("battery")
     if isinstance(value, bool):
