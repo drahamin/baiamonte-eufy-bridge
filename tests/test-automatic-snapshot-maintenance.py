@@ -51,7 +51,7 @@ def test_attempt_cap_cooldown_and_oldest_first_keep_failed_cameras_from_starving
     async def exercise():
         run,owner,add,calls,clock,api=harness()
         for i in range(6):add(str(i),hours=30-i,result=ValueError('bad frame') if i==0 else False)
-        add('fresh',hours=0.5,result=True)
+        add('fresh',hours=0.25,result=True)
         add('retired',hours=99,present=False)
         add('offline',hours=99,connected=False)
         result=await run(owner)
@@ -234,15 +234,15 @@ def test_small_event_cover_gets_one_slot_and_an_eighteen_hour_cooldown():
         for serial in ('old-a', 'old-b', 'old-c'):
             add(serial, hours=25, result=True)
         add('cover-a', hours=0.25, source='small_cover')
-        add('cover-b', hours=0.5, source='small_cover')
-        add('already-hd', hours=0.5)
+        add('cover-b', hours=0.4, source='small_cover')
+        add('already-hd', hours=0.4)
         await run(owner)
         assert calls == [('old-a', False), ('old-b', False), ('cover-b', False, True)]
-        clock[0] += 1800
+        clock[0] += 1200
         await run(owner)
         assert calls[-2:] == [('old-c', False), ('cover-a', False, True)]
         count = len(calls)
-        clock[0] += 1700
+        clock[0] += 500
         await run(owner)
         assert calls[count:] == []
 
@@ -269,8 +269,8 @@ def test_snapshot_quality_detection_checks_pixels_and_keeps_portrait_or_video_un
 def test_recent_saved_stills_count_toward_the_power_source_interval():
     async def exercise():
         run, owner, add, calls, *_ = harness()
-        add("wired-due", hours=1.1, source="scheduled_live_capture", result=True)
-        add("wired-saved", hours=0.9)
+        add("wired-due", hours=0.6, source="scheduled_live_capture", result=True)
+        add("wired-saved", hours=0.4)
         add("battery-saved", hours=5.9).properties["battery"] = 80
         add("battery-due", hours=6.1, result=True).properties["battery"] = 80
         assert (await run(owner))["captured"] == 2
@@ -315,7 +315,7 @@ def test_unreachable_cameras_without_images_do_not_fill_the_still_batch():
         for index in range(3):
             add(f"no-still-{index}", source="push_cache")
         add("dated-still", hours=72, result=True)
-        add("small-cover", hours=0.5, source="small_cover")
+        add("small-cover", hours=0.4, source="small_cover")
         assert (await run(owner))["captured"] == 1
         assert calls == [("no-still-0", False), ("dated-still", False), ("small-cover", False, True)]
 
