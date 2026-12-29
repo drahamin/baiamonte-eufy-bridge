@@ -103,6 +103,7 @@ class MessageField(Enum):
     EVENTS = "events"
     SERIAL_NUMBERS = "serialNumbers"
     START_DATE = "startDate"
+    PAGINATE_DAY = "paginateDay"
     END_DATE = "endDate"
     EVENT_TYPE = "eventType"
     DETECTION_TYPE = "detectionType"

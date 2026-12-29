@@ -1,3 +1,7 @@
+## 1.6.235 — Page explicit HomeBase 3 recording days
+
+For an explicit configured HomeBase 3 recording date, continue a capped history read using the existing authenticated station table route and descending record IDs. Reject stalled, over-budget, or refused reads without presenting partial rows as a complete day.
+
 ## 1.6.234 — Unblock standalone floodlight capture after reconnect
 
 Skip expired T8423 queue entries without consuming the dispatch slot for the

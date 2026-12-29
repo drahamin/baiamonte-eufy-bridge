@@ -257,7 +257,18 @@ export class Station extends TypedEmitter<StationEvents> {
   private mediaOnly = false;
   private mediaStations = new Map<number, Station>();
   private databaseReadWatchdog?: DatabaseReadWatchdog;
-  private s380HistoryRead?: { primary: string; fallback: string; timer: NodeJS.Timeout };
+  private s380HistoryRead?: {
+    primary: string;
+    fallback: string;
+    timer: NodeJS.Timeout;
+    day?: {
+      date: string;
+      cursor: number;
+      pages: number;
+      rows: Map<number, DatabaseQueryLocal>;
+      next: (cursor: number) => void;
+    };
+  };
   private mediaStartupTimers = new Map<number, NodeJS.Timeout>();
   private mediaOptions: { ipAddress?: string; enableEmbeddedPKCS1Support: boolean };
   private mediaStreamTimeouts: StreamTimeoutOptions = {};
@@ -366,20 +377,7 @@ export class Station extends TypedEmitter<StationEvents> {
     this.p2pSession.on("database query aic events", (returnCode, data) =>
       this.onDatabaseQueryAicEvents(returnCode, data)
     );
-    this.p2pSession.on("database query local", (returnCode, data, transaction, combined) => {
-      const read = this.s380HistoryRead;
-      if (read) {
-        if (combined ? String(transaction) !== read.fallback :
-          transaction != null && String(transaction) !== read.primary) {
-          rootHTTPLogger.info("Ignoring S380 history reply with unmatched transaction", { combined });
-          return;
-        }
-        if (returnCode !== 0 && !combined) return; // Let the bounded alternate request try the hub.
-        clearTimeout(read.timer);
-        this.s380HistoryRead = undefined;
-      } else if (combined) return; // Unsolicited or expired combined history.
-      this.onDatabaseQueryLocal(returnCode, data);
-    });
+    this.p2pSession.on("database query local", (...reply) => this.onLocalHistoryReply(...reply));
     this.p2pSession.on("database query by date", (returnCode, data) => this.onDatabaseQueryByDate(returnCode, data));
     this.p2pSession.on("database count by date", (returnCode, data) => this.onDatabaseCountByDate(returnCode, data));
     this.p2pSession.on("database delete", (returnCode, failedIds) => this.onDatabaseDelete(returnCode, failedIds));
@@ -16413,7 +16411,8 @@ export class Station extends TypedEmitter<StationEvents> {
     endDate: Date,
     eventType: FilterEventType = 0,
     detectionType: FilterDetectType = 0,
-    storageType: FilterStorageType = 0
+    storageType: FilterStorageType = 0,
+    paginateDay = false
   ): void {
     const commandData: CommandData = {
       name: CommandName.StationDatabaseQueryLocal,
@@ -16460,9 +16459,34 @@ export class Station extends TypedEmitter<StationEvents> {
     const channel = this.isStationHomeBasePro() || s380History ? Station.CHANNEL : 0;
     const transaction = String(Date.now());
     if (s380History) {
-      const fallback = String(Date.now() + 1);
-      const sendFallback = () => {
-        if (!this.s380HistoryRead || this.s380HistoryRead.primary !== transaction) return;
+      const fallback = String(Number(transaction) + 1);
+      const paged = paginateDay && format(startDate, "YYYYMMDD") === format(endDate, "YYYYMMDD");
+      if (paged) {
+        const member = this.rawStation.member;
+        const userId = this.api.getPersistentData()?.user_id;
+        if (!userId || userId !== member?.admin_user_id || member.member_type === 2) {
+          throw new NotSupportedError("Paged station history requires the signed-in HomeBase owner");
+        }
+      }
+      const followingDay = new Date(endDate.getTime());
+      followingDay.setDate(followingDay.getDate() + 1);
+      const sendFallback = (cursor = 0) => {
+        const read = this.s380HistoryRead;
+        if (!read || read.primary !== transaction) return;
+        if (!paged || !read.day?.pages) {
+          clearTimeout(read.timer);
+          read.timer = setTimeout(() => {
+            this.s380HistoryRead = undefined;
+            rootHTTPLogger.info("S380 saved history did not answer", { stationConnected: this.isConnected() });
+            this.emit("database query local", this, DatabaseReturnCode.ERROR_DB_NOT_READY, []);
+          }, 16_000);
+          read.timer.unref?.();
+        }
+        if (read.day) {
+          read.day.cursor = cursor;
+          read.day.pages++;
+          read.fallback = String(Number(transaction) + read.day.pages);
+        }
         if (this.isConnected()) {
           rootHTTPLogger.info("Retrying S380 saved history on the hub table route");
           this.p2pSession.sendCommandWithStringPayload(
@@ -16477,10 +16501,12 @@ export class Station extends TypedEmitter<StationEvents> {
                 payload: {
                   cmd: CommandType.CMD_DATABASE_QUERY_COMBINATION_WITH_AI,
                   table: "history_record_info",
-                  transaction: fallback,
+                  transaction: read.fallback,
                   payload: {
-                    count: 100, start_date: format(startDate, "YYYYMMDD"), end_date: format(endDate, "YYYYMMDD"),
-                    start_id: 0, end_id: 1, flag: 0, need_ai: 1, res_unzip: 1,
+                    count: paged ? 50 : 100,
+                    start_date: format(startDate, "YYYYMMDD"),
+                    end_date: format(paged ? followingDay : endDate, "YYYYMMDD"),
+                    start_id: cursor, end_id: 1, flag: 0, need_ai: 1, res_unzip: 1,
                     update_time: "0", start_time: "0", alarm_id: "",
                   },
                 },
@@ -16489,17 +16515,13 @@ export class Station extends TypedEmitter<StationEvents> {
             { command: commandData }
           );
         }
-        if (!this.s380HistoryRead || this.s380HistoryRead.primary !== transaction) return;
-        this.s380HistoryRead.timer = setTimeout(() => {
-          this.s380HistoryRead = undefined;
-          rootHTTPLogger.info("S380 saved history did not answer", { stationConnected: this.isConnected() });
-          this.emit("database query local", this, DatabaseReturnCode.ERROR_DB_NOT_READY, []);
-        }, 16_000);
-        this.s380HistoryRead.timer.unref?.();
       };
-      const timer = setTimeout(sendFallback, 10_000);
+      const timer = setTimeout(() => sendFallback(), 10_000);
       timer.unref?.();
-      this.s380HistoryRead = { primary: transaction, fallback, timer };
+      this.s380HistoryRead = {
+        primary: transaction, fallback, timer,
+        day: paged ? { date: format(startDate, "YYYYMMDD"), cursor: 0, pages: 0, rows: new Map(), next: sendFallback } : undefined,
+      };
     }
     // The standalone T8171/T817L app route also uses a zero cursor for a date-filtered read.
     // Protocol corroboration: mscodemonkey/eufy-mega-security first-party-ppcs.ts.
@@ -16731,6 +16753,48 @@ export class Station extends TypedEmitter<StationEvents> {
   /** Publish a Mega event-data result through the same station event as the P2P fallback. */
   public publishDatabaseQueryAicEvents(returnCode: DatabaseReturnCode, data: AicEventData): void {
     this.onDatabaseQueryAicEvents(returnCode, data);
+  }
+
+  private onLocalHistoryReply(
+    returnCode: DatabaseReturnCode, data: DatabaseQueryLocal[], transaction?: string | number, combined?: boolean,
+  ): void {
+    const read = this.s380HistoryRead;
+    if (read) {
+      if (combined ? String(transaction) !== read.fallback :
+        (read.day && read.day.pages > 0) || (transaction != null && String(transaction) !== read.primary)) {
+        rootHTTPLogger.info("Ignoring S380 history reply with unmatched transaction", { combined });
+        return;
+      }
+      if (returnCode !== 0 && !combined && !read.day) return; // Preserve the existing fallback for ordinary reads.
+      if (!combined && read.day && data.length >= 20) {
+        read.day.next(0);
+        return;
+      }
+      if (combined && read.day && returnCode === 0) {
+        const day = read.day;
+        const ids = data.map((row) => Number(row.record_id));
+        const oldest = Math.min(...ids);
+        const valid = ids.every((id) => Number.isSafeInteger(id) && id > 0 && (!day.cursor || id <= day.cursor));
+        if (!valid || data.length > 50 || (data.length === 50 && day.cursor && oldest >= day.cursor)) {
+          returnCode = DatabaseReturnCode.ERROR_DB_NOT_READY;
+        } else {
+          for (const row of data) day.rows.set(Number(row.record_id), row);
+          if (data.length === 50 && day.pages < 8) {
+            day.next(oldest);
+            return;
+          }
+          if (data.length === 50) returnCode = DatabaseReturnCode.ERROR_DB_NOT_READY;
+          else data = Array.from(day.rows.values());
+        }
+      }
+      if (read.day && returnCode === DatabaseReturnCode.SUCCESSFUL) {
+        data = data.filter((row) => row.history?.start_time &&
+          format(row.history.start_time, "YYYYMMDD") === read.day!.date);
+      }
+      clearTimeout(read.timer);
+      this.s380HistoryRead = undefined;
+    } else if (combined) return; // Unsolicited or expired combined history.
+    this.onDatabaseQueryLocal(returnCode, read?.day && returnCode !== 0 ? [] : data);
   }
 
   private onDatabaseQueryLocal(returnCode: DatabaseReturnCode, data: Array<DatabaseQueryLocal>): void {

@@ -144,7 +144,7 @@ def test_exact_day_homebase_request_targets_only_the_selected_s380_and_skips_aic
             _pro_evidence_lock=asyncio.Lock(), _homebase_rosters={})
         coordinator.search_evidence = MethodType(search, coordinator)
         result = await read(coordinator, station_serial="hub", recording_date=date(2026, 12, 10))
-        hub.database_query_local.assert_awaited_once_with(["a"], "20261210", "20261210")
+        hub.database_query_local.assert_awaited_once_with(["a"], "20261210", "20261210", paginate_day=True)
         hub.database_query_aic_events.assert_not_awaited()
         other.database_query_aic_events.assert_not_awaited()
         assert result["recordings"] == [] and result["warnings"] == []
