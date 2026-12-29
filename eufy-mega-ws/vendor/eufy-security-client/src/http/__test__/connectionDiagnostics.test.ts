@@ -102,3 +102,47 @@ it("tries the alternate S380 hub table once and emits unavailable when both read
     jest.useRealTimers();
   }
 });
+
+it.each([false, true])("paginates an explicit S380 day and never returns a stalled partial day (stalled=%s)", (stalled) => {
+  jest.useFakeTimers();
+  const station = Object.create(Station.prototype) as any;
+  station.rawStation = { station_sn: "T8030TEST", device_type: 18, member: { admin_user_id: "synthetic-account" } };
+  station.getModel = () => "T8030";
+  station.hasCommand = () => true;
+  station.isConnected = () => true;
+  station.onDatabaseQueryLocal = jest.fn();
+  station.api = { getPersistentData: () => ({ user_id: "synthetic-account" }) };
+  station.p2pSession = { sendCommandWithStringPayload: jest.fn() };
+  const day = new Date(2026, 11, 29);
+  const row = (id: number, date = day) => ({ record_id: id, history: { start_time: date } });
+  const sent = () => JSON.parse(station.p2pSession.sendCommandWithStringPayload.mock.lastCall[0].value).payload;
+  try {
+    station.api.getPersistentData = () => ({ user_id: "different-account" });
+    expect(() => station.databaseQueryLocal(["SYNTHETIC_CHILD"], day, day, 0, 0, 0, true)).toThrow("signed-in HomeBase owner");
+    expect(station.p2pSession.sendCommandWithStringPayload).not.toHaveBeenCalled();
+    station.api.getPersistentData = () => ({ user_id: "synthetic-account" });
+    station.databaseQueryLocal(["SYNTHETIC_CHILD"], day, day, 0, 0, 0, true);
+    const primary = sent();
+    station.onLocalHistoryReply(0, Array.from({ length: 20 }, (_, i) => row(82 - i)), primary.transaction, false);
+    const first = sent();
+    expect(first).toMatchObject({
+      cmd: 10011,
+      payload: { count: 50, start_date: "20261229", end_date: "20261230", start_id: 0 },
+    });
+    const rows = Array.from({ length: 50 }, (_, i) => row(82 - i));
+    station.onLocalHistoryReply(0, rows, first.transaction, true);
+    const second = sent();
+    expect(second.payload.start_id).toBe(33);
+    expect(second.transaction).not.toBe(first.transaction);
+    station.onLocalHistoryReply(0, rows, first.transaction, true); // Late reply to the previous page.
+    expect(station.onDatabaseQueryLocal).not.toHaveBeenCalled();
+    station.onLocalHistoryReply(0, stalled ? rows : [row(33), row(32), row(31, new Date(2026, 11, 28))], second.transaction, true);
+    expect(station.onDatabaseQueryLocal).toHaveBeenCalledTimes(1);
+    expect(station.onDatabaseQueryLocal).toHaveBeenCalledWith(
+      stalled ? -1100 : 0,
+      stalled ? [] : [...rows, row(32)],
+    );
+  } finally {
+    jest.useRealTimers();
+  }
+});

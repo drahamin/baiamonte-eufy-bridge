@@ -693,6 +693,8 @@ class ApiClient:
         event_type: int = 0,
         detection_type: int = 0,
         storage_type: int = 0,
+        *,
+        paginate_day: bool = False,
     ) -> None:
         """Ask a compatible HomeBase for detailed local record metadata."""
         await self._send_message_get_response(
@@ -705,6 +707,7 @@ class ApiClient:
                 event_type=event_type,
                 detection_type=detection_type,
                 storage_type=storage_type,
+                paginate_day=True if paginate_day else None,
             )
         )
 

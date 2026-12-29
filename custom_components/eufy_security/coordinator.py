@@ -524,12 +524,14 @@ class EufySecurityDataUpdateCoordinator(DataUpdateCoordinator):
                         return [], station.model, f"{station.model} local: no assigned cameras in bridge inventory"
                     return [], None, None
                 local_timeout = 30 if station.model == "T8030" else 15
+                page_day = {"paginate_day": True} if recording_date and station.model == "T8030" else {}
                 try:
                     async with semaphore, asyncio.timeout(local_timeout):
                         raw = await station.database_query_local(
                             serial_numbers,
                             (recording_date or start).strftime("%Y%m%d"),
                             (recording_date or end).strftime("%Y%m%d"),
+                            **page_day,
                         )
                     station_events = []
                     for record in raw:

@@ -38,6 +38,7 @@ class OutgoingMessageToParameter(Enum):
     count = "count"
     serialNumbers = "serial_numbers"
     startDate = "start_date"
+    paginateDay = "paginate_day"
     endDate = "end_date"
     eventType = "event_type"
     detectionType = "detection_type"
@@ -244,6 +245,7 @@ class OutgoingMessageType(Enum):
         MessageField.DOMAIN: EventSourceType.station,
         MessageField.SERIAL_NUMBERS: None,
         MessageField.START_DATE: None,
+        MessageField.PAGINATE_DAY: None,
         MessageField.END_DATE: None,
         MessageField.EVENT_TYPE: None,
         MessageField.DETECTION_TYPE: None,
@@ -283,7 +285,7 @@ class OutgoingMessage:
             except KeyError:
                 pass
 
-        for optional in (MessageField.START_ATTEMPT, MessageField.EXCLUSIVE):
+        for optional in (MessageField.START_ATTEMPT, MessageField.EXCLUSIVE, MessageField.PAGINATE_DAY):
             if self._message.get(optional.value) is None:
                 self._message.pop(optional.value, None)
 

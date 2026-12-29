@@ -113,6 +113,7 @@ export interface IncomingCommandDatabaseQueryLocal extends IncomingCommandStatio
   eventType?: FilterEventType;
   detectionType?: FilterDetectType;
   storageType?: FilterStorageType;
+  paginateDay?: boolean;
 }
 
 export interface IncomingCommandDatabaseQueryByDate extends IncomingCommandStationBase {

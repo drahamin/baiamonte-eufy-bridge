@@ -305,6 +305,8 @@ class Station(Product):
         event_type: int = 0,
         detection_type: int = 0,
         storage_type: int = 0,
+        *,
+        paginate_day: bool = False,
     ) -> list[dict]:
         """Return detailed local recording metadata from this HomeBase."""
         if not ({"database_query_local", "stationDatabaseQueryLocal"} & set(self.commands)):
@@ -321,6 +323,7 @@ class Station(Product):
                 event_type,
                 detection_type,
                 storage_type,
+                **({"paginate_day": True} if paginate_day else {}),
             )
             return await asyncio.wait_for(self._database_query_local_future, timeout=45)
         finally:

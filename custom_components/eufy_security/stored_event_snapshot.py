@@ -17,6 +17,8 @@ _LOGGER = logging.getLogger(__name__)
 _ACTIVITY_WINDOW = timedelta(minutes=30)
 _THUMBNAIL_READ_DELAYS = (2, 18)
 _STATION_COOLDOWN_SECONDS = 45
+_PENDING_LIMIT = 16
+_PENDING_MAX_AGE = timedelta(minutes=3)
 
 
 def camera_reachability(camera, streaming: bool) -> str:
@@ -40,6 +42,7 @@ class SavedEventSnapshotRefresh:
     def __init__(self, coordinator) -> None:
         self._coordinator = coordinator
         self._task: asyncio.Task | None = None
+        self._pending: dict[str, tuple] = {}
         self._last_station: dict[str, float] = {}
 
     def detected(self, camera) -> None:
@@ -53,24 +56,45 @@ class SavedEventSnapshotRefresh:
             or station.model not in {"T8030", "T9000"}
             or camera.properties.get("guestSavedImage") is True
             or not coordinator.available
-            or (self._task is not None and not self._task.done())
         ):
             return
-        now = coordinator.hass.loop.time()
-        if now - self._last_station.get(station.serial_no, float("-inf")) < _STATION_COOLDOWN_SECONDS:
-            return
-        self._last_station = {
-            serial: observed for serial, observed in self._last_station.items()
-            if now - observed < _STATION_COOLDOWN_SECONDS
-        }
-        self._last_station[station.serial_no] = now
-        self._task = coordinator.hass.async_create_background_task(
-            self._refresh(camera, station, camera.last_detection_at),
-            "eufy_saved_event_snapshot",
-        )
+        self._pending.pop(camera.serial_no, None)
+        if len(self._pending) >= _PENDING_LIMIT:
+            self._pending.pop(next(iter(self._pending)))
+        self._pending[camera.serial_no] = (camera, station, camera.last_detection_at)
+        if self._task is None or self._task.done():
+            self._task = coordinator.hass.async_create_background_task(
+                self._drain(), "eufy_saved_event_snapshot",
+            )
+
+    async def _drain(self) -> None:
+        clock = self._coordinator.hass.loop.time
+        while self._pending:
+            serial = min(self._pending, key=lambda key: self._last_station.get(
+                self._pending[key][1].serial_no, float("-inf"),
+            ))
+            camera, station, detected_at = self._pending[serial]
+            now = clock()
+            if datetime.now(timezone.utc) - detected_at > _PENDING_MAX_AGE:
+                self._pending.pop(serial)
+                continue
+            cooldown = _STATION_COOLDOWN_SECONDS - (now - self._last_station.get(
+                station.serial_no, float("-inf"),
+            ))
+            if cooldown > 0:
+                await asyncio.sleep(min(cooldown, 2))
+                continue
+            self._pending.pop(serial)
+            self._last_station = {
+                key: observed for key, observed in self._last_station.items()
+                if now - observed < _STATION_COOLDOWN_SECONDS
+            }
+            self._last_station[station.serial_no] = now
+            await self._refresh(camera, station, detected_at)
 
     async def close(self) -> None:
         self._coordinator._api.camera_detection_listener = None
+        self._pending.clear()
         if self._task is not None:
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
@@ -81,11 +105,13 @@ class SavedEventSnapshotRefresh:
         for delay in _THUMBNAIL_READ_DELAYS:
             await asyncio.sleep(delay)
             lock = coordinator._snapshot_refresh_lock
-            if lock.locked() or not self._can_read(camera, station):
+            if not self._can_read(camera, station):
                 continue
             try:
-                async with lock, asyncio.timeout(85):
-                    if await self._read_thumbnail(camera, station, detected_at):
+                async with asyncio.timeout(85), lock:
+                    if datetime.now(timezone.utc) - detected_at > _PENDING_MAX_AGE:
+                        return
+                    if self._can_read(camera, station) and await self._read_thumbnail(camera, station, detected_at):
                         return
             except (ValueError, RuntimeError, TimeoutError, FailedCommandException,
                     WebSocketConnectionException, aiohttp.ClientError):

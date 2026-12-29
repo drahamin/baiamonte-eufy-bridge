@@ -94,8 +94,9 @@ def test_delayed_cover_retries_and_publishes_original_capture_time(monkeypatch):
         assert camera.properties["picture"]["data"] == FRAME
         owner._schedule_snapshot_cache_write.assert_called_once()
         refresh.detected(camera)
-        assert refresh._task.done()
+        assert "yard" in refresh._pending
         await refresh.close()
+        assert not refresh._pending
 
     asyncio.run(exercise())
 
@@ -165,3 +166,21 @@ def test_activity_is_independent_of_snapshot_and_preserves_connection_loss():
     camera.last_detection_at -= timedelta(hours=1)
     assert reachability(camera, False) == "unknown"
     assert reachability(camera, True) == "active_stream"
+
+
+def test_busy_maintenance_does_not_consume_detection_retries(monkeypatch):
+    monkeypatch.setitem(namespace, "_THUMBNAIL_READ_DELAYS", (0, 0))
+
+    async def exercise():
+        refresh, owner, camera, _, _, _, _ = setup()
+        lock = owner._snapshot_refresh_lock
+        async with lock:
+            refresh.detected(camera)
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            owner.search_evidence.assert_not_awaited()
+        await refresh._task
+        owner.search_evidence.assert_awaited_once()
+        owner.evidence_thumbnail.assert_awaited_once_with("event")
+
+    asyncio.run(exercise())

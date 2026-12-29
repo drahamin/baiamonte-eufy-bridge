@@ -1,3 +1,7 @@
+## 9.6.108 — Keep saved-event refreshes pending and minimize diagnostics
+
+Queue the latest pending detection per camera while saved media is busy. Preserve the existing session and cooldown limits. Export only allowlisted numeric and boolean settings in diagnostics. Request bounded HomeBase 3 paging for explicit recording dates.
+
 ## 9.6.107 — Refresh saved HomeBase event stills and show recent camera activity
 
 After a real camera detection or ring, allow a bounded read of the exact camera’s stored HomeBase thumbnail with one retry while it becomes available. Keep live capture schedules and Guest permissions unchanged. Show recent camera activity separately from snapshot age and explicit connection loss.

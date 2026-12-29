@@ -279,6 +279,7 @@ export class StationMessageHandler {
             eventType,
             detectionType,
             storageType,
+            (message as IncomingCommandDatabaseQueryLocal).paginateDay === true,
           );
           return { async: true };
         } else {

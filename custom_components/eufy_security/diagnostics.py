@@ -7,21 +7,21 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.redact import async_redact_data
 
 from .const import COORDINATOR, DOMAIN, VERSION
 
-TO_REDACT = {
-    "host",
-    "rtsp_server_address",
-    "captcha_id",
-    "captcha_img",
-    "captcha_input",
-    "mfa_input",
-    "serialNumber",
-    "serial_number",
-    "live_diagnostic_camera",
-}
+# Only these settings are useful in a public diagnostic. Copying arbitrary
+# config values can leak credentials or identifiers embedded in other fields.
+_BOOLEAN_SETTINGS = {"s380_person_from_record"}
+_NUMERIC_SETTINGS = {"port", "dashboard_port", "sync_interval"}
+
+
+def _safe_settings(settings: dict[str, Any]) -> dict[str, int | bool]:
+    return {
+        key: value for key, value in settings.items()
+        if (key in _BOOLEAN_SETTINGS and type(value) is bool)
+        or (key in _NUMERIC_SETTINGS and type(value) is int)
+    }
 
 
 def _model_counts(products: dict[str, Any] | None) -> dict[str, int]:
@@ -46,8 +46,8 @@ async def async_get_config_entry_diagnostics(
         "integration": {
             "version": VERSION,
             "entry_version": config_entry.version,
-            "data": async_redact_data(dict(config_entry.data), TO_REDACT),
-            "options": async_redact_data(dict(config_entry.options), TO_REDACT),
+            "data": _safe_settings(config_entry.data),
+            "options": _safe_settings(config_entry.options),
             "websocket_available": coordinator.available,
             "dashboard_error_type": coordinator.last_bridge_error,
         },
