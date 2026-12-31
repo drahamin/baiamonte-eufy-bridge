@@ -974,7 +974,7 @@ def make_owned_preview_fixture():
         _cancel_pending_stream_stop=Mock(), _stop_hass_streaming=AsyncMock(),
         async_write_ha_state=Mock(),
     )
-    for name in ("_is_c31_on_pro", "_is_direct_live_on_pro", "_supports_owned_preview",
+    for name in ("_is_c31_on_pro", "_is_direct_live_on_pro", "_is_owned_east_360", "_supports_owned_preview",
                  "_current_owned_preview", "_start_owned_preview", "_stop_owned_preview"):
         node = next(node for node in ast.walk(ast.parse((ROOT / "custom_components/eufy_security/camera.py").read_text()))
                     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name)
@@ -1436,5 +1436,41 @@ def test_owned_preview_admits_only_verified_direct_homebase_models(model, statio
             with pytest.raises(ValueError, match="unavailable"):
                 await camera._start_owned_preview("admin", "a" * 32)
             camera._start_livestream.assert_not_awaited()
+
+    asyncio.run(exercise())
+
+
+def test_owned_east_360_preview_is_exact_and_cancels_before_a_queued_start():
+    async def exercise():
+        camera = make_owned_preview_fixture()
+        camera.entity_id = "camera.east_360"
+        camera.product.model = "T8423"
+        camera.product.serial_no = "fixture"
+        assert camera._supports_owned_preview() is False
+        camera.product.properties["stationSerialNumber"] = "fixture"
+        assert camera._supports_owned_preview() is True
+        camera.entity_id = "camera.west_360"
+        assert camera._supports_owned_preview() is False
+        camera.entity_id = "camera.east_360"
+
+        waiting = asyncio.Event()
+        admission = asyncio.Event()
+        dispatch = AsyncMock()
+
+        async def start_livestream(**kwargs):
+            waiting.set()
+            await admission.wait()
+            await dispatch(**kwargs)
+
+        camera._start_livestream = start_livestream
+        attempt = "a" * 32
+        task = asyncio.create_task(camera._start_owned_preview("owner", attempt))
+        await waiting.wait()
+        await camera._stop_owned_preview("owner", attempt)
+        admission.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        dispatch.assert_not_called()
+        assert camera._current_owned_preview() is None
 
     asyncio.run(exercise())

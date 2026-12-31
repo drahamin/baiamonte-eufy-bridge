@@ -747,8 +747,16 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         station = self.coordinator.stations.get(self.product.properties.get("stationSerialNumber"))
         return station is not None and str(station.model).upper() == "T9000"
 
+    def _is_owned_east_360(self) -> bool:
+        """Limit standalone owned previews to the verified East 360 station."""
+        return (
+            getattr(self, "entity_id", None) == "camera.east_360"
+            and self.product.model == "T8423"
+            and self.product.properties.get("stationSerialNumber") == self.product.serial_no
+        )
+
     def _supports_owned_preview(self) -> bool:
-        return self._is_direct_live_on_pro() or (
+        return self._is_owned_east_360() or self._is_direct_live_on_pro() or (
             self._is_c31_on_pro() and self.product.api.queued_c31_livestream
         )
 
@@ -889,7 +897,10 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
                             started = await self.product.start_livestream(on_admitted=on_admitted)
                         else:
                             started = await self.product.start_livestream(on_admitted=on_admitted, attempt_id=attempt_id)
-                    elif attempt_id is not None and self._is_direct_live_on_pro():
+                    elif attempt_id is not None and (
+                        self._is_direct_live_on_pro()
+                        or (self.product.model == "T8423" and self._is_owned_east_360())
+                    ):
                         started = await self.product.start_livestream(direct_attempt=attempt_id)
                     elif single_attempt:
                         started = await self.product.start_livestream(single_attempt=True)
