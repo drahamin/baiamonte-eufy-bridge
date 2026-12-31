@@ -264,7 +264,7 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         owner = self._current_owned_preview() if getattr(self, "_owned_preview", None) else None
         if owner is not None and request.query.get("attempt_id") != owner[0][1]:
             raise ServiceValidationError("Camera preview is already reserved")
-        if owner is not None and (self._is_t8173_on_pro() or self._is_c31_on_pro()):
+        if owner is not None and (self._is_direct_live_on_pro() or self._is_c31_on_pro()):
             return await self._async_direct_preview(request, owner)
         stream_source = await self.stream_source()
         if stream_source is None:
@@ -414,6 +414,7 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
                 "capture" if "live_capture" in str(snapshot_source) else "event_record"
             ),
             "native_rtsp_live_ready": native_rtsp_ready,
+            "owned_live_preview": self._supports_owned_preview(),
             "snapshot_available": snapshot is not None,
             "snapshot_refresh_managed": bool(getattr(self.coordinator, "snapshot_refresh_managed", False)),
             "snapshot_refresh_needed": snapshot_needs_recovery(
@@ -740,11 +741,16 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         station = self.coordinator.stations.get(self.product.properties.get("stationSerialNumber"))
         return station is not None and str(station.model).upper().startswith("T9000")
 
-    def _is_t8173_on_pro(self) -> bool:
-        if getattr(self.product, "model", None) != "T8173":
+    def _is_direct_live_on_pro(self) -> bool:
+        if getattr(self.product, "model", None) not in {"T8173", "T8417", "T8419"}:
             return False
         station = self.coordinator.stations.get(self.product.properties.get("stationSerialNumber"))
         return station is not None and str(station.model).upper() == "T9000"
+
+    def _supports_owned_preview(self) -> bool:
+        return self._is_direct_live_on_pro() or (
+            self._is_c31_on_pro() and self.product.api.queued_c31_livestream
+        )
 
     def _current_owned_preview(self):
         owner = self._owned_preview
@@ -755,9 +761,7 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
         return owner
 
     async def _start_owned_preview(self, user_id: str, attempt_id: str) -> None:
-        if not (self._is_c31_on_pro() and self.product.api.queued_c31_livestream) and not (
-            getattr(self.product, "model", None) == "T8173" and self._is_t8173_on_pro()
-        ):
+        if not self._supports_owned_preview():
             raise ServiceValidationError("Owned preview is unavailable for this camera")
         identity = (user_id, attempt_id)
         now = asyncio.get_running_loop().time()
@@ -778,9 +782,7 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
             raise
 
     async def _stop_owned_preview(self, user_id: str, attempt_id: str) -> None:
-        if not (self._is_c31_on_pro() and self.product.api.queued_c31_livestream) and not (
-            getattr(self.product, "model", None) == "T8173" and self._is_t8173_on_pro()
-        ):
+        if not self._supports_owned_preview():
             return
         identity = (user_id, attempt_id)
         expires = asyncio.get_running_loop().time() + _OWNED_PREVIEW_CANCEL_WINDOW_SECONDS
@@ -887,7 +889,7 @@ class EufySecurityCamera(Camera, EufySecurityEntity):
                             started = await self.product.start_livestream(on_admitted=on_admitted)
                         else:
                             started = await self.product.start_livestream(on_admitted=on_admitted, attempt_id=attempt_id)
-                    elif attempt_id is not None and self._is_t8173_on_pro():
+                    elif attempt_id is not None and self._is_direct_live_on_pro():
                         started = await self.product.start_livestream(direct_attempt=attempt_id)
                     elif single_attempt:
                         started = await self.product.start_livestream(single_attempt=True)

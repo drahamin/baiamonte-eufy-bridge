@@ -1,3 +1,7 @@
+## 9.6.109 — Direct owned live preview for HomeBase Pro wired cameras
+
+Allow T8417 and T8419 connected to HomeBase Pro to use the existing administrator-owned, exclusive live-preview relay. Advertise support in the camera state.
+
 ## 9.6.108 — Keep saved-event refreshes pending and minimize diagnostics
 
 Queue the latest pending detection per camera while saved media is busy. Preserve the existing session and cooldown limits. Export only allowlisted numeric and boolean settings in diagnostics. Request bounded HomeBase 3 paging for explicit recording dates.
