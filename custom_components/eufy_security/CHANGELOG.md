@@ -1,3 +1,7 @@
+## 9.6.110 — Cancel queued East 360 live previews
+
+Allow the verified standalone East 360 to use the existing administrator-owned preview. Closing the requesting viewer cancels a pending start or stops its active stream.
+
 ## 9.6.109 — Direct owned live preview for HomeBase Pro wired cameras
 
 Allow T8417 and T8419 connected to HomeBase Pro to use the existing administrator-owned, exclusive live-preview relay. Advertise support in the camera state.
